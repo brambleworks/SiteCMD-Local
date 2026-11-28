@@ -2,12 +2,13 @@ import path from "node:path";
 
 import { stripComments, stripNonCode } from "./guardrail-source-text.mjs";
 
-const TEST_MODULE =
-  /^[ \t]*#\[cfg\((test|all\([\w, ]+\))\)\]\s*(?:#\[path\s*=\s*"([^"]+)"\]\s*)?mod\s+(\w+)\s*([;{])/gm;
+const TEST_CFG = /^[ \t]*#\[cfg\((test|all\([\w, ]+\))\)\]/gm;
+const PATH_ATTRIBUTE = /\s*#\[path\s*=\s*"([^"]+)"\]/y;
+const MODULE_ITEM = /\s*mod\s+(\w+)\s*([;{])/y;
 const ARTIFACT_SOURCE =
   /(?:\.sitecmd(?:[/"\\])|\b(?:last-scan\.json|config\.json|issues\.json|issues\.md|rules\.md)\b|\bfind_config_dir\s*\()/;
 const FILE_ACCESS =
-  /\b(?:(?:fs\s*::\s*)?read_to_string|fs\s*::\s*(?:read|write)|File\s*::\s*(?:open|create))\s*\(/g;
+  /\b(?:read_to_string|fs\s*::\s*(?:read|write)|File\s*::\s*(?:open|create))\s*\(/g;
 
 function moduleEnd(code, start) {
   let depth = 1;
@@ -19,11 +20,33 @@ function moduleEnd(code, start) {
   return code.length;
 }
 
+// A cfg attribute, an optional path attribute, then the module item, matched in steps.
+function testModules(text) {
+  const modules = [];
+  for (const cfg of text.matchAll(TEST_CFG)) {
+    const afterCfg = cfg.index + cfg[0].length;
+    PATH_ATTRIBUTE.lastIndex = afterCfg;
+    const pathAttribute = PATH_ATTRIBUTE.exec(text);
+    MODULE_ITEM.lastIndex = pathAttribute ? PATH_ATTRIBUTE.lastIndex : afterCfg;
+    const item = MODULE_ITEM.exec(text);
+    if (item) {
+      modules.push({
+        index: cfg.index,
+        end: MODULE_ITEM.lastIndex,
+        condition: cfg[1],
+        fileName: pathAttribute?.[1],
+        name: item[1],
+        delimiter: item[2],
+      });
+    }
+  }
+  return modules;
+}
+
 function productionSource(source, file, testFiles) {
   const code = stripNonCode(source, file);
-  const modules = [...stripComments(source, file).matchAll(TEST_MODULE)].reverse();
-  for (const match of modules) {
-    const [declaration, condition, fileName, name, delimiter] = match;
+  const modules = testModules(stripComments(source, file)).reverse();
+  for (const { index, end, condition, fileName, name, delimiter } of modules) {
     if (
       condition !== "test" &&
       !condition
@@ -34,9 +57,8 @@ function productionSource(source, file, testFiles) {
     ) {
       continue;
     }
-    const start = match.index + declaration.length;
     if (delimiter === "{") {
-      source = source.slice(0, match.index) + source.slice(moduleEnd(code, start));
+      source = source.slice(0, index) + source.slice(moduleEnd(code, end));
     } else {
       const directory = path.posix.dirname(file);
       const moduleDirectory = file.endsWith("/mod.rs") ? directory : file.slice(0, -3);
@@ -67,7 +89,7 @@ function usesDirectArtifactAccess(source, file) {
     ARTIFACT_SOURCE.test(expression) ||
     (expression.match(/\b\w+\b/g) ?? []).some((word) => artifactVariables.has(word));
 
-  for (const binding of code.matchAll(/\blet\s+(?:mut\s+)?(\w+)\s*=\s*[^;]+;/g)) {
+  for (const binding of code.matchAll(/\blet\s+(?:mut\s)?\s*(\w+)\s*=\s*[^;]+;/g)) {
     if (referencesArtifact(paths.slice(binding.index, binding.index + binding[0].length))) {
       artifactVariables.add(binding[1]);
     }

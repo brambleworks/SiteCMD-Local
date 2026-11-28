@@ -608,3 +608,37 @@ it.each([
     "must use the shared bounded readers and atomic writer for .sitecmd artifacts",
   );
 });
+
+const PLANTED_READ = 'std::fs::read_to_string(".sitecmd/last-scan.json");';
+
+it.each([
+  [
+    "apps/desktop/src-tauri/src/cli/fix.rs",
+    `#[cfg(all(test, unix))]\nmod planted_tests {\n    fn read() { ${PLANTED_READ} }\n}\n`,
+    "an inline test module",
+  ],
+  [
+    "apps/desktop/src-tauri/src/cli/login/test_support.rs",
+    `fn planted() { ${PLANTED_READ} }\n`,
+    "a test module named by a path attribute",
+  ],
+])("allows direct .sitecmd access in %s through %s", (file, planted) => {
+  const failures = guardrailFailuresFor(repoGuardrailFailures, (overlay) => {
+    overlay.set(file, `${planted}${realRead(file)}`);
+  });
+  expect(failures).not.toContain(`${file} must use the shared bounded readers`);
+});
+
+it("rejects direct .sitecmd access in a module compiled outside tests", () => {
+  expectGuardrailFailure(
+    repoGuardrailFailures,
+    (overlay) => {
+      const file = "apps/desktop/src-tauri/src/cli/fix.rs";
+      overlay.set(
+        file,
+        `#[cfg(unix)]\nmod planted {\n    fn read() { ${PLANTED_READ} }\n}\n${realRead(file)}`,
+      );
+    },
+    "fix.rs must use the shared bounded readers and atomic writer for .sitecmd artifacts",
+  );
+});
