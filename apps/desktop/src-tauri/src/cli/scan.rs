@@ -53,6 +53,7 @@ pub async fn run(args: ScanArgs) -> Result<u8, ScanFailure> {
 }
 
 async fn run_standard(target: lane::Target, args: ScanArgs) -> Result<u8, String> {
+    let requested_url = target.url.clone();
     let scan = local_scan(target, args.categories.clone()).await?;
 
     if args.json {
@@ -66,6 +67,7 @@ async fn run_standard(target: lane::Target, args: ScanArgs) -> Result<u8, String
     // Only full scans outside JSON mode replace the shared artifacts.
     if let Some(sitecmd_dir) = export_scan_files(
         &scan,
+        &requested_url,
         args.json,
         args.categories.as_deref(),
         crate::cli::find_config_dir(),
@@ -81,6 +83,7 @@ async fn run_standard(target: lane::Target, args: ScanArgs) -> Result<u8, String
 /// Returns None when skipped or when a failed write warns on stderr.
 fn export_scan_files(
     scan: &ScanResult,
+    requested_url: &url::Url,
     json_mode: bool,
     categories: Option<&[Category]>,
     sitecmd_dir: Option<std::path::PathBuf>,
@@ -89,7 +92,7 @@ fn export_scan_files(
         return None;
     }
     let dir = sitecmd_dir?;
-    match crate::cli::export::export_scan(&dir, scan) {
+    match crate::cli::export::export_scan(&dir, scan, requested_url) {
         Ok(()) => Some(dir),
         Err(e) => {
             eprintln!("Warning: failed to export scan results: {}", e);
@@ -107,12 +110,13 @@ async fn run_diff(target: lane::Target, args: ScanArgs) -> Result<u8, String> {
         return run_standard(target, args).await;
     };
 
+    let requested_url = target.url.clone();
     let new_scan = local_scan(target, None).await?;
     print_diff(&old_scan, &new_scan);
     println!("{LOCAL_CHECKS_NOTICE}");
 
     // Overwrite `.sitecmd/` files.
-    if let Err(e) = crate::cli::export::export_scan(&sitecmd_dir, &new_scan) {
+    if let Err(e) = crate::cli::export::export_scan(&sitecmd_dir, &new_scan, &requested_url) {
         eprintln!("Warning: failed to export scan results: {}", e);
     }
 

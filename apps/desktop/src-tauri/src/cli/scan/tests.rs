@@ -170,7 +170,13 @@ fn diff_gate_is_zero_when_nothing_new_fails() {
 fn json_mode_skips_the_file_export_entirely() {
     let dir = tempfile::tempdir().expect("tempdir");
     let result = scan(vec![]);
-    let exported = export_scan_files(&result, true, None, Some(dir.path().to_path_buf()));
+    let exported = export_scan_files(
+        &result,
+        &url::Url::parse(&result.url).unwrap(),
+        true,
+        None,
+        Some(dir.path().to_path_buf()),
+    );
     assert!(exported.is_none(), "--json must not export");
     assert!(
         !dir.path().join("last-scan.json").exists(),
@@ -182,7 +188,13 @@ fn json_mode_skips_the_file_export_entirely() {
 fn non_json_mode_writes_the_sitecmd_artifacts() {
     let dir = tempfile::tempdir().expect("tempdir");
     let result = scan(vec![]);
-    let exported = export_scan_files(&result, false, None, Some(dir.path().to_path_buf()));
+    let exported = export_scan_files(
+        &result,
+        &url::Url::parse(&result.url).unwrap(),
+        false,
+        None,
+        Some(dir.path().to_path_buf()),
+    );
     assert!(exported.is_some(), "normal mode exports");
     for artifact in ["last-scan.json", "issues.md", "issues.json", "rules.md"] {
         assert!(
@@ -222,6 +234,7 @@ fn filtered_scan_preserves_the_complete_baseline() {
     std::fs::write(&path, &baseline).unwrap();
     export_scan_files(
         &scan(vec![]),
+        &url::Url::parse("http://localhost").unwrap(),
         false,
         Some(&[Category::Email]),
         Some(dir.path().into()),

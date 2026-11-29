@@ -9,7 +9,11 @@ const VERCEL_CONFIG: &str = "vercel.json";
 
 pub fn detect(root: &Path) -> Vec<HostTarget> {
     let mut targets = Vec::new();
-    if let Ok(source) = std::fs::read_to_string(root.join(VERCEL_CONFIG)) {
+    if let Ok(source) = crate::core::safe_fs::read_bounded_text(
+        root,
+        Path::new(VERCEL_CONFIG),
+        sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES,
+    ) {
         if serde_json::from_str::<serde_json::Value>(&source).is_ok_and(|value| value.is_object()) {
             targets.push(HostTarget {
                 config_path: VERCEL_CONFIG.into(),
@@ -23,6 +27,23 @@ pub fn detect(root: &Path) -> Vec<HostTarget> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn host_detection_refuses_linked_and_oversized_vercel_configs() {
+        let project = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let source = outside.path().join(VERCEL_CONFIG);
+        let config = project.path().join(VERCEL_CONFIG);
+        std::fs::write(&source, "{}").unwrap();
+        std::os::unix::fs::symlink(source, &config).unwrap();
+        assert!(detect(project.path()).is_empty());
+
+        std::fs::remove_file(&config).unwrap();
+        let bytes = sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES as usize;
+        std::fs::write(&config, format!("{{}}{}", " ".repeat(bytes))).unwrap();
+        assert!(detect(project.path()).is_empty());
+    }
 
     #[test]
     fn detects_vercel_from_a_json_object_config() {

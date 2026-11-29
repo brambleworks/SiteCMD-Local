@@ -212,7 +212,14 @@ export function repoGuardrailFailures({ root, read, exists, listFiles }) {
   failures.push(...desktopScannerBodySafetyFailures(read));
   failures.push(...accessibilityNamingFailures(read, exists, listFiles));
   failures.push(...codeScanHostBoundaryFailures(read, listFiles));
-  failures.push(...projectMetadataReadFailures(read));
+  failures.push(
+    ...projectMetadataReadFailures(
+      read,
+      ["cli/init.rs", "core/fix_templates/build_check.rs", "core/fix_templates/hosts.rs"].map(
+        (file) => `${RUST_WORKSPACE}/src/${file}`,
+      ),
+    ),
+  );
   failures.push(...scanRunStampFailures(read));
   failures.push(...scanRunProjectionFailures(read));
   failures.push(...protocolVocabFailures(read));

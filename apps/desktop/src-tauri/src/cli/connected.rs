@@ -3,7 +3,7 @@
 use crate::time::now_millis;
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use sitecmd_protocol::sync::ProjectFingerprintKey;
 use zeroize::Zeroizing;
@@ -107,6 +107,7 @@ pub struct GateArgs {
     pub connection_export: PathBuf,
     pub passphrase_env: String,
     pub token_env: String,
+    /// Accepted for compatibility with callers of earlier CLI versions.
     pub db_path: Option<PathBuf>,
     pub project_path: Option<PathBuf>,
     pub threshold: String,
@@ -119,12 +120,16 @@ pub struct GateArgs {
 pub(super) struct CheckoutAuditSummary {
     run_id: i64,
     occurrences: Vec<ObservedOccurrence>,
+    pub(super) suppressions: CheckoutSuppressions,
+}
+
+pub(super) struct CheckoutSuppressions {
     pub ignored_findings: usize,
     pub stale_suppressions: usize,
     pub configured_suppressions: usize,
 }
 
-impl CheckoutAuditSummary {
+impl CheckoutSuppressions {
     pub fn notice(&self) -> Option<String> {
         (self.configured_suppressions > 0).then(|| {
             format!(
@@ -132,6 +137,12 @@ impl CheckoutAuditSummary {
                 self.ignored_findings, self.stale_suppressions
             )
         })
+    }
+}
+
+impl CheckoutAuditSummary {
+    pub(super) fn notice(&self) -> Option<String> {
+        self.suppressions.notice()
     }
 }
 
@@ -195,23 +206,19 @@ async fn gate(
         return Err(format!("{} is empty", args.token_env).into());
     }
     let connection = decrypt_site_connection(&serialized, &passphrase)?;
-    let db_path = args
-        .db_path
-        .or_else(crate::cli::default_desktop_db_path)
-        .ok_or_else(|| {
-            "could not locate the local SiteCMD SQLite database (sitecmd.db)".to_string()
-        })?;
-    crate::app_identity::validate_private_file_target(&db_path)
-        .map_err(|error| format!("refused unsafe SiteCMD database path: {error}"))?;
-    let db = Database::open(db_path)?;
-
-    // Audit the current checkout so the gate grades the tree being merged, not
-    // stale or absent database state.
-    let audit_summary = scan_this_checkout(&db, &connection, args.project_path.as_deref())?;
-    // No deployed commit: a gate grades a branch, and a branch is not a
-    // deployment. The basis is therefore unknown, which resolves nothing - and
-    // the gate resolves nothing anyway.
-    let snapshot = build_candidate_snapshot(&db, &connection, &audit_summary, None)?;
+    if connection.fingerprint_key_version < 1 {
+        return Err("the connection export carries an invalid fingerprint key version".into());
+    }
+    let root = checkout_root(args.project_path.as_deref())?;
+    let audit = audit_checkout(&root)?;
+    let snapshot = crate::db::connected_payload::build_gate_code_snapshot(
+        audit.checked_at.saturating_add(audit.duration_ms as i64),
+        audit.provenance,
+        audit.occurrences,
+        ProjectFingerprintKey::from_bytes(connection.fingerprint_key),
+        connection.fingerprint_key_version,
+    )
+    .map_err(|error| error.to_string())?;
     let client = connect(token.trim())?;
     let verdict = client
         .gate(
@@ -229,7 +236,7 @@ async fn gate(
         .await
         .map_err(|error| ConnectStop::refused(&error, ToString::to_string).ungraded())?;
     let mut summary = render_verdict(&verdict);
-    if let Some(notice) = audit_summary.notice() {
+    if let Some(notice) = audit.suppressions.notice() {
         summary.push('\n');
         summary.push_str(&notice);
     }
@@ -240,24 +247,63 @@ async fn gate(
     })
 }
 
-/// Audit the working tree against the environment named by the connection.
-pub(super) fn scan_this_checkout(
-    db: &Database,
-    connection: &ImportedSiteConnection,
-    project_path: Option<&std::path::Path>,
-) -> Result<CheckoutAuditSummary, String> {
-    let root = match project_path {
+fn checkout_root(project_path: Option<&Path>) -> Result<PathBuf, String> {
+    let path = match project_path {
         Some(path) => path.to_path_buf(),
         None => std::env::current_dir()
             .map_err(|error| format!("could not read the working directory: {error}"))?,
     };
-    let root = std::fs::canonicalize(&root)
-        .map_err(|error| format!("cannot resolve project path: {error}"))?;
-    let display = root.to_string_lossy().to_string();
+    path.canonicalize()
+        .map_err(|error| format!("cannot resolve project path: {error}"))
+}
+
+struct CheckoutAudit {
+    report: crate::core::audit::CodeScanReport,
+    occurrences: Vec<ObservedOccurrence>,
+    provenance: CodeCheckoutProvenance,
+    checked_at: i64,
+    duration_ms: u64,
+    suppressions: CheckoutSuppressions,
+}
+
+fn audit_checkout(root: &Path) -> Result<CheckoutAudit, String> {
+    let display = root.to_string_lossy();
+    let before = CodeCheckoutProvenance::capture(&display);
+    let started = std::time::Instant::now();
+    let now_ms = now_millis();
+    let (wire, report) = connected_audit_at(root, now_ms).map_err(|error| error.to_string())?;
+    let engine = sitecmd_engine_host::load().map_err(|error| error.to_string())?;
+    let audit = super::audit_suppressions::apply_project_suppressions_at(root, report, now_ms)?;
+    let occurrences =
+        super::connected_submit::submission_observations(&wire, &audit, engine.info())?;
+    let provenance = before.confirm_unchanged(CodeCheckoutProvenance::capture(&display));
+    let suppressions = CheckoutSuppressions {
+        ignored_findings: audit.ignored_findings.len(),
+        stale_suppressions: audit.stale_suppression_count(),
+        configured_suppressions: audit.suppressions.len(),
+    };
+    Ok(CheckoutAudit {
+        report: audit.report,
+        occurrences,
+        provenance,
+        checked_at: now_ms,
+        duration_ms: started.elapsed().as_millis() as u64,
+        suppressions,
+    })
+}
+
+/// Audit and persist the working tree for a connected submission.
+pub(super) fn scan_this_checkout(
+    db: &Database,
+    connection: &ImportedSiteConnection,
+    project_path: Option<&Path>,
+) -> Result<CheckoutAuditSummary, String> {
+    let root = checkout_root(project_path)?;
+    let display = root.to_string_lossy().into_owned();
     let name = root
         .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| "project".to_string());
+        .map(|name| name.to_string_lossy())
+        .unwrap_or("project".into());
 
     let project_id = db
         .upsert_project(&name, &display, None)
@@ -271,31 +317,21 @@ pub(super) fn scan_this_checkout(
     )
     .map_err(|error| error.to_string())?;
 
-    let before = CodeCheckoutProvenance::capture(&display);
-    let started = std::time::Instant::now();
-    let now_ms = now_millis();
-    let (wire, report) = connected_audit_at(&root, now_ms).map_err(|error| error.to_string())?;
-    let engine = sitecmd_engine_host::load().map_err(|error| error.to_string())?;
-    let audit = super::audit_suppressions::apply_project_suppressions_at(&root, report, now_ms)?;
-    let occurrences =
-        super::connected_submit::submission_observations(&wire, &audit, engine.info())?;
-    let provenance = before.confirm_unchanged(CodeCheckoutProvenance::capture(&display));
+    let audit = audit_checkout(&root)?;
     let run_id = db
         .save_code_scan_with_provenance(
             project_id,
             Some(connection.environment_scope_key.clone()),
             display,
             &audit.report,
-            started.elapsed().as_millis() as u64,
-            provenance,
+            audit.duration_ms,
+            audit.provenance,
         )
         .map_err(|error| error.to_string())?;
     Ok(CheckoutAuditSummary {
         run_id,
-        occurrences,
-        ignored_findings: audit.ignored_findings.len(),
-        stale_suppressions: audit.stale_suppression_count(),
-        configured_suppressions: audit.suppressions.len(),
+        occurrences: audit.occurrences,
+        suppressions: audit.suppressions,
     })
 }
 
@@ -400,9 +436,9 @@ pub fn audit_checkout_snapshot(
     let audit = scan_this_checkout(db, connection, Some(path))?;
     let snapshot = build_candidate_snapshot(db, connection, &audit, None)?;
     let counts = CheckoutSuppressionCounts {
-        ignored_findings: audit.ignored_findings,
-        stale_suppressions: audit.stale_suppressions,
-        configured_suppressions: audit.configured_suppressions,
+        ignored_findings: audit.suppressions.ignored_findings,
+        stale_suppressions: audit.suppressions.stale_suppressions,
+        configured_suppressions: audit.suppressions.configured_suppressions,
     };
     Ok((snapshot, counts))
 }
@@ -597,6 +633,25 @@ mod tests {
                 Some(format!("verdict={verdict}\nnew={new}\n").as_str())
             );
         }
+    }
+
+    #[tokio::test]
+    async fn gate_grades_the_checkout_without_creating_a_scan_database() {
+        let (_repo, root, head) = clean_checkout();
+        let workspace = tempfile::tempdir().unwrap();
+        let args = gate_args(workspace.path(), "SITECMD_TEST_GATE_NO_DATABASE", root);
+        let database = args.db_path.clone().unwrap();
+        let (origin, captured) =
+            respond_in_sequence(vec![(gate_verdict("pass", 0), "200 OK")]).await;
+
+        assert_eq!(run_gate_with(args, through(&origin)).await.unwrap().0, 0);
+        let request = captured.await.unwrap();
+        let (_, body) = request[0].split_once("\r\n\r\n").unwrap();
+        let payload: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(payload["snapshot"]["code_basis"]["commit_sha"], head);
+        assert_eq!(payload["snapshot"]["code_basis"]["kind"], "unknown");
+        assert_eq!(payload["snapshot"]["based_on_event_sequence"], 0);
+        assert!(!database.exists(), "gate persisted a scan database");
     }
 
     #[tokio::test]

@@ -118,7 +118,7 @@ pub fn read_bounded_file(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
 }
 
 pub fn tracked_files(root: &Path, paths: &[&str]) -> HashSet<String> {
-    super::git::tracked_files(root, paths)
+    super::git::tracked_files(root, paths).unwrap_or_else(|error| panic!("{error}"))
 }
 
 pub trait ProjectListingExt {

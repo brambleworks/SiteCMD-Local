@@ -239,6 +239,7 @@ pub(crate) fn actionable_findings(
 }
 
 mod code;
+pub(crate) use code::code_coverage;
 pub use code::normalize_code_scan_with_provenance;
 
 #[cfg(feature = "test-support")]

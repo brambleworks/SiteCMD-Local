@@ -19,10 +19,8 @@ runs:
     - name: Install the signature verifier
       shell: bash
       run: |
-        set -euo pipefail
         if ! command -v minisign >/dev/null 2>&1; then
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends minisign
+          bash "$GITHUB_ACTION_PATH/../../scripts/install-minisign.sh"
         fi
 
     - name: Download and verify the SiteCMD CLI

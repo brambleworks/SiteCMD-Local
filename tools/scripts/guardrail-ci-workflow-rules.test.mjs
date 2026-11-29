@@ -124,7 +124,7 @@ it.each([
     "must restore the warm-engine-pin caches",
   ],
   [
-    "run: pnpm engine:fetch",
+    "run: node tools/scripts/fetch-engine.mjs",
     "run: echo skipped",
     "must fetch the pinned engine, build the CLI, and verify the embedded pin in order",
   ],

@@ -49,7 +49,6 @@ pub struct ConnectedSubmissionRequest {
 
 #[derive(Debug, Clone)]
 struct RunMaterial {
-    execution_id: i64,
     observed_at: i64,
     based_on_event_sequence: i64,
     coverage: ScanCoverageManifest,
@@ -169,8 +168,31 @@ pub(crate) fn code_occurrence(
     })
 }
 
+struct SnapshotObservations<'a> {
+    observed_at: i64,
+    based_on_event_sequence: i64,
+    occurrences: &'a [ObservedOccurrence],
+}
+
+impl SnapshotObservations<'_> {
+    fn coverage<'a>(
+        &self,
+        manifests: impl IntoIterator<Item = &'a ScanCoverageManifest>,
+    ) -> WireCoverage {
+        let mut coverage = canonical_coverage(manifests);
+        if self
+            .occurrences
+            .iter()
+            .any(|o| !encodable_identity(&o.identity))
+        {
+            incomplete_coverage(&mut coverage);
+        }
+        coverage
+    }
+}
+
 fn code_snapshot(
-    evidence: &SourceEvidence,
+    evidence: &SnapshotObservations<'_>,
     stamp: &sitecmd_protocol::release::ReleaseStamp,
     basis: ConnectedCodeBasis,
     coverage: WireCoverage,
@@ -178,7 +200,7 @@ fn code_snapshot(
     key_version: u16,
 ) -> Result<CodeSnapshot, DbError> {
     let engine = sitecmd_engine_host::load().map_err(|error| error.to_string())?;
-    for occurrence in &evidence.occurrences {
+    for occurrence in evidence.occurrences {
         if let OccurrenceLocation::File { rule, .. } = &occurrence.identity.location {
             let rule = engine
                 .info()
@@ -268,19 +290,48 @@ fn connected_code_basis(
     })
 }
 
+pub(crate) fn build_gate_code_snapshot(
+    observed_at: i64,
+    provenance: crate::core::code_provenance::CodeCheckoutProvenance,
+    occurrences: Vec<ObservedOccurrence>,
+    key: ProjectFingerprintKey,
+    key_version: u16,
+) -> Result<CodeSnapshot, DbError> {
+    let engine = sitecmd_engine_host::load().map_err(|error| error.to_string())?;
+    let stamp = crate::core::engine_release::code_stamp(engine.info(), None);
+    let manifest = crate::core::normalized_scan::code_coverage(engine.info());
+    let evidence = SnapshotObservations {
+        observed_at,
+        based_on_event_sequence: 0,
+        occurrences: &occurrences,
+    };
+    let basis = ConnectedCodeBasis {
+        commit_sha: provenance.commit_sha,
+        kind: CodeBasisKind::Unknown,
+    };
+    code_snapshot(
+        &evidence,
+        &stamp,
+        basis,
+        evidence.coverage([&manifest]),
+        &key,
+        key_version,
+    )
+}
+
 impl Database {
     fn connected_run_material(&self, run_id: i64) -> Result<RunMaterial, DbError> {
         self.execute(move |conn| {
-            let Some((observed_at, coverage_json, diagnostics_json, execution_id, based_on_event_sequence)) = conn
+            let Some((observed_at, coverage_json, diagnostics_json, based_on_event_sequence)) = conn
                 .query_row(
                     "SELECT COALESCE(run.completed_at, run.started_at),
-                            run.coverage_json, run.diagnostics_json, run.execution_id,
+                            run.coverage_json, run.diagnostics_json,
                             execution.based_on_event_sequence
                      FROM scan_runs run JOIN scan_executions execution ON execution.id = run.execution_id
                      WHERE run.id = ?1 AND run.source = 'code_scan' AND run.status = 'complete'",
                     [run_id],
                     |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
-                              row.get(3)?, row.get(4)?)),
+                              row.get(3)?)),
                 )
                 .optional()?
             else {
@@ -294,7 +345,6 @@ impl Database {
                 ))
             })?;
             Ok(RunMaterial {
-                execution_id,
                 observed_at,
                 based_on_event_sequence,
                 coverage: serde_json::from_str(&coverage_json)?,
@@ -325,25 +375,21 @@ impl Database {
         deployed_commit: Option<&str>,
     ) -> Result<CodeSnapshot, DbError> {
         let run = self.connected_run_material(run_id)?;
-        let evidence = SourceEvidence {
-            source: ScanEvidenceSource::CodeScan,
-            execution_id: run.execution_id,
-            run_ids: vec![run_id],
-            observed_at: run.observed_at,
-            based_on_event_sequence: run.based_on_event_sequence,
-            occurrences,
-        };
         let basis = connected_code_basis(&[&run], deployed_commit)
             .ok_or_else(|| DbError::Other("missing checkout basis".into()))?;
-        let mut coverage = canonical_coverage(&[&run]);
-        if evidence
-            .occurrences
-            .iter()
-            .any(|o| !encodable_identity(&o.identity))
-        {
-            incomplete_coverage(&mut coverage);
-        }
-        code_snapshot(&evidence, &run.stamp, basis, coverage, &key, key_version)
+        let evidence = SnapshotObservations {
+            observed_at: run.observed_at,
+            based_on_event_sequence: run.based_on_event_sequence,
+            occurrences: &occurrences,
+        };
+        code_snapshot(
+            &evidence,
+            &run.stamp,
+            basis,
+            evidence.coverage([&run.coverage]),
+            &key,
+            key_version,
+        )
     }
 
     /// Build the exact object the inspector displays and the transport sends.
@@ -398,19 +444,16 @@ impl Database {
             else {
                 continue;
             };
-            let mut coverage = canonical_coverage(&runs);
-            if evidence
-                .occurrences
-                .iter()
-                .any(|o| !encodable_identity(&o.identity))
-            {
-                incomplete_coverage(&mut coverage);
-            }
+            let observations = SnapshotObservations {
+                observed_at: evidence.observed_at,
+                based_on_event_sequence: evidence.based_on_event_sequence,
+                occurrences: &evidence.occurrences,
+            };
             submission.snapshots.code = Some(code_snapshot(
-                evidence,
+                &observations,
                 stamp,
                 code_basis,
-                coverage,
+                observations.coverage(runs.iter().map(|run| &run.coverage)),
                 current_key,
                 request.fingerprint_key_version,
             )?);

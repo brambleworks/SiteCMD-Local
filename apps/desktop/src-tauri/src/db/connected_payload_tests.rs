@@ -41,7 +41,6 @@ fn i5_i6_unencodable_pairs_do_not_refuse_the_entire_submission() {
     // One unencodable check ID can refuse all of the site's code evidence.
     let engine = sitecmd_engine_host::load().unwrap();
     let run = RunMaterial {
-        execution_id: 1,
         observed_at: 0,
         based_on_event_sequence: 0,
         coverage: ScanCoverageManifest::declared(
@@ -52,7 +51,7 @@ fn i5_i6_unencodable_pairs_do_not_refuse_the_entire_submission() {
         diagnostics: NormalizedRunDiagnostics::default(),
         stamp: crate::core::engine_release::code_stamp(engine.info(), None),
     };
-    let coverage = canonical_coverage(&[&run]);
+    let coverage = canonical_coverage([&run.coverage]);
     assert!(!coverage.complete);
     assert!(coverage.exceptions.iter().any(
         |e| e.reason == sitecmd_protocol::coverage::CoverageExceptionReason::SessionIncomplete

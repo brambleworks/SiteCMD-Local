@@ -9,11 +9,11 @@ use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use sitecmd_engine_host::walker_pruning::should_skip_walker_dir;
 use sitecmd_protocol::engine_abi::{
-    AuditPathKind, EntryKind, Listing, ListingEntry, RelPath, SkippedScopes,
+    AuditFailure, AuditPathKind, EntryKind, Listing, ListingEntry, RelPath, SkippedScopes,
 };
 use sitecmd_protocol::project_paths::{ListedPaths, OmittedPaths, ProjectPaths};
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -22,6 +22,7 @@ mod probe_facts;
 use crate::core::project_listing::probe_facts::disk_children;
 
 pub(super) const MAX_PROJECT_FILES: usize = 100_000;
+pub(super) const MAX_METADATA_PROBE_ENTRIES: usize = 100_000;
 pub(super) const MAX_PROJECT_DEPTH: usize = 48;
 
 #[derive(Debug, thiserror::Error)]
@@ -63,8 +64,31 @@ impl ProjectListing {
         self.paths().kind(path)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn observed_children(&self, path: &Path) -> Vec<PathBuf> {
-        self.paths().children(path)
+        let mut remaining = MAX_METADATA_PROBE_ENTRIES;
+        self.probe_children(path, &mut remaining, |_| true)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn probe_children(
+        &self,
+        path: &Path,
+        remaining: &mut usize,
+        accept: impl Fn(&OsStr) -> bool,
+    ) -> Result<Vec<PathBuf>, AuditFailure> {
+        let Ok(relative) = path.strip_prefix(&self.root) else {
+            return Ok(Vec::new());
+        };
+        if self.is_omitted(path) {
+            return disk_children(&self.dir, relative, path, remaining, accept);
+        }
+        Ok(self
+            .paths()
+            .children(path)
+            .into_iter()
+            .filter(|child| child.file_name().is_some_and(&accept))
+            .collect())
     }
 
     pub(super) fn observed_safe_directory(&self, path: &Path) -> bool {
@@ -175,9 +199,6 @@ impl OmittedPaths for ProjectListing {
         let Ok(relative) = path.strip_prefix(&self.root) else {
             return Vec::new();
         };
-        if self.is_omitted(path) {
-            return disk_children(&self.dir, relative, path);
-        }
         self.omitted
             .get(relative)
             .into_iter()

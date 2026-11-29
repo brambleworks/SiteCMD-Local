@@ -80,19 +80,6 @@ pub fn unshallow_args(remote_url: &str) -> [&str; 5] {
     ["fetch", "--unshallow", "--no-tags", "--", remote_url]
 }
 
-pub fn unshallow(root: &Path, remote_url: &str, transport: &HttpsTransport) -> Result<(), String> {
-    expect_ok(
-        run_git_command(
-            root,
-            &unshallow_args(remote_url),
-            crate::constants::AUTOFIX_GIT_NETWORK_TIMEOUT,
-            Some(transport),
-        )?,
-        "git fetch --unshallow",
-    )
-    .map(|_| ())
-}
-
 /// Every path the working tree shows as changed, tracked or not, so the
 /// publish job can prove an applied patch touched nothing it did not declare.
 /// A rename line names both sides.
@@ -175,17 +162,44 @@ pub fn push_branch(
     branch: &str,
     transport: &HttpsTransport,
 ) -> Result<(), String> {
-    let refspec = format!("HEAD:refs/heads/{branch}");
-    expect_ok(
-        run_git_command(
-            root,
-            &["push", "--force", "--", remote_url, &refspec],
-            crate::constants::AUTOFIX_GIT_NETWORK_TIMEOUT,
-            Some(transport),
-        )?,
-        "git push",
+    push_with_shallow_retry(
+        remote_url,
+        branch,
+        || is_shallow(root),
+        |args| {
+            run_git_command(
+                root,
+                args,
+                crate::constants::AUTOFIX_GIT_NETWORK_TIMEOUT,
+                Some(transport),
+            )
+        },
     )
-    .map(|_| ())
+}
+
+fn push_with_shallow_retry(
+    remote_url: &str,
+    branch: &str,
+    is_shallow: impl FnOnce() -> bool,
+    mut network: impl FnMut(&[&str]) -> Result<GitRun, String>,
+) -> Result<(), String> {
+    let refspec = format!("HEAD:refs/heads/{branch}");
+    let push = ["push", "--porcelain", "--force", "--", remote_url, &refspec];
+    let mut run = network(&push)?;
+    if !run.ok()
+        && run.stdout.lines().any(|line| {
+            line.starts_with("!\t")
+                && line.ends_with("\t[remote rejected] (shallow update not allowed)")
+        })
+        && is_shallow()
+    {
+        expect_ok(
+            network(&unshallow_args(remote_url))?,
+            "git fetch --unshallow",
+        )?;
+        run = network(&push)?;
+    }
+    expect_ok(run, "git push").map(|_| ())
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -215,4 +229,51 @@ pub fn init_test_repo(files: &[(&str, &str)]) -> Result<(tempfile::TempDir, Stri
         "Initial",
     )?;
     Ok((temp, head))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pushes_once_unless_the_remote_requires_more_history() {
+        for (reason, expected) in [
+            (None, vec!["push"]),
+            (Some("protected branch hook declined"), vec!["push"]),
+            (
+                Some("shallow update not allowed"),
+                vec!["push", "fetch", "push"],
+            ),
+        ] {
+            let mut calls = Vec::new();
+            let result = push_with_shallow_retry(
+                "https://github.com/example/fixture.git",
+                "sitecmd/job",
+                || true,
+                |args| {
+                    calls.push(args[0].to_string());
+                    if let Some(reason) = reason.filter(|_| calls.len() == 1) {
+                        Ok(GitRun {
+                            status: Some(1),
+                            stdout: format!(
+                                "!\tHEAD:refs/heads/sitecmd/job\t[remote rejected] ({reason})\n"
+                            ),
+                            stderr: "push rejected".into(),
+                        })
+                    } else {
+                        Ok(GitRun {
+                            status: Some(0),
+                            stdout: String::new(),
+                            stderr: String::new(),
+                        })
+                    }
+                },
+            );
+            assert_eq!(calls, expected);
+            assert_eq!(
+                result.is_err(),
+                reason == Some("protected branch hook declined")
+            );
+        }
+    }
 }

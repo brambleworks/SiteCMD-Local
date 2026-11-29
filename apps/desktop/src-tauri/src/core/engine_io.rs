@@ -48,7 +48,7 @@ impl HostIo for ProjectIo<'_> {
 
     fn git_tracked(&self, paths: &[RelPath]) -> io::Result<Vec<RelPath>> {
         let names: Vec<_> = paths.iter().map(RelPath::as_str).collect();
-        let tracked = tracked_files(self.project.root(), &names);
+        let tracked = tracked_files(self.project.root(), &names)?;
         Ok(paths
             .iter()
             .filter(|path| tracked.contains(path.as_str()))
@@ -72,7 +72,7 @@ impl HostIo for ProjectIo<'_> {
             })
             .collect();
         let names: Vec<_> = files.iter().map(|(_, name)| *name).collect();
-        let tracked = tracked_native_files(self.project.root(), &names);
+        let tracked = tracked_native_files(self.project.root(), &names)?;
         Ok(files
             .into_iter()
             .filter_map(|(id, name)| {

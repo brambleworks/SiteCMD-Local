@@ -46,13 +46,17 @@ export function releaseArtifactSafetyFailures(
     !hasRelease ||
       (publishJob.includes("needs: [prepare-candidate, verify-release]") &&
         publishJob.includes("name: release-publish") &&
-        publishJob.includes("aws s3api head-object --bucket sitecmd-releases") &&
+        publishJob.includes('aws s3api put-object --bucket sitecmd-releases --key "$object_key"') &&
+        publishJob.includes("--body \"$local_path\" --if-none-match '*'") &&
+        publishJob.includes("(PreconditionFailed) when calling the PutObject operation:") &&
         publishJob.includes('aws s3 cp "s3://sitecmd-releases/$object_key" "$existing"') &&
         publishJob.includes('if [ "$actual_hash" != "$expected_hash" ]') &&
         publishJob.includes("already exists with different bytes") &&
-        publishJob.includes('aws s3 cp "$local_path" "s3://sitecmd-releases/$object_key"') &&
+        !publishJob.includes("aws s3api head-object") &&
+        !publishJob.includes('aws s3 cp "$local_path"') &&
         !publishJob.includes("uses: actions/checkout@") &&
         !nonPublisherWorkflow.includes("aws s3 cp ") &&
+        !nonPublisherWorkflow.includes("aws s3api put-object ") &&
         !nonPublisherWorkflow.includes("${{ secrets.R2_ACCESS_KEY_ID }}") &&
         !nonPublisherWorkflow.includes("${{ secrets.R2_SECRET_ACCESS_KEY }}") &&
         !nonPublisherWorkflow.includes("${{ secrets.R2_ACCOUNT_ID }}") &&
@@ -61,7 +65,7 @@ export function releaseArtifactSafetyFailures(
         !publishProbeJob.includes("${{ secrets.R2_ACCESS_KEY_ID }}") &&
         !publishProbeJob.includes("${{ secrets.R2_SECRET_ACCESS_KEY }}") &&
         !publishProbeJob.includes("${{ secrets.R2_ACCOUNT_ID }}")),
-    "release.yml must keep R2 credentials and the releases-audience OIDC token request in the checkout-free publish-release job, after secretless verification, and hash-compare any existing object before upload; only the release-publish-environment validate-publish-key probe may also request that token, and it must hold no R2 credentials.",
+    "release.yml must keep R2 credentials and the releases-audience OIDC token request in the checkout-free publish-release job, after secretless verification, and create release objects conditionally, comparing existing bytes on a precondition failure; only the release-publish-environment validate-publish-key probe may also request that token, and it must hold no R2 credentials.",
   );
 
   // The releases worker accepts any OIDC token minted in release-publish on a

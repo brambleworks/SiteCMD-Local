@@ -14,7 +14,7 @@ use handoff::{rendered, Project};
 mod local_site;
 
 #[test]
-fn connected_and_gate_help_describe_the_local_store() {
+fn connected_and_gate_help_describe_their_database_options() {
     // Bug: Help still attributes the local store and preview to the removed desktop app.
     for command in ["connected", "gate"] {
         let output = Command::new(cli_binary())
@@ -23,17 +23,19 @@ fn connected_and_gate_help_describe_the_local_store() {
             .unwrap();
         let help = rendered(&output);
         assert!(output.status.success(), "{help}");
-        assert!(
-            help.contains("Local SiteCMD SQLite database (sitecmd.db)"),
-            "{help}"
-        );
         assert!(!help.to_lowercase().contains("desktop"), "{help}");
         if command == "connected" {
+            assert!(
+                help.contains("Local SiteCMD SQLite database (sitecmd.db)"),
+                "{help}"
+            );
             assert!(
                 help.contains("stored-evidence submission payload"),
                 "{help}"
             );
             assert!(help.contains("reserving no submission sequence"), "{help}");
+        } else {
+            assert!(help.contains("Deprecated compatibility option"), "{help}");
         }
     }
 }
@@ -56,6 +58,29 @@ fn init_stays_local_and_preserves_project_files() {
         "# SiteCMD - only config.json is committed\n*\n!.gitignore\n!config.json\n"
     );
     project.assert_no_handoff(&rendered(&output));
+}
+
+#[test]
+fn init_refuses_linked_and_oversized_package_metadata() {
+    let project = Project::new();
+    let outside = tempfile::tempdir().unwrap();
+    let source = outside.path().join("package.json");
+    let manifest = project.dir.path().join("package.json");
+    let package = r#"{"name":"fixture","homepage":"https://example.com"}"#;
+    std::fs::write(&source, package).unwrap();
+    std::os::unix::fs::symlink(source, &manifest).unwrap();
+
+    let init = || project.command().args(["init", "--yes"]).output().unwrap();
+    let output = init();
+    assert_eq!(output.status.code(), Some(2), "{}", rendered(&output));
+    assert!(rendered(&output).contains("no URL found"));
+
+    std::fs::remove_file(&manifest).unwrap();
+    std::fs::write(&manifest, format!("{package}{}", " ".repeat(1_000_000))).unwrap();
+    let output = init();
+    assert_eq!(output.status.code(), Some(2), "{}", rendered(&output));
+    assert!(rendered(&output).contains("no URL found"));
+    assert!(!project.dir.path().join(".sitecmd").exists());
 }
 
 #[test]
@@ -119,6 +144,7 @@ fn check_reports_only_actionable_criticals_from_the_cached_scan() {
         config.join("last-scan.json"),
         r#"{
             "url": "http://127.0.0.1/",
+            "requestedUrl": "http://127.0.0.1/",
             "mode": "live",
             "scanType": "health",
             "overallScore": 55,

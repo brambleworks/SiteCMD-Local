@@ -36,7 +36,11 @@ pub fn package_json(root: &Path) -> Option<serde_json::Value> {
 /// anything else means the checkout is broken and must not pass the gate.
 /// Serde names the line and column, not the path.
 fn read_manifest(root: &Path) -> Result<Option<serde_json::Value>, String> {
-    let text = match std::fs::read_to_string(root.join("package.json")) {
+    let text = match crate::core::safe_fs::read_bounded_text(
+        root,
+        Path::new("package.json"),
+        sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES,
+    ) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("package.json could not be read: {error}")),
@@ -226,6 +230,23 @@ mod tests {
 
     fn write(root: &std::path::Path, name: &str, content: &str) {
         std::fs::write(root.join(name), content).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn package_json_refuses_linked_and_oversized_manifests() {
+        let project = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let source = outside.path().join("package.json");
+        let manifest = project.path().join("package.json");
+        std::fs::write(&source, r#"{"name":"outside"}"#).unwrap();
+        std::os::unix::fs::symlink(source, &manifest).unwrap();
+        assert!(package_json(project.path()).is_none());
+
+        std::fs::remove_file(&manifest).unwrap();
+        let bytes = sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES as usize;
+        std::fs::write(&manifest, format!("{{}}{}", " ".repeat(bytes))).unwrap();
+        assert!(package_json(project.path()).is_none());
     }
 
     #[test]

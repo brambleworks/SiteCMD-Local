@@ -23,11 +23,12 @@ pub fn run(args: InitArgs) -> Result<(), String> {
         );
     }
 
-    let url = resolve_url(&args)?;
+    let manifest = crate::core::fix_templates::build_check::package_json(&cwd);
+    let url = resolve_url(&args, manifest.as_ref())?;
 
-    let name = resolve_name(&args, &cwd);
+    let name = resolve_name(&args, &cwd, manifest.as_ref());
 
-    let framework = detect_framework(&cwd);
+    let framework = detect_framework(&cwd, manifest.as_ref());
 
     let sitecmd_dir = cwd.join(".sitecmd");
     let config = CliConfig::new(&url, &name);
@@ -40,10 +41,11 @@ pub fn run(args: InitArgs) -> Result<(), String> {
     Ok(())
 }
 
-fn resolve_url(args: &InitArgs) -> Result<String, String> {
-    let detected = detect_url_from_package_json();
-
-    let suggestion = args.url.clone().or(detected);
+fn resolve_url(args: &InitArgs, manifest: Option<&serde_json::Value>) -> Result<String, String> {
+    let suggestion = args
+        .url
+        .clone()
+        .or_else(|| manifest_string(manifest, "homepage").map(str::to_owned));
 
     if args.yes {
         match suggestion {
@@ -56,15 +58,11 @@ fn resolve_url(args: &InitArgs) -> Result<String, String> {
     Ok(url)
 }
 
-fn detect_url_from_package_json() -> Option<String> {
-    let pkg_path = std::env::current_dir().ok()?.join("package.json");
-    let content = std::fs::read_to_string(pkg_path).ok()?;
-    let parsed: serde_json::Value = serde_json::from_str(&content).ok()?;
-    parsed
-        .get("homepage")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
+fn manifest_string<'a>(manifest: Option<&'a serde_json::Value>, field: &str) -> Option<&'a str> {
+    manifest?
+        .get(field)?
+        .as_str()
+        .filter(|value| !value.is_empty())
 }
 
 fn prompt_url(suggestion: Option<&str>) -> Result<String, String> {
@@ -116,35 +114,30 @@ fn normalize_url(url: String) -> Result<String, String> {
     Ok(url)
 }
 
-fn resolve_name(args: &InitArgs, cwd: &std::path::Path) -> String {
+fn resolve_name(
+    args: &InitArgs,
+    cwd: &std::path::Path,
+    manifest: Option<&serde_json::Value>,
+) -> String {
     if let Some(ref name) = args.name {
         return name.clone();
     }
 
     // Detect from package.json `name` field or directory name
-    let detected = detect_name_from_package_json().unwrap_or_else(|| {
-        cwd.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("my-site")
-            .to_string()
-    });
+    let detected = manifest_string(manifest, "name")
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            cwd.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("my-site")
+                .to_string()
+        });
 
     if args.yes {
         return detected;
     }
 
     prompt_name(&detected).unwrap_or(detected)
-}
-
-fn detect_name_from_package_json() -> Option<String> {
-    let pkg_path = std::env::current_dir().ok()?.join("package.json");
-    let content = std::fs::read_to_string(pkg_path).ok()?;
-    let parsed: serde_json::Value = serde_json::from_str(&content).ok()?;
-    parsed
-        .get("name")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
 }
 
 fn prompt_name(suggestion: &str) -> Result<String, String> {
@@ -161,9 +154,9 @@ fn prompt_name(suggestion: &str) -> Result<String, String> {
     }
 }
 
-fn detect_framework(cwd: &std::path::Path) -> Option<String> {
+fn detect_framework(cwd: &std::path::Path, manifest: Option<&serde_json::Value>) -> Option<String> {
     // Check package.json dependencies
-    if let Some(framework) = detect_framework_from_package_json(cwd) {
+    if let Some(framework) = manifest.and_then(detect_framework_from_package_json) {
         return Some(framework);
     }
 
@@ -183,10 +176,7 @@ fn detect_framework(cwd: &std::path::Path) -> Option<String> {
     None
 }
 
-fn detect_framework_from_package_json(cwd: &std::path::Path) -> Option<String> {
-    let content = std::fs::read_to_string(cwd.join("package.json")).ok()?;
-    let parsed: serde_json::Value = serde_json::from_str(&content).ok()?;
-
+fn detect_framework_from_package_json(parsed: &serde_json::Value) -> Option<String> {
     // Collect all dependency keys (dependencies + devDependencies)
     let mut dep_keys: Vec<String> = Vec::new();
     for field in &["dependencies", "devDependencies"] {
@@ -306,7 +296,10 @@ mod tests {
     fn detect_framework_rust_project() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"test\"").unwrap();
-        let fw = detect_framework(dir.path());
+        let fw = detect_framework(
+            dir.path(),
+            crate::core::fix_templates::build_check::package_json(dir.path()).as_ref(),
+        );
         assert_eq!(fw.as_deref(), Some("Rust"));
     }
 
@@ -314,7 +307,10 @@ mod tests {
     fn detect_framework_go_project() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("go.mod"), "module example.com/test").unwrap();
-        let fw = detect_framework(dir.path());
+        let fw = detect_framework(
+            dir.path(),
+            crate::core::fix_templates::build_check::package_json(dir.path()).as_ref(),
+        );
         assert_eq!(fw.as_deref(), Some("Go"));
     }
 
@@ -323,7 +319,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pkg = r#"{"dependencies":{"next":"14.0.0","react":"18.0.0"}}"#;
         std::fs::write(dir.path().join("package.json"), pkg).unwrap();
-        let fw = detect_framework(dir.path());
+        let fw = detect_framework(
+            dir.path(),
+            crate::core::fix_templates::build_check::package_json(dir.path()).as_ref(),
+        );
         assert_eq!(fw.as_deref(), Some("Next.js"));
     }
 
@@ -332,7 +331,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pkg = r#"{"dependencies":{"react":"18.0.0","react-dom":"18.0.0"}}"#;
         std::fs::write(dir.path().join("package.json"), pkg).unwrap();
-        let fw = detect_framework(dir.path());
+        let fw = detect_framework(
+            dir.path(),
+            crate::core::fix_templates::build_check::package_json(dir.path()).as_ref(),
+        );
         assert_eq!(fw.as_deref(), Some("React"));
     }
 
@@ -342,14 +344,16 @@ mod tests {
         let pkg = r#"{"name":"my-site","homepage":"https://example.com"}"#;
         std::fs::write(dir.path().join("package.json"), pkg).unwrap();
 
-        // Temporarily change cwd is not reliable in tests; test the file parse logic directly
-        let content = std::fs::read_to_string(dir.path().join("package.json")).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&content).unwrap();
-        let homepage = parsed
-            .get("homepage")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        assert_eq!(homepage.as_deref(), Some("https://example.com"));
+        let manifest = crate::core::fix_templates::build_check::package_json(dir.path()).unwrap();
+        let args = InitArgs {
+            url: None,
+            name: None,
+            yes: true,
+        };
+        assert_eq!(
+            resolve_url(&args, Some(&manifest)).unwrap(),
+            "https://example.com"
+        );
     }
 
     #[test]

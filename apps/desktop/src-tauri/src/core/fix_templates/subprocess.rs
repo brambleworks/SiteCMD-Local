@@ -1,13 +1,15 @@
-//! Every build and package-manager child of the fix job runs with an explicit
-//! deny-by-default environment: PATH, HOME and CI, nothing else, so no
-//! INPUT_*, SITECMD_* or ACTIONS_ID_TOKEN_REQUEST_* value reaches
-//! repository-controlled code.
+//! Build and package-manager subprocesses inherit only PATH, HOME and CI.
+//! The allowlist governs each child's initial environment. Processes running
+//! under the same account share the job's privileges. Workflows must isolate
+//! repository code from jobs with credentials or OIDC permissions.
 
-use std::io::{BufRead, BufReader, ErrorKind};
+use std::io::{self, ErrorKind, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::constants::AUTOFIX_MAX_LOG_BYTES;
 
 /// The only parent variables a fix-job child may inherit. PATH locates the
 /// package manager and HOME keeps its cache and config lookups working.
@@ -63,8 +65,8 @@ pub struct Captured {
     pub log: String,
 }
 
-/// Runs to completion or the timeout; the log is both streams by line,
-/// capped and redacted, and the caller decides what to do with the status.
+/// Runs to completion or the timeout. The bounded, redacted log records lines
+/// from both streams in the order the readers complete them.
 /// A timeout is an outcome, not an error: it answers `status: None` with the
 /// output collected so far, so a hung step still explains itself.
 pub fn run_captured(mut command: Command, timeout: Duration) -> Result<Captured, String> {
@@ -74,8 +76,9 @@ pub fn run_captured(mut command: Command, timeout: Duration) -> Result<Captured,
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("{program} could not be started: {error}"))?;
-    let (tx, rx) = mpsc::channel::<String>();
-    for stream in [
+    let (tx, rx) = mpsc::channel::<()>();
+    let log = Arc::new(Mutex::new(Output::default()));
+    for (index, stream) in [
         child
             .stdout
             .take()
@@ -86,92 +89,124 @@ pub fn run_captured(mut command: Command, timeout: Duration) -> Result<Captured,
             .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>),
     ]
     .into_iter()
-    .flatten()
+    .enumerate()
     {
-        let tx = tx.clone();
-        std::thread::spawn(move || forward_lines(stream, &tx));
+        if let Some(stream) = stream {
+            let log = Arc::clone(&log);
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                capture_stream(stream, &log, index);
+                drop(tx);
+            });
+        }
     }
     drop(tx);
     let started_at = Instant::now();
-    let mut log = String::new();
-    let mut truncated = false;
     let status = loop {
-        while let Ok(line) = rx.try_recv() {
-            truncated |= !append_line(&mut log, &line);
-        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
                 if started_at.elapsed() >= timeout {
                     let _ = child.kill();
                     let _ = child.wait();
-                    while let Ok(line) = rx.try_recv() {
-                        truncated |= !append_line(&mut log, &line);
-                    }
                     let marker = format!("... {program} timed out after {}s\n", timeout.as_secs());
-                    return Ok(finished(log, truncated, &marker, None));
+                    return Ok(finished(&log, &marker, None));
                 }
                 std::thread::sleep(POLL_INTERVAL);
             }
             Err(error) => return Err(format!("{program} could not be waited on: {error}")),
         }
     };
-    let deadline = Instant::now() + DRAIN_GRACE;
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        match rx.recv_timeout(remaining) {
-            Ok(line) => {
-                if !append_line(&mut log, &line) {
-                    truncated = true;
-                    break;
-                }
-            }
-            Err(_) => break,
-        }
-    }
-    Ok(finished(log, truncated, "", status.code()))
+    let _ = rx.recv_timeout(DRAIN_GRACE);
+    Ok(finished(&log, "", status.code()))
 }
 
-/// Reads whole lines as bytes, so one invalid UTF-8 byte cannot end a stream
-/// early, and keeps reading to EOF even once nobody is listening: closing a
-/// pipe under a running child would signal it mid-build.
-fn forward_lines(stream: Box<dyn std::io::Read + Send>, tx: &mpsc::Sender<String>) {
-    let mut reader = BufReader::new(stream);
-    let mut buffer = Vec::new();
-    loop {
-        buffer.clear();
-        match reader.read_until(b'\n', &mut buffer) {
-            Ok(0) => break,
-            Ok(_) => {
-                while buffer
-                    .last()
-                    .is_some_and(|byte| *byte == b'\n' || *byte == b'\r')
-                {
-                    buffer.pop();
+#[derive(Default)]
+struct Output {
+    log: String,
+    pending: [Vec<u8>; 2],
+    discarding: [bool; 2],
+    truncated: bool,
+    closed: bool,
+}
+
+impl Output {
+    fn retained_bytes(&self) -> usize {
+        self.log.len() + self.pending.iter().map(Vec::len).sum::<usize>()
+    }
+
+    fn record_chunk(&mut self, index: usize, chunk: &[u8]) {
+        for fragment in chunk.split_inclusive(|&byte| byte == b'\n') {
+            if !self.discarding[index] {
+                if fragment.len() <= AUTOFIX_MAX_LOG_BYTES - self.retained_bytes() {
+                    self.pending[index].extend_from_slice(fragment);
+                } else {
+                    self.pending[index].clear();
+                    self.discarding[index] = true;
+                    self.truncated = true;
                 }
-                let _ = tx.send(String::from_utf8_lossy(&buffer).into_owned());
             }
+            if fragment.ends_with(b"\n") {
+                if self.discarding[index] {
+                    self.discarding[index] = false;
+                } else {
+                    self.complete_line(index);
+                }
+            }
+        }
+    }
+
+    fn complete_line(&mut self, index: usize) {
+        let pending = &self.pending[index];
+        let bytes = pending.strip_suffix(b"\n").unwrap_or(pending);
+        let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+        let line = String::from_utf8_lossy(bytes);
+        let other_bytes = self.pending[1 - index].len();
+        if self.log.len() + other_bytes + line.len() < AUTOFIX_MAX_LOG_BYTES {
+            self.log.push_str(&line);
+            self.log.push('\n');
+        } else {
+            self.truncated = true;
+        }
+        self.pending[index].clear();
+    }
+}
+
+fn capture_stream(mut stream: impl Read, log: &Mutex<Output>, index: usize) {
+    let mut buffer = [0; 8192];
+    loop {
+        let count = match stream.read(&mut buffer) {
+            Ok(count) => count,
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(_) => break,
+            Err(_) => return,
+        };
+        let mut output = log
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if output.closed {
+            drop(output);
+            let _ = io::copy(&mut stream, &mut io::sink());
+            return;
         }
+        if count == 0 {
+            if !output.pending[index].is_empty() {
+                output.complete_line(index);
+            }
+            return;
+        }
+        output.record_chunk(index, &buffer[..count]);
     }
 }
 
-/// Appends the line unless it would carry the log past its cap.
-fn append_line(log: &mut String, line: &str) -> bool {
-    if log.len() + line.len() + 1 > crate::constants::AUTOFIX_MAX_LOG_BYTES {
-        return false;
-    }
-    log.push_str(line);
-    log.push('\n');
-    true
-}
+fn finished(output: &Mutex<Output>, trailer: &str, status: Option<i32>) -> Captured {
+    let mut output = output
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    output.closed = true;
+    let mut log = std::mem::take(&mut output.log);
+    let truncated = output.truncated;
+    drop(output);
 
-/// Every exit shares the cap marker, its trailer, and the redaction pass.
-fn finished(mut log: String, truncated: bool, trailer: &str, status: Option<i32>) -> Captured {
     if truncated {
         log.push_str("... (log truncated)\n");
     }
@@ -185,6 +220,45 @@ fn finished(mut log: String, truncated: bool, trailer: &str, status: Option<i32>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_stdout_and_stderr_lines_keep_their_arrival_order() {
+        let output = Mutex::new(Output::default());
+        capture_stream("starting build\n".as_bytes(), &output, 0);
+        capture_stream("first warning\n".as_bytes(), &output, 1);
+        capture_stream("building assets\n".as_bytes(), &output, 0);
+        capture_stream("build failed\n".as_bytes(), &output, 1);
+        assert_eq!(
+            finished(&output, "", Some(1)).log,
+            "starting build\nfirst warning\nbuilding assets\nbuild failed\n"
+        );
+    }
+
+    #[test]
+    fn a_partial_stdout_line_waits_for_completion_while_stderr_is_recorded() {
+        let mut output = Output::default();
+        output.record_chunk(0, b"partial ");
+        output.record_chunk(1, b"warning\n");
+        output.record_chunk(0, b"stdout\n");
+        assert_eq!(output.log, "warning\npartial stdout\n");
+    }
+
+    #[test]
+    fn oversized_unterminated_output_never_buffers_more_than_the_log_cap() {
+        let cap = AUTOFIX_MAX_LOG_BYTES;
+        let mut output = Output::default();
+        let chunk = [b'x'; 8192];
+        for _ in 0..(cap * 3).div_ceil(chunk.len()) {
+            output.record_chunk(0, &chunk);
+            assert!(output.retained_bytes() <= cap);
+        }
+        output.record_chunk(1, b"warning\n");
+        let output = Mutex::new(output);
+        assert_eq!(
+            finished(&output, "", Some(0)).log,
+            "warning\n... (log truncated)\n"
+        );
+    }
 
     #[test]
     fn the_child_environment_is_deny_by_default() {
