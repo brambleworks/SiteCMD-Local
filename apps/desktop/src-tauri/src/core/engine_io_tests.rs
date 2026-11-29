@@ -9,11 +9,43 @@ fn database_offers(content: &str, enabled: bool) -> Vec<DatabaseTargetOffer> {
     let root = tempdir().unwrap();
     fs::write(root.path().join(".env"), content).unwrap();
     let listing = list_project(root.path()).unwrap();
-    crate::core::engine_facts::session_request(&listing, enabled, 0, &|| false, root.path(), 100)
+    crate::core::engine_facts::session_request(&listing, enabled, 0, &|| false, root.path(), 1024)
         .unwrap()
         .request
         .options
         .databases
+}
+
+#[test]
+fn dotenv_reads_stop_at_the_shared_scan_text_budget() {
+    let root = tempdir().unwrap();
+    for name in [".env.local", ".env.development"] {
+        fs::write(root.path().join(name), "APP_DEBUG=true\n").unwrap();
+    }
+    let listing = list_project(root.path()).unwrap();
+    let result =
+        crate::core::engine_facts::session_request(&listing, true, 0, &|| false, root.path(), 20);
+    assert!(matches!(
+        result,
+        Err(sitecmd_protocol::engine_abi::AuditFailure::TextBudget(20))
+    ));
+}
+
+#[test]
+fn git_index_read_failure_does_not_answer_untracked() {
+    let root = tempdir().unwrap();
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(root.path())
+        .status()
+        .unwrap()
+        .success());
+    fs::write(root.path().join(".git/index"), "invalid index").unwrap();
+    let listing = list_project(root.path()).unwrap();
+    let io = ProjectIo::new(&listing);
+    assert!(io
+        .git_tracked(&[RelPath::parse("tracked.rs").unwrap()])
+        .is_err());
 }
 
 #[test]
@@ -287,7 +319,7 @@ fn database_ids_follow_discovery_order_across_engines() {
         0,
         &|| false,
         listing.root(),
-        100,
+        1024,
     )
     .unwrap();
     assert_eq!(

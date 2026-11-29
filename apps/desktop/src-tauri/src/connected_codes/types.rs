@@ -170,6 +170,8 @@ pub enum BaselineStatus {
 pub struct BaselineReceipt {
     pub status: BaselineStatus,
     pub key_version: i64,
+    #[serde(default)]
+    pub withheld_routes: u64,
 }
 
 /// GitHub secrets are never serializable CLI output.

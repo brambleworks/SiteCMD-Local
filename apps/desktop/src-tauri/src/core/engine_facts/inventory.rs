@@ -1,4 +1,4 @@
-use crate::core::project_listing::{NativeFile, ProjectListing};
+use crate::core::project_listing::{NativeFile, ProjectListing, MAX_METADATA_PROBE_ENTRIES};
 use crate::core::safe_fs::read_project_path;
 use sitecmd_protocol::database_env::is_private_dotenv;
 use sitecmd_protocol::engine_abi::{
@@ -126,13 +126,14 @@ impl<'a> FileOffers<'a> {
         ] {
             self.metadata_path(listing, &root.join(relative));
         }
+        let mut remaining = MAX_METADATA_PROBE_ENTRIES;
         let mut candidates = vec![root.to_owned()];
         for parent in ["", "apps", "packages"] {
             let dir = root.join(parent);
             if !parent.is_empty() && !listing.observed_safe_directory(&dir) {
                 continue;
             }
-            let children = listing.observed_children(&dir);
+            let children = listing.probe_children(&dir, &mut remaining, |_| true)?;
             for child in children {
                 if cancelled() {
                     return Err(AuditFailure::Cancelled);
@@ -171,14 +172,11 @@ impl<'a> FileOffers<'a> {
             }
             // Only root-level and immediate child Drupal manifests are probed.
             if dir == root || dir.parent() == Some(root) {
-                for path in listing.observed_children(&dir) {
-                    if path
-                        .file_name()
-                        .and_then(|name| name.to_str())
+                for path in listing.probe_children(&dir, &mut remaining, |name| {
+                    name.to_str()
                         .is_some_and(|name| name.ends_with(".info.yml"))
-                    {
-                        self.metadata_path(listing, &path);
-                    }
+                })? {
+                    self.metadata_path(listing, &path);
                 }
             }
         }

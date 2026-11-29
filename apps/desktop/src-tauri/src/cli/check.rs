@@ -32,20 +32,11 @@ pub async fn run(args: CheckArgs) -> Result<u8, String> {
 }
 
 fn install_hook(strict: bool) -> Result<u8, String> {
-    // Verify.git/ exists
+    use std::io::Write;
+
     let cwd = std::env::current_dir()
-        .map_err(|e| format!("failed to determine current directory: {}", e))?;
-
-    let git_dir = cwd.join(".git");
-    if !git_dir.is_dir() {
-        return Err(
-            "Not a git repository. Run `sitecmd check --install` from within a git repo."
-                .to_string(),
-        );
-    }
-
-    // Create.git/hooks/ if needed
-    let hooks_dir = git_dir.join("hooks");
+        .map_err(|error| format!("failed to determine current directory: {error}"))?;
+    let hooks_dir = crate::core::git::hooks_dir(&cwd)?;
     std::fs::create_dir_all(&hooks_dir)
         .map_err(|e| format!("failed to create {}: {}", hooks_dir.display(), e))?;
 
@@ -61,21 +52,27 @@ fn install_hook(strict: bool) -> Result<u8, String> {
     );
 
     let hook_path = hooks_dir.join("pre-push");
-    std::fs::write(&hook_path, &script)
-        .map_err(|e| format!("failed to write {}: {}", hook_path.display(), e))?;
-
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&hook_path, std::fs::Permissions::from_mode(0o755)).map_err(
-            |e| {
-                format!(
-                    "failed to set permissions on {}: {}",
-                    hook_path.display(),
-                    e
-                )
-            },
-        )?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o755);
+    }
+    let mut hook = options.open(&hook_path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            format!(
+                "Existing hook at {}. Add this line to it: {check_cmd}",
+                hook_path.display()
+            )
+        } else {
+            format!("failed to create {}: {error}", hook_path.display())
+        }
+    })?;
+    if let Err(error) = hook.write_all(script.as_bytes()) {
+        drop(hook);
+        let _ = std::fs::remove_file(&hook_path);
+        return Err(format!("failed to write {}: {error}", hook_path.display()));
     }
 
     eprintln!("Installed pre-push hook at {}", hook_path.display());
@@ -114,8 +111,9 @@ async fn run_check(args: CheckArgs) -> Result<u8, String> {
         // Strict compares against the previous export, so it always scans
         // fresh; reusing the <24h cache would diff a scan against itself.
         let baseline = read_baseline_failing_ids(&sitecmd_dir)?;
+        let requested_url = target.url.clone();
         let scan = run_fresh_scan(target).await?;
-        export_native_scan(&sitecmd_dir, &scan);
+        export_native_scan(&sitecmd_dir, &scan, &requested_url);
         return Ok(strict_verdict(&scan, baseline.as_ref(), threshold));
     }
 
@@ -241,15 +239,14 @@ async fn load_or_rescan(
         if serde_json::from_str::<super::hosted::report::Artifact>(&contents).is_ok() {
             return run_fresh_scan(target).await;
         }
-        match serde_json::from_str::<ScanResult>(&contents) {
+        match serde_json::from_str::<super::export::CachedScan<ScanResult>>(&contents) {
             Ok(cached) => {
-                if is_fresh(&cached.timestamp)
-                    && url::Url::parse(&cached.url)
-                        .is_ok_and(|url| url.origin() == target.url.origin())
+                if is_fresh(&cached.scan.timestamp)
+                    && cached.requested_url.as_deref() == Some(target.url.as_str())
                 {
-                    return Ok(cached);
+                    return Ok(cached.scan);
                 }
-                eprintln!("Scan data is stale or belongs to another origin. Running fresh scan...");
+                eprintln!("Scan data is stale or belongs to another URL. Running fresh scan...");
             }
             Err(e) => {
                 eprintln!(
@@ -262,9 +259,10 @@ async fn load_or_rescan(
         eprintln!("No scan data found. Running fresh scan...");
     }
 
+    let requested_url = target.url.clone();
     let scan = run_fresh_scan(target).await?;
 
-    export_native_scan(sitecmd_dir, &scan);
+    export_native_scan(sitecmd_dir, &scan, &requested_url);
     Ok(scan)
 }
 
@@ -459,7 +457,11 @@ mod tests {
             cached.timestamp = now_utc().to_rfc3339();
             std::fs::write(
                 dir.path().join("last-scan.json"),
-                serde_json::to_vec(&cached).unwrap(),
+                serde_json::to_vec(&super::super::export::CachedScan {
+                    requested_url: Some(url.clone()),
+                    scan: &cached,
+                })
+                .unwrap(),
             )
             .unwrap();
 
@@ -472,12 +474,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cache_for_a_different_url_requires_a_scan() {
+    async fn cache_for_a_different_page_on_the_same_origin_requires_a_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let target = lane::Target::resolve(&format!("{origin}/app"), None)
+            .await
+            .unwrap();
+        let mut cached = scan(100, vec![]);
+        cached.url = format!("{origin}/about");
+        cached.timestamp = now_utc().to_rfc3339();
+        let mut artifact = serde_json::to_value(&cached).unwrap();
+        artifact["requestedUrl"] = serde_json::json!(cached.url);
+        std::fs::write(dir.path().join("last-scan.json"), artifact.to_string()).unwrap();
+        drop(listener);
+
+        assert!(load_or_rescan(dir.path(), target).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn cache_without_a_requested_url_requires_a_scan() {
         let dir = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let target = lane::Target::resolve(&url, None).await.unwrap();
         let mut cached = scan(100, vec![]);
+        cached.url = url.clone();
         cached.timestamp = now_utc().to_rfc3339();
         std::fs::write(
             dir.path().join("last-scan.json"),

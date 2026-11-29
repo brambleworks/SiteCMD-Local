@@ -62,7 +62,10 @@ async fn login_second_interrupt_reports_committed_custody() {
         let observed = Arc::new(Mutex::new(Vec::<String>::new()));
         let captured = observed.clone();
         let requests_path = path.join("requests.json");
-        let mut responses = vec![fixture("issued"), fixture("login")];
+        let (login, status) = fixture("login");
+        let mut login: serde_json::Value = serde_json::from_str(&login).unwrap();
+        login["account_name"] = serde_json::Value::Null;
+        let mut responses = vec![fixture("issued"), (login.to_string(), status)];
         if during_save {
             responses.push(if mode == "cleanup-failed" {
                 fixture("secrets-unavailable")

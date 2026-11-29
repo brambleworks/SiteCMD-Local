@@ -84,7 +84,8 @@ Tests use temporary files from `test_helpers.rs`; no database server is needed.
 - Payloads built here use `sitecmd_protocol::sync` types and must satisfy
   `/docs/engineering/connected-service/connected-protocol-spec.md`.
 - `../cli/connected.rs`, `../cli/connected_submit.rs`, and `../cli/connect.rs` open the store.
-- `/.github/actions/sitecmd-gate/action.yml` points `SITECMD_DB_PATH` at a runner-temporary file.
+- The merge gate builds its candidate from in-memory checkout evidence through
+  `connected_payload.rs`. It shares the coverage and occurrence encoding used by stored scans.
 
 ## Guide triggers
 

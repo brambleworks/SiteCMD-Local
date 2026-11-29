@@ -169,27 +169,37 @@ pub fn resolve_local_sqlite_path(
         return None;
     }
 
-    let mut path_value = if let Some(rest) = normalized.strip_prefix("sqlite:") {
-        rest.to_string()
-    } else if let Some(rest) = normalized.strip_prefix("file:") {
-        rest.to_string()
-    } else {
-        normalized.to_string()
+    let path_value = normalized
+        .strip_prefix("sqlite:")
+        .or_else(|| normalized.strip_prefix("file:"))
+        .unwrap_or(normalized);
+    let path_value = path_value
+        .split_once('?')
+        .map_or(path_value, |(path, _)| path);
+    let slashes = path_value.bytes().take_while(|&byte| byte == b'/').count();
+    let path_value = match slashes {
+        0 | 1 => path_value,
+        _ if path_value[slashes..].starts_with('\\') => return None,
+        2 => &path_value[2..],
+        _ if cfg!(windows) && Path::new(&path_value[slashes..]).is_absolute() => {
+            &path_value[slashes..]
+        }
+        _ => &path_value[slashes - 1..],
     };
-
-    if let Some((before_query, _)) = path_value.split_once('?') {
-        path_value = before_query.to_string();
+    if matches!(
+        path_value.as_bytes(),
+        [b'\\', b'/' | b'\\', ..] | [b'/', b'\\', ..]
+    ) {
+        return None;
     }
-
-    if path_value.starts_with("//") && !path_value.starts_with("///") {
-        path_value = path_value.trim_start_matches('/').to_string();
-    } else if path_value.starts_with("///") {
-        path_value = format!("/{}", path_value.trim_start_matches('/'));
-    }
-
-    let candidate = PathBuf::from(path_value);
+    let candidate = Path::new(path_value);
     let candidate = if candidate.is_absolute() {
-        candidate
+        candidate.to_path_buf()
+    } else if matches!(
+        candidate.components().next(),
+        Some(std::path::Component::Prefix(_))
+    ) {
+        return None;
     } else if let Some(env_path) = env_file_path.and_then(Path::parent) {
         env_path.join(candidate)
     } else {
@@ -201,8 +211,13 @@ pub fn resolve_local_sqlite_path(
 
 fn bound_local_sqlite_path(candidate: &Path, project_root: &Path) -> Option<PathBuf> {
     let root = project_root.canonicalize().ok()?;
-    let candidate = candidate.canonicalize().ok()?;
-    (candidate != root && candidate.starts_with(root)).then_some(candidate)
+    let relative = candidate
+        .strip_prefix(project_root)
+        .or_else(|_| candidate.strip_prefix(&root))
+        .ok()?;
+    let dir = crate::core::safe_fs::open_project_dir(&root).ok()?;
+    let resolved = dir.canonicalize(relative).ok()?;
+    (!resolved.as_os_str().is_empty() && resolved != Path::new(".")).then(|| root.join(resolved))
 }
 
 fn strip_wrapping_quotes(value: &str) -> &str {
@@ -356,6 +371,44 @@ mod tests {
         .expect("all resolved candidates are loopback");
         assert_eq!(config.get_hosts().len(), 2);
         assert!(config.get_hostaddrs().is_empty());
+    }
+
+    #[test]
+    fn resolves_sqlite_double_slash_and_file_triple_slash_urls() {
+        let project = tempdir().unwrap();
+        let db = project.path().join("dev.db");
+        std::fs::write(&db, "").unwrap();
+        let expected = db.canonicalize().unwrap();
+        #[cfg(unix)]
+        let file_url = format!("file://{}", db.display());
+        #[cfg(windows)]
+        let file_url = format!("file:///{}", db.to_string_lossy().replace('\\', "/"));
+
+        for url in ["sqlite://dev.db", file_url.as_str()] {
+            assert_eq!(
+                resolve_local_sqlite_path(url, project.path(), None),
+                Some(expected.clone()),
+                "{url}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_sqlite_network_and_device_prefixes() {
+        let project = tempdir().unwrap();
+        for (url, path) in [
+            (r"file:\\fixture\local.db", r"\\fixture\local.db"),
+            (r"file:\\?\local.db", r"\\?\local.db"),
+            (r"file:\\.\local.db", r"\\.\local.db"),
+            (r"file://\fixture.db", r"\fixture.db"),
+        ] {
+            std::fs::write(project.path().join(path), "").unwrap();
+            assert!(
+                resolve_local_sqlite_path(url, project.path(), None).is_none(),
+                "{url}"
+            );
+        }
     }
 
     #[test]

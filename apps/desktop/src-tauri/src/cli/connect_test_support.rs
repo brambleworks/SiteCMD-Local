@@ -246,13 +246,15 @@ pub(super) fn success(version: i64) -> Vec<Reply> {
     let mut approved = fixture("connect");
     approved["body"]["key_version"] = json!(version);
     approved["body"]["site_url"] = json!(SITE_URL);
+    let baseline = if version == 1 {
+        "baseline-bootstrapped"
+    } else {
+        "baseline-applied"
+    };
     vec![
         Reply::fixture("issued"),
         Reply::json(200, approved["body"].clone()),
-        Reply::json(
-            200,
-            json!({"status": if version == 1 { "bootstrapped" } else { "applied" }, "key_version":version}),
-        ),
+        Reply::fixture(baseline),
         Reply::fixture("secrets-token"),
         Reply {
             status: 200,

@@ -107,7 +107,6 @@ describe("sitecmd-gate action verdict", () => {
           SITECMD_CI_TOKEN: "sitecmd_ci_test",
           SITECMD_CONNECTION_PASSPHRASE: "correct horse battery staple",
           SITECMD_CONNECTION_EXPORT: "{}",
-          SITECMD_DB_PATH: path.join(root, "sitecmd.db"),
           SITECMD_STRICT: strict,
           SITECMD_FAIL_ON: "high",
           STUB_OUTCOME: outcome,

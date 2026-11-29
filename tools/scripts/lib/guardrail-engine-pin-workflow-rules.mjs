@@ -133,7 +133,7 @@ export function publicEnginePinWorkflowFailures(fields, events, jobs, steps) {
   const commands = jobSteps
     .filter((step) => !step.has("if") && !step.has("continue-on-error"))
     .flatMap((step) => (runCommand(step) ?? "").split("\n"));
-  const fetch = commands.indexOf("pnpm engine:fetch");
+  const fetch = commands.indexOf("node tools/scripts/fetch-engine.mjs");
   const build = commands.indexOf(
     "cargo build --release --locked --manifest-path crates/cli/Cargo.toml",
   );

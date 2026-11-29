@@ -23,11 +23,13 @@ redaction. Its production code does no I/O and reads no clock.
   reports, domains, and delimiter-aware check and producer rule identities.
 - `src/route.rs`: versioned route canonicalization; `src/url_path.rs` and `src/network_class.rs`
   hold path comparison, address classification, and URL identity.
+- `src/storable.rs`: unchanged-route storage admission, including Connect's likely credential
+  path rule.
 - `src/log_sanitizer.rs` and `src/log_sanitizer/`: redaction of credentials and secrets in logs
   and evidence.
 - `src/time.rs` and `src/time/`: timestamp and calendar types for wire and stored data.
 - The other files in `src/` each hold one shared concern: scores, coverage, capability manifests,
-  release provenance, page facts, stacks, the storage gate, skipped scopes, header lines, scanner
+  release provenance, page facts, stacks, skipped scopes, header lines, scanner
   identity, brief copy, dotenv database declarations, and project path lookup.
 - `tests/time_compatibility.rs`: timestamp formatting compatibility.
 
@@ -67,6 +69,8 @@ key, never as source text or paths.
   `/tools/scripts/lib/guardrail-sync-payload-rules.mjs`.
 - `src/route.rs` keeps `CANONICALIZER_VERSION`; a rule change is a new version:
   `/tools/scripts/lib/guardrail-scan-scope-rules.mjs`.
+- `src/storable.rs` applies Connect's credential-path classification to the parsed path alongside
+  the other storage checks. `../../tests/fixtures/sync/route-cases.json` pins both decisions.
 - Text is redacted whole before it is truncated, sliced, or windowed, and scan evidence uses
   evidence redaction: `/tools/scripts/lib/guardrail-redaction-order-rules.mjs`.
 - Wire identifiers accept and reject exactly the examples in
@@ -99,6 +103,8 @@ cargo test --locked -p sitecmd-protocol
 - `src/sync/*.rs`
 - `src/vocab.rs`
 - `src/route.rs`
+- `src/storable.rs`
+- `src/url_path.rs`
 - `src/manifest.rs`
 - `src/code_scan.rs`
 - `src/identity.rs`

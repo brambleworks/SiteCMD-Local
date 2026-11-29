@@ -26,6 +26,7 @@ pub(super) struct SessionInputs<'a> {
     pub(super) request: SessionBegin,
     pub(super) files: Vec<NativeOffer<'a>>,
     pub(super) databases: HashMap<String, Target>,
+    pub(super) remaining_text_bytes: u64,
 }
 
 pub(super) fn session_request<'a>(
@@ -36,7 +37,13 @@ pub(super) fn session_request<'a>(
     audit_root: &Path,
     text_budget: u64,
 ) -> Result<SessionInputs<'a>, AuditFailure> {
-    let databases = Databases::collect(listing, audit_root, inspect_local_databases, cancelled)?;
+    let databases = Databases::collect(
+        listing,
+        audit_root,
+        inspect_local_databases,
+        cancelled,
+        text_budget,
+    )?;
     let root = listing.root();
     let mut files = FileOffers::default();
     files.inventory(listing, cancelled)?;
@@ -71,5 +78,6 @@ pub(super) fn session_request<'a>(
         request,
         files: files.native,
         databases: databases.targets,
+        remaining_text_bytes: text_budget - databases.text_bytes,
     })
 }

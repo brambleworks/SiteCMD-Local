@@ -204,6 +204,61 @@ fn a_large_package_lock_is_answered_without_spending_the_text_budget() {
 }
 
 #[test]
+fn listed_and_offered_dependencies_share_a_cumulative_read_budget() {
+    const TOTAL: u64 = 256 * 1024 * 1024;
+    let size = MAX_DEPENDENCY_FILE_BYTES;
+    let full_reads = (TOTAL / size - 1) as FileOfferId;
+    let listed = listing("pnpm-lock.yaml", size - 1, EntryKind::File);
+    let mut files: Vec<_> = (0..=full_reads)
+        .map(|id| AuditFileOffer {
+            id,
+            ..offer(
+                &format!("packages/{id}/lockfile"),
+                AuditFileKind::Dependency {},
+                size,
+            )
+        })
+        .collect();
+    let last = full_reads + 1;
+    files.push(AuditFileOffer {
+        id: last,
+        ..offer("packages/last/lockfile", AuditFileKind::Dependency {}, 1)
+    });
+    let mut budget = ReadBudget::new(0, 0);
+    let mut answer =
+        |io: &RecordingIo, want| answer_for_inventory(&listed, &files, &[], &mut budget, io, &want);
+
+    {
+        let io = RecordingIo {
+            bytes: Some(vec![b' '; (size - 1) as usize]),
+            ..Default::default()
+        };
+        let (_, body) = answer(&io, file_want("pnpm-lock.yaml")).into_parts();
+        assert_eq!(body.len() as u64, size - 1);
+    }
+
+    let io = RecordingIo {
+        bytes: Some(vec![b' '; size as usize]),
+        ..Default::default()
+    };
+    for id in 0..full_reads {
+        let (_, body) = answer(&io, Want::OfferedFile { id }).into_parts();
+        assert_eq!(body.len() as u64, size);
+    }
+    let refused = answer(&io, Want::OfferedFile { id: full_reads });
+    assert_eq!(io.calls.borrow().len(), full_reads as usize);
+    refuse(refused, Refusal::BudgetSpent);
+
+    let last_io = RecordingIo {
+        bytes: Some(vec![b' ']),
+        ..Default::default()
+    };
+    let (_, body) = answer(&last_io, Want::OfferedFile { id: last }).into_parts();
+    assert_eq!(body, b" ");
+    assert_eq!(last_io.calls.into_inner(), [Call::Offer(last, 1)]);
+}
+
+#[test]
 fn a_large_source_file_still_answers_too_large() {
     // Bug: Extending the lockfile cap to source lets an oversized source file through.
     let path = "src/package-lock.json.ts";

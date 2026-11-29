@@ -8,6 +8,8 @@ export function codeScanSecurityFailures(read) {
   const scopeTests = read("apps/desktop/src-tauri/src/core/project_listing_tests.rs");
   const protocol = read("apps/desktop/src-tauri/crates/protocol/src/engine_abi/mod.rs");
   const sessionHost = read("apps/desktop/src-tauri/src/core/audit/session_host.rs");
+  const auditSession = read("apps/desktop/src-tauri/src/core/audit/audit_session.rs");
+  const metadataProbe = read("apps/desktop/src-tauri/src/core/project_listing/probe_facts.rs");
   const sessionTests = read("apps/desktop/src-tauri/src/core/audit/session_host/tests.rs");
   const listing = read("apps/desktop/src-tauri/src/core/project_listing.rs");
   const networkPolicy =
@@ -25,8 +27,12 @@ export function codeScanSecurityFailures(read) {
   if (!(
     databaseTargets.includes("bound_local_sqlite_path") &&
     databaseTargets.includes("project_root.canonicalize()") &&
-    databaseTargets.includes("candidate.canonicalize()") &&
-    databaseTargets.includes("candidate.starts_with(root)") &&
+    databaseTargets.includes(".strip_prefix(project_root)") &&
+    databaseTargets.includes("open_project_dir(&root)") &&
+    databaseTargets.includes("dir.canonicalize(relative)") &&
+    !databaseTargets.includes("candidate.canonicalize()") &&
+    orderedBefore(databaseTargets, "path_value.as_bytes()", "bound_local_sqlite_path(&candidate") &&
+    databaseTargets.includes("rejects_sqlite_network_and_device_prefixes") &&
     databaseDiscovery.includes("resolve_local_sqlite_path(value, root, Some(env_file))?") &&
     databaseTargets.includes("dot_root_rejects_unlisted_sqlite") &&
     databaseTargets.includes("security_regression_rejects_absolute_sqlite_paths_outside_project") &&
@@ -39,7 +45,10 @@ export function codeScanSecurityFailures(read) {
   if (!(
     protocol.includes("pub const AUDIT_MAX_FILES: usize = 5_000;") &&
     protocol.includes("pub const AUDIT_MAX_FILE_BYTES: u64 = 1_000_000;") &&
+    auditSession.includes("ReadBudget::new(") &&
+    auditSession.includes("remaining_text_bytes,") &&
     sessionHost.includes("ReadBudget::new(CODE_SCAN_MAX_TEXT_BYTES, AUDIT_MAX_FILE_BYTES)") &&
+    orderedBefore(metadataProbe, "remaining.checked_sub(1)", "children.push(") &&
     listing.includes("list_project_with_limits(root, MAX_PROJECT_FILES, MAX_PROJECT_DEPTH)") &&
     listing.includes("if depth > self.max_depth") &&
     listing.includes("if self.visited_entries >= self.max_files") &&

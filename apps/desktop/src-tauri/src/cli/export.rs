@@ -12,7 +12,7 @@ mod labels;
 mod rules_markdown;
 
 use artifacts::build_last_scan_json;
-pub(super) use artifacts::write_file;
+pub(super) use artifacts::{write_file, write_report_file};
 use fix_prompts::enrich_with_fix_prompts;
 use issues_json::build_issues_json;
 use issues_markdown::build_issues_md;
@@ -20,8 +20,20 @@ pub use labels::verify_hint;
 use rules_markdown::build_rules_md;
 pub(super) use rules_markdown::render_rules_md;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct CachedScan<T> {
+    #[serde(rename = "requestedUrl", skip_serializing_if = "Option::is_none")]
+    pub(super) requested_url: Option<String>,
+    #[serde(flatten)]
+    pub(super) scan: T,
+}
+
 /// Write the complete scan artifact set under `.sitecmd/`.
-pub fn export_scan(sitecmd_dir: &Path, result: &ScanResult) -> Result<(), String> {
+pub(super) fn export_scan(
+    sitecmd_dir: &Path,
+    result: &ScanResult,
+    requested_url: &url::Url,
+) -> Result<(), String> {
     let sanitized = enrich_with_fix_prompts(result.clone())?;
     std::fs::create_dir_all(sitecmd_dir)
         .map_err(|e| format!("failed to create {}: {}", sitecmd_dir.display(), e))?;
@@ -29,7 +41,7 @@ pub fn export_scan(sitecmd_dir: &Path, result: &ScanResult) -> Result<(), String
     write_file(
         sitecmd_dir,
         "last-scan.json",
-        &build_last_scan_json(&sanitized)?,
+        &build_last_scan_json(&sanitized, Some(requested_url))?,
     )?;
     write_file(sitecmd_dir, "issues.md", &build_issues_md(&sanitized))?;
     write_file(sitecmd_dir, "issues.json", &build_issues_json(&sanitized)?)?;
@@ -38,11 +50,11 @@ pub fn export_scan(sitecmd_dir: &Path, result: &ScanResult) -> Result<(), String
     Ok(())
 }
 
-pub(super) fn export_native_scan(sitecmd_dir: &Path, scan: &ScanResult) {
+pub(super) fn export_native_scan(sitecmd_dir: &Path, scan: &ScanResult, requested_url: &url::Url) {
     if super::hosted::report::read_artifact(sitecmd_dir).is_ok() {
         return;
     }
-    if let Err(e) = export_scan(sitecmd_dir, scan) {
+    if let Err(e) = export_scan(sitecmd_dir, scan, requested_url) {
         eprintln!("Warning: failed to export scan results: {}", e);
     }
 }
@@ -79,8 +91,10 @@ mod tests {
         });
         let result: ScanResult = serde_json::from_value(stored.clone()).unwrap();
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&build_last_scan_json(&result).unwrap())
-                .unwrap(),
+            serde_json::from_str::<serde_json::Value>(
+                &build_last_scan_json(&result, None).unwrap()
+            )
+            .unwrap(),
             stored,
         );
         assert_eq!(
@@ -393,8 +407,12 @@ mod tests {
         issue.manual_fix = Some("Set Content-Security-Policy in the server config.".into());
 
         let dir = tempfile::tempdir().expect("temp dir");
-        export_scan(dir.path(), &make_scan_result(vec![issue]))
-            .expect("free export should succeed");
+        export_scan(
+            dir.path(),
+            &make_scan_result(vec![issue]),
+            &url::Url::parse("https://example.com").unwrap(),
+        )
+        .expect("free export should succeed");
         let md = std::fs::read_to_string(dir.path().join("issues.md")).expect("issues.md");
 
         assert!(md.contains("Set Content-Security-Policy in the server config."));
@@ -414,8 +432,12 @@ mod tests {
         issue.raw_data = Some(serde_json::json!({ "header": null }));
 
         let dir = tempfile::tempdir().expect("temp dir");
-        export_scan(dir.path(), &make_scan_result(vec![issue]))
-            .expect("free export should succeed");
+        export_scan(
+            dir.path(),
+            &make_scan_result(vec![issue]),
+            &url::Url::parse("https://example.com").unwrap(),
+        )
+        .expect("free export should succeed");
 
         let stored = std::fs::read_to_string(dir.path().join("last-scan.json"))
             .expect("last-scan.json should exist");
@@ -451,7 +473,8 @@ mod tests {
             .expect("module prompt");
         assert!(!expected.is_empty());
         let dir = tempfile::tempdir().expect("temp dir");
-        export_scan(dir.path(), &result).expect("core export should succeed");
+        export_scan(dir.path(), &result, &url::Url::parse(&result.url).unwrap())
+            .expect("core export should succeed");
 
         let stored = std::fs::read_to_string(dir.path().join("last-scan.json"))
             .expect("last-scan.json should exist");

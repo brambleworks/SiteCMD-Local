@@ -45,7 +45,10 @@ access, and the Web Scan vocabulary.
 1. `list_project` walks the root, skipping the directories in the engine host's
    `walker_pruning`, and charges every visited entry against the traversal budget before applying scope, byte, and depth limits.
 2. `engine_facts::session_request` builds the `SessionBegin` request and the file offers. With
-   `--inspect-local-databases` it also offers local database targets.
+   `--inspect-local-databases` it charges dotenv reads against the shared text budget before
+   parsing them and offers local database targets. Framework probes share a separate entry limit
+   for directories omitted by the walker. Reaching the probe limit stops the scan with an
+   incomplete coverage error.
 3. `audit/audit_session.rs` begins an `Audit` task and loops: each want is answered through
    `ProjectIo`, and `AnalyzeFiles` wants go to the module's per-file workers, until `Done`.
 4. `audit/session_host/report.rs` checks the report against the module's rule inventory and builds the
@@ -68,12 +71,18 @@ access, and the Web Scan vocabulary.
 - No reqwest client is constructed here: `/tools/scripts/audit/forbid-adhoc-rust-patterns.sh`.
 - PostgreSQL inspection reaches only loopback hosts or local sockets, and remote targets are
   refused: the tests in `database_targets.rs` and `engine_io_tests.rs`.
+- SQLite resolves scoped paths through the opened project directory after refusing network and
+  device prefixes. Regression tests live in `database_targets.rs`.
+- An unavailable Git index is a host refusal for both path and file-offer tracking requests.
+  See `git_index_read_failure_does_not_answer_untracked` in `engine_io_tests.rs`.
 - Checkout identity reads only HEAD. Provenance skips `git status` for a checkout that configures a
   Git filter locally, so such a checkout reads as not clean, including LFS checkouts with a
   locally installed filter, nbstripout, and git-crypt. For other checkouts it ignores submodule
   worktree changes and still reads a moved submodule commit as dirty. See `checkout_with_a_configured_filter_never_requests_status` and
   `a_clean_checkout_with_a_submodule_stays_clean` in `git_tests.rs`.
-- Fix-job subprocesses receive only `PATH`, `HOME`, and `CI`: the tests in
+- Fix-job subprocesses receive only `PATH`, `HOME`, and `CI` in their own environment.
+  Workflows must isolate repository code from jobs with credentials or OIDC permissions. Subprocess
+  output shares a fixed byte cap across both streams. See the tests in
   `fix_templates/subprocess.rs`.
 
 ## Testing

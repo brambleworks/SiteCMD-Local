@@ -64,6 +64,13 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Install the signature verifier
+      shell: bash
+      run: |
+        if ! command -v minisign >/dev/null 2>&1; then
+          bash "$GITHUB_ACTION_PATH/../../scripts/install-minisign.sh"
+        fi
+
     - name: Install the SiteCMD CLI
       shell: bash
       env:
@@ -71,10 +78,6 @@ runs:
         SITECMD_INSTALL_DIR: ${{ runner.temp }}/sitecmd-bin
       run: |
         set -euo pipefail
-        if ! command -v minisign >/dev/null 2>&1; then
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends minisign
-        fi
         "$GITHUB_ACTION_PATH/../setup-sitecmd/install.sh"
         bash "$GITHUB_ACTION_PATH/../setup-sitecmd/add-path.sh"
 
@@ -85,7 +88,6 @@ runs:
         SITECMD_CI_TOKEN: ${{ inputs.ci-token }}
         SITECMD_CONNECTION_PASSPHRASE: ${{ inputs.passphrase }}
         SITECMD_CONNECTION_EXPORT: ${{ inputs.connection-export }}
-        SITECMD_DB_PATH: ${{ runner.temp }}/sitecmd-gate/sitecmd.db
         SITECMD_STRICT: ${{ inputs.strict }}
         SITECMD_FAIL_ON: ${{ inputs.fail-on != '' && inputs.fail-on || inputs.threshold }}
       run: |

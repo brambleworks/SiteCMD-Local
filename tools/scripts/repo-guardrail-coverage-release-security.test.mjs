@@ -135,6 +135,18 @@ it("fails when R2 credentials escape the isolated publisher", () => {
   );
 });
 
+it("fails when the release upload loses its create-only precondition", () => {
+  expectGuardrailFailure(
+    releaseArtifactSafetyFailures,
+    (fixtureRoot) => {
+      const workflowPath = ".github/workflows/release.yml";
+      const workflow = readFixtureFile(fixtureRoot, workflowPath);
+      writeFixtureFile(fixtureRoot, workflowPath, mustMutate(workflow, " --if-none-match '*'", ""));
+    },
+    "create release objects conditionally",
+  );
+});
+
 it("fails when a job outside the publishers requests a releases-audience OIDC token", () => {
   expectGuardrailFailure(
     releaseArtifactSafetyFailures,

@@ -251,6 +251,7 @@ export function cliSurfaceFailures(read, exists, listFiles) {
 
   const setupAction = read(`${SETUP_ACTION}/action.yml`);
   const setupInstaller = read(`${SETUP_ACTION}/install.sh`);
+  const minisignInstaller = read(".github/scripts/install-minisign.sh");
   const gateAction = read(`${ACTION}/action.yml`);
   const publicInstaller = read(PUBLIC_INSTALLER);
   const readme = read(README);
@@ -261,7 +262,13 @@ export function cliSurfaceFailures(read, exists, listFiles) {
     setupInstaller.includes("$archive.sig") &&
       setupInstaller.includes("minisign -Vm") &&
       setupInstaller.includes('"sitecmd $version"') &&
-      setupAction.includes("sudo apt-get install -y --no-install-recommends minisign") &&
+      setupAction.includes('bash "$GITHUB_ACTION_PATH/../../scripts/install-minisign.sh"') &&
+      gateAction.includes('bash "$GITHUB_ACTION_PATH/../../scripts/install-minisign.sh"') &&
+      /releases\/download\/\d+\.\d+\/minisign-\d+\.\d+-linux\.tar\.gz/.test(minisignInstaller) &&
+      /'[0-9a-f]{64}'/.test(minisignInstaller) &&
+      minisignInstaller.includes("sha256sum -c -") &&
+      minisignInstaller.includes("tar -xzf") &&
+      minisignInstaller.indexOf("sha256sum -c -") < minisignInstaller.indexOf("tar -xzf") &&
       !setupInstaller.includes("latest") &&
       !setupInstaller.includes("| sh"),
     `${SETUP_ACTION} must install an exact CLI release only after updater-key signature and binary-version verification.`,

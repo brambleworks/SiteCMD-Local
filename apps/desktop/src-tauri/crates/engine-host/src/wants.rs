@@ -14,8 +14,11 @@ use std::{
 /// Maximum dependency manifest or lockfile size accepted by Updates and Code Scan.
 pub const MAX_DEPENDENCY_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Total dependency bytes admitted during one Code Scan session.
+const MAX_DEPENDENCY_READ_BYTES: u64 = 256 * 1024 * 1024;
+
 /// Exact basenames read by Code Scan's npm workspace and lockfile readers at any depth.
-/// These reads use the dependency cap and do not spend the host's source text budget.
+/// These reads use the separate dependency allowance.
 const DEPENDENCY_FILE_NAMES: &[&str] = &[
     ".npmrc",
     "package.json",
@@ -56,6 +59,7 @@ pub enum PathPresence {
 
 pub struct ReadBudget {
     remaining: u64,
+    dependency_remaining: u64,
     per_file: u64,
     answered: HashSet<FileLocation>,
     presence: HashSet<RelPath>,
@@ -69,6 +73,7 @@ impl ReadBudget {
     pub fn new(total: u64, per_file: u64) -> Self {
         Self {
             remaining: total,
+            dependency_remaining: MAX_DEPENDENCY_READ_BYTES,
             per_file: per_file.min(u64::from(u32::MAX)),
             answered: HashSet::new(),
             presence: HashSet::new(),
@@ -364,15 +369,16 @@ fn answer_file(
     if size > cap {
         return Err(Refusal::TooLarge);
     }
-    if !dependency && (budget.remaining == 0 || size > budget.remaining) {
+    let remaining = if dependency {
+        &mut budget.dependency_remaining
+    } else {
+        &mut budget.remaining
+    };
+    if *remaining == 0 || size > *remaining {
         return Err(Refusal::BudgetSpent);
     }
 
-    let limit = if dependency {
-        cap
-    } else {
-        cap.min(budget.remaining)
-    };
+    let limit = cap.min(*remaining);
     let bytes = read(limit).map_err(|_| Refusal::Unavailable)?;
     let len = bytes.len() as u64;
     if len > cap {
@@ -384,8 +390,8 @@ fn answer_file(
     if std::str::from_utf8(&bytes).is_err() {
         return Err(Refusal::NotText);
     }
+    *remaining -= len;
     if !dependency {
-        budget.remaining -= len;
         if let Some(reads) = &mut budget.analysis_reads {
             reads.insert(location, bytes.clone());
         }

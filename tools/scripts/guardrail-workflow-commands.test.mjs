@@ -218,6 +218,25 @@ it("release.yml provisions minisign before the engine bump tests", () => {
   expect(script.indexOf("sha256sum -c -")).toBeLessThan(script.indexOf("tar -xzf"));
 });
 
+it("cancels superseded engine pin PR builds without installing Node dependencies", () => {
+  const workflow = realRead(".github/workflows/module-pin.yml");
+  expect(workflow).toContain(
+    "group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}",
+  );
+  expect(workflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+  expect(workflow).not.toContain("pnpm install");
+  expect(workflow).toContain("node tools/scripts/fetch-engine.mjs");
+});
+
+it.each(["sitecmd-gate", "setup-sitecmd"])(
+  "%s provisions its signature verifier without an apt index update",
+  (action) => {
+    const source = realRead(`.github/actions/${action}/action.yml`);
+    expect(source).not.toContain("apt-get");
+    expect(source).toContain("scripts/install-minisign.sh");
+  },
+);
+
 it("ignores interrupted engine download directories", () => {
   // Interrupted downloads can leave untracked staging files beside the downloaded module.
   expect(realRead(".gitignore")).toMatch(/^\/engine\/\.download-\*$/m);

@@ -1,4 +1,5 @@
-use cap_std::fs::OpenOptions;
+use cap_std::fs::{Dir, OpenOptions, Permissions};
+use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -8,27 +9,60 @@ use crate::core::scan_types::ScanResult;
 
 pub(in crate::cli) fn write_file(dir: &Path, name: &str, contents: &str) -> Result<(), String> {
     let path = dir.join(name);
-    replace_artifact(dir, name, contents)
+    let options = OpenOptions::new();
+    #[cfg(unix)]
+    let options = {
+        use cap_std::fs::OpenOptionsExt;
+        let mut options = options;
+        options.mode(0o600);
+        options
+    };
+    open_project_dir(dir)
+        .and_then(|dir| replace_artifact(&dir, OsStr::new(name), contents, options, None))
         .map_err(|e| format!("failed to write {}: {}", path.display(), e))
 }
 
-fn replace_artifact(dir: &Path, name: &str, contents: &str) -> io::Result<()> {
-    let dir = open_project_dir(dir)?;
+pub(in crate::cli) fn write_report_file(path: &Path, contents: &str) -> io::Result<()> {
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let dir = Dir::open_ambient_dir(parent, cap_std::ambient_authority())?;
+    let permissions = match dir.symlink_metadata(name) {
+        Ok(metadata) if metadata.is_symlink() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "output is a symbolic link",
+            ));
+        }
+        Ok(metadata) if metadata.is_file() => Some(metadata.permissions()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+        Ok(_) => return Err(io::ErrorKind::InvalidInput.into()),
+    };
+    replace_artifact(&dir, name, contents, OpenOptions::new(), permissions)
+}
+
+fn replace_artifact(
+    dir: &Dir,
+    name: &OsStr,
+    contents: &str,
+    mut options: OpenOptions,
+    permissions: Option<Permissions>,
+) -> io::Result<()> {
     let mut random = [0; 16];
     getrandom::fill(&mut random)
         .map_err(|_| io::Error::other("could not generate artifact name"))?;
     let temp = format!(".sitecmd-{}.tmp", hex::encode(random));
-    let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use cap_std::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
     let mut file = dir.open_with(&temp, &options)?;
-    let written = file.write_all(contents.as_bytes());
+    let written = file
+        .write_all(contents.as_bytes())
+        .and_then(|()| permissions.map_or(Ok(()), |permissions| file.set_permissions(permissions)));
     drop(file);
-    let result = written.and_then(|()| dir.rename(&temp, &dir, name));
+    let result = written.and_then(|()| dir.rename(&temp, dir, name));
     if result.is_err() {
         let _ = dir.remove_file(&temp);
     }
@@ -70,7 +104,13 @@ mod tests {
     }
 }
 
-pub(super) fn build_last_scan_json(result: &ScanResult) -> Result<String, String> {
-    serde_json::to_string_pretty(result)
-        .map_err(|e| format!("failed to serialize scan result: {}", e))
+pub(super) fn build_last_scan_json(
+    result: &ScanResult,
+    requested_url: Option<&url::Url>,
+) -> Result<String, String> {
+    serde_json::to_string_pretty(&super::CachedScan {
+        requested_url: requested_url.map(ToString::to_string),
+        scan: result,
+    })
+    .map_err(|e| format!("failed to serialize scan result: {}", e))
 }

@@ -611,6 +611,15 @@ async fn refuses_a_patch_that_edits_a_workflow_in_place() {
 }
 
 #[test]
+fn a_normal_autofix_push_makes_one_network_call_before_considering_history() {
+    let source = include_str!("github_api.rs");
+    let push = source.split_once("fn push_branch(").unwrap().1;
+    let body = push.split_once("async fn create_pull_request").unwrap().0;
+    let first_push = body.find("repo::push_branch(").unwrap();
+    assert_eq!(body[..first_push].matches("repo::unshallow(").count(), 0);
+}
+
+#[test]
 fn the_unshallow_fetch_names_the_remote_it_pushes_to() {
     // `origin` may be absent or point elsewhere in the publish job's own
     // checkout, so the deepening names the repository by URL.

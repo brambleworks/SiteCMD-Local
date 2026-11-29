@@ -257,6 +257,23 @@ describe("CLI installers", { timeout: 15_000 }, () => {
     expect(result.stdout).toContain("Installed sitecmd 1.5.4");
   });
 
+  it("installs the CLI crate version when the setup version is omitted", () => {
+    const fixture = createInstallerFixture();
+    const manifest = fs.readFileSync(
+      path.join(ROOT, "apps/desktop/src-tauri/crates/cli/Cargo.toml"),
+      "utf8",
+    );
+    const [, version] = /^version = "([^"]+)"$/m.exec(manifest);
+    writeExecutable(fixture.binary, `#!/bin/sh\nprintf 'sitecmd ${version}\\n'\n`);
+
+    const result = fixture.runSetup({ SITECMD_VERSION: "" });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(fs.readFileSync(path.join(fixture.installDir, "sitecmd"), "utf8")).toBe(
+      fs.readFileSync(fixture.binary, "utf8"),
+    );
+  });
+
   it("rejects a malformed latest-version response", () => {
     const fixture = createInstallerFixture();
     const installed = seedInstalledCli(fixture);

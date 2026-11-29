@@ -589,9 +589,9 @@ fn standin_connected_snapshots_exclude_findings_acknowledged_by_project_policy()
     let summary = scan_this_checkout(&db, &connection, Some(&root)).expect("audit");
     let snapshot = build_candidate_snapshot(&db, &connection, &summary, None).expect("snapshot");
 
-    assert_eq!(summary.ignored_findings, 1);
-    assert_eq!(summary.stale_suppressions, 0);
-    assert_eq!(summary.configured_suppressions, 1);
+    assert_eq!(summary.suppressions.ignored_findings, 1);
+    assert_eq!(summary.suppressions.stale_suppressions, 0);
+    assert_eq!(summary.suppressions.configured_suppressions, 1);
     let suppressed_location = ProjectFingerprintKey::from_bytes([7; 32])
         .location_hash("standin.rule", "app/api/evaluate/fixture-findings.txt");
     assert!(snapshot

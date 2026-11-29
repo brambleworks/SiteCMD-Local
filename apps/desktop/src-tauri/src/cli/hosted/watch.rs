@@ -22,6 +22,7 @@ pub(super) async fn run_with(
     let mut site = None;
     let mut seen = HashSet::new();
     let mut initialized = false;
+    let mut cutoff = None;
     let mut iteration = 0;
     loop {
         iteration += 1;
@@ -37,12 +38,14 @@ pub(super) async fn run_with(
                     site.insert(id)
                 }
             };
-            client::finished_scans(client, site, &mut observe_date).await
+            client::watch_poll(client, site, &mut observe_date, cutoff).await
         }
         .await;
 
         let delay = match result {
-            Ok(mut scans) => {
+            Ok(poll) => {
+                cutoff = poll.next_cutoff;
+                let mut scans = poll.finished;
                 let started_at = first_response_at.flatten();
                 if !initialized && started_at.is_none() {
                     write_undated_snapshot_notice(&mut output, iteration)

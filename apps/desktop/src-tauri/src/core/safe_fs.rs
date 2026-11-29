@@ -36,6 +36,32 @@ pub(crate) fn read_project_path(root: &Dir, relative: &Path, limit: u64) -> io::
     read_file_nofollow(parent.as_ref().unwrap_or(root), name, limit)
 }
 
+pub(crate) fn read_bounded_text(root: &Path, relative: &Path, limit: u64) -> io::Result<String> {
+    read_bounded_text_in(&open_project_dir(root)?, relative, limit)
+}
+
+pub(crate) fn read_bounded_text_in(
+    directory: &Dir,
+    relative: &Path,
+    limit: u64,
+) -> io::Result<String> {
+    let metadata = directory.symlink_metadata(relative)?;
+    if metadata.is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "input is a symbolic link",
+        ));
+    }
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let bytes = read_project_path(directory, relative, limit)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
 pub(super) fn open_writable_project_file(root: &Dir, relative: &Path) -> io::Result<File> {
     let ProjectPath::Entry(parent, name) = project_path(root, relative)? else {
         return Err(io::ErrorKind::InvalidInput.into());

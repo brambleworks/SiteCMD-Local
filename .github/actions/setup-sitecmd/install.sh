@@ -8,7 +8,7 @@ install_dir=${SITECMD_INSTALL_DIR:-${RUNNER_TEMP:-/tmp}/sitecmd-bin}
 if [[ -z "$version" ]]; then
   repository_root=$(cd "$action_dir/../../.." && pwd)
   version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' \
-    "$repository_root/apps/desktop/src-tauri/Cargo.toml" | head -n 1)
+    "$repository_root/apps/desktop/src-tauri/crates/cli/Cargo.toml" | head -n 1)
 fi
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
   echo "SiteCMD setup requires an exact release version, got: ${version:-<empty>}" >&2

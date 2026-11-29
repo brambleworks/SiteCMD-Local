@@ -121,9 +121,6 @@ impl GitHubApi {
     ) -> Result<(), String> {
         let transport = HttpsTransport::for_token(token);
         let remote = format!("https://github.com/{repository}.git");
-        if repo::is_shallow(root) {
-            repo::unshallow(root, &remote, &transport)?;
-        }
         repo::push_branch(root, &remote, branch, &transport)
     }
 

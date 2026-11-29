@@ -17,6 +17,7 @@ pub(super) struct Databases {
     pub(super) offers: Vec<DatabaseTargetOffer>,
     pub(super) env: Vec<AuditEnvFile>,
     pub(super) remote: Option<AuditRemoteDatabase>,
+    pub(super) text_bytes: u64,
 }
 
 impl Databases {
@@ -25,6 +26,7 @@ impl Databases {
         audit_root: &Path,
         enabled: bool,
         cancelled: &dyn Fn() -> bool,
+        text_budget: u64,
     ) -> Result<Self, AuditFailure> {
         let mut databases = Self::default();
         if !enabled {
@@ -44,16 +46,20 @@ impl Databases {
                 continue;
             }
             let path = root.join(relative);
-            let Some(bytes) = listing
-                .read_listed_bytes(&path, 64_000)
-                .filter(|bytes| !bytes.contains(&0))
-            else {
+            let Some(bytes) = listing.read_listed_bytes(&path, 64_000) else {
                 continue;
             };
+            databases.text_bytes += bytes.len() as u64;
+            if databases.text_bytes > text_budget {
+                return Err(AuditFailure::TextBudget(text_budget));
+            }
+            if bytes.contains(&0) {
+                continue;
+            }
             let Ok(content) = String::from_utf8(bytes) else {
                 continue;
             };
-            let retained_bytes = content.capacity() as u64;
+            let retained_bytes = content.len() as u64;
             let snapshot = parse_env_file(path, key.as_str().into(), content);
             if !is_example_env_file(key.as_str()) {
                 databases

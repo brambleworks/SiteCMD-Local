@@ -83,6 +83,7 @@ The integration tests find the binary through `CARGO_BIN_EXE_sitecmd_cli` or
 - Depends on `sitecmd-runtime` (`../runtime/Cargo.toml`) for every command.
 - README.md, `/tools/scripts/sitecmd.mjs`, the installers, and the Actions in `/.github/actions/`
   call this binary. `/.github/workflows/release.yml` builds and packages it as `sitecmd`.
+- `sitecmd gate` builds its candidate in memory.
 - `/packaging/npm/cli/bin/sitecmd.js` launches the binary from the platform npm package.
 
 ## Guide triggers

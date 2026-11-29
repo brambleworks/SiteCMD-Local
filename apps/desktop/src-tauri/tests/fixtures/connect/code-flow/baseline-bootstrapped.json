@@ -5,6 +5,7 @@
   },
   "body": {
     "status": "bootstrapped",
-    "key_version": 1
+    "key_version": 1,
+    "withheld_routes": 0
   }
 }

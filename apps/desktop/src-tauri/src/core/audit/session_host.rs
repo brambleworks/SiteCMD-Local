@@ -1,8 +1,8 @@
+#[cfg(any(test, feature = "test-support"))]
 use crate::constants::CODE_SCAN_MAX_TEXT_BYTES;
 use sitecmd_engine_host::wants::{self, HostIo, ReadBudget};
 use sitecmd_protocol::engine_abi::{
     AuditFailure, AuditFileOffer, AuditReport, BodyRef, SessionBegin, Want, WantAnswer,
-    AUDIT_MAX_FILE_BYTES,
 };
 
 pub(in crate::core) mod report;
@@ -17,7 +17,9 @@ pub struct SessionReport {
     pub files: Vec<AuditFileOffer>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::core) fn read_budget() -> ReadBudget {
+    use sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES;
     ReadBudget::new(CODE_SCAN_MAX_TEXT_BYTES, AUDIT_MAX_FILE_BYTES)
 }
 

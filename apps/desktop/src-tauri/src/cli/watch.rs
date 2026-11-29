@@ -41,13 +41,15 @@ pub async fn run(args: WatchArgs) -> Result<(), String> {
                     .map_err(|error| error.command_message());
             }
             Ok(target) => {
+                let requested_url = target.url.clone();
                 target
                     .scan_local(ScanType::Health, lane::ScanPurpose::Watch, None)
                     .await
+                    .map(|scan| (scan, requested_url))
             }
             Err(error) => Err(error),
         };
-        let scan = match scan {
+        let (scan, requested_url) = match scan {
             Ok(scan) => scan,
             Err(lane::Error::Fetch(error)) => {
                 eprint!("\r\x1b[K");
@@ -59,7 +61,7 @@ pub async fn run(args: WatchArgs) -> Result<(), String> {
         };
 
         if let Some(sitecmd_dir) = crate::cli::find_config_dir() {
-            super::export::export_native_scan(&sitecmd_dir, &scan);
+            super::export::export_native_scan(&sitecmd_dir, &scan, &requested_url);
         }
         write_iteration_summary(io::stderr().lock(), iteration, previous.as_ref(), &scan)
             .map_err(|error| error.to_string())?;

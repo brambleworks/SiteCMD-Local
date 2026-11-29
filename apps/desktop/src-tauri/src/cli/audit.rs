@@ -234,30 +234,33 @@ fn run_with_interrupt_at(
 }
 
 pub fn write_report(output_path: &std::path::Path, rendered: &str) -> Result<(), String> {
-    if let Some(parent) = output_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                format!(
-                    "Could not create output directory {}: {error}",
-                    parent.display()
-                )
-            })?;
-        }
-    }
-    std::fs::write(output_path, rendered.as_bytes()).map_err(|error| {
+    super::export::write_report_file(output_path, rendered).map_err(|error| {
         format!(
             "Could not write report to {}: {error}",
             output_path.display()
         )
-    })?;
-    Ok(())
+    })
 }
 
 /// Fingerprints from a previous `--format json` report, open or ignored.
 fn read_baseline_fingerprints(
     path: &std::path::Path,
 ) -> Result<std::collections::HashSet<String>, String> {
-    let contents = std::fs::read_to_string(path)
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| "Baseline must name a file.".to_string())?;
+    let contents = cap_std::fs::Dir::open_ambient_dir(parent, cap_std::ambient_authority())
+        .and_then(|dir| {
+            crate::core::safe_fs::read_bounded_text_in(
+                &dir,
+                std::path::Path::new(name),
+                crate::constants::MAX_BODY_SIZE,
+            )
+        })
         .map_err(|error| format!("Could not read baseline {}: {error}", path.display()))?;
     let report: serde_json::Value = serde_json::from_str(&contents).map_err(|error| {
         format!(

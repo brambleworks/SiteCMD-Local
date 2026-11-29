@@ -466,7 +466,6 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
     let mut connection_export = None;
     let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".to_string();
     let mut token_env = "SITECMD_CI_TOKEN".to_string();
-    let mut db_path = None;
     let mut project_path = None;
     let mut threshold = "high".to_string();
     let mut strict = false;
@@ -506,9 +505,6 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
             "--path" => {
                 project_path = Some(next_value(&mut args, "--path")?.into());
             }
-            "--db" => {
-                db_path = Some(next_value(&mut args, "--db")?.into());
-            }
             "--outputs" => {
                 outputs = Some(next_value(&mut args, "--outputs")?.into());
             }
@@ -519,7 +515,6 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
     Ok(GateArgs {
         connection_export: connection_export
             .ok_or_else(|| "--connection-export is required".to_string())?,
-        db_path,
         passphrase_env,
         project_path,
         strict,

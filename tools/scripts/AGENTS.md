@@ -71,6 +71,8 @@ so a pull request cannot weaken the guard that judges it.
   a tracked issue or pull request (`check-budget-ratchet.mjs`).
 - ESLint covers every `.mjs` script here with js.configs.recommended and Node globals:
   `check-repo-guardrails.mjs` checks `/eslint.config.js`.
+- The repository guardrail checks that init, the autofix build check, and host detection use
+  bounded project metadata reads: `lib/guardrail-project-metadata-rules.mjs`.
 - The public tree guard's files must exist together in the base and head commits:
   `run-public-tree-check.mjs`.
 - `AGENTS.md` files cite only existing paths and pnpm scripts: `audit/check-agents-md.mjs`.

@@ -147,7 +147,7 @@ async fn login_interrupt_after_save_finishes_old_revoke_and_warns_on_failure() {
         assert_eq!(
             String::from_utf8(stdout).unwrap(),
             format!(
-                "Signed in to your SiteCMD account. The token is saved in {}{suffix}.\n",
+                "Signed in to Owner sites. The token is saved in {}{suffix}.\n",
                 dir.path().join("credentials.json").display()
             )
         );

@@ -93,7 +93,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd gate --help",
     args: ["gate", "--help"],
-    sha256: "ac527858d4047e7209c08a71665737849c80321f11e132a7e390354ec8cb415e",
+    sha256: "c5602a21df9880203f45b6124c460816ada582e876105c883f4bf56d711775e7",
   },
 ];
 
@@ -168,6 +168,7 @@ function checkParserGuards() {
     { args: ["scan", "--fail-under", "101"], message: "between 0 and 100" },
     { args: ["scan", "--cwv"], message: "Unknown option: --cwv" },
     { args: ["scan", "--no-browser"], message: "Unknown option: --no-browser" },
+    { args: ["gate", "--db", "sitecmd.db"], message: "Unknown option: --db" },
   ];
   for (const { args, message } of invalidCases) {
     const result = spawnSync(BINARY, args, { encoding: "utf8", timeout: 30_000 });

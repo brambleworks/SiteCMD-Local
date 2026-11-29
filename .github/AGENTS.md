@@ -11,7 +11,8 @@ the settings contracts that tooling checks against the live repository.
 - `workflows/cache.yml`: warms the Rust and pnpm caches, including those used by the engine pin
   check, on `main` when dependency lockfiles or toolchains change.
 - `workflows/module-pin.yml`: builds the CLI with the public engine module, verifies its embedded
-  pin, and reports the module load time on all four runner platforms.
+  pin, and reports the module load time on all four runner platforms. A new revision cancels its
+  pull request's superseded builds.
 - `workflows/manual.yml`: an on-demand Rust coverage report.
 - `workflows/weekly-advisories.yml`: the weekly dependency advisory audit.
 - `workflows/release.yml`: verifies signed release tags, builds and signs the CLI in separate jobs, checks the
@@ -57,6 +58,10 @@ job runs only for pull requests in brambleworks/SiteCMD-Local and uses the base 
 history guard to check the pull request's commits. The gate Action installs the
 CLI with `actions/setup-sitecmd/install.sh`, writes the connection export to an owner-only
 runner file, and runs `sitecmd gate` with the inputs as environment variables.
+Both composite Actions use `scripts/install-minisign.sh` when the verifier is missing. The script
+checks the pinned upstream archive's SHA-256 before extracting the verifier for the runner.
+When the version input is omitted, the installer uses the version in the CLI crate's manifest.
+The gate builds its scan candidate in memory.
 
 Release preflight and platform builds fetch the module pinned by `/engine.lock` with
 `pnpm engine:fetch`. The build checks `--version` without signing credentials. The separate
@@ -68,8 +73,9 @@ checks the signed archive and embedded pin before publication. The Windows verif
 the embedded Authenticode signer's subject and durable Azure profile EKU to the probe.
 [Azure certificate profile EKU](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management#certificate-profile-eku)
 
-The checkout-free publisher uploads to R2, advances the release manifest with GitHub OIDC, and
-creates the GitHub Release. The `publish-npm` job uses npm trusted publishing.
+The checkout-free publisher creates R2 objects conditionally and verifies the digest when an
+object already exists. It advances the release manifest with GitHub OIDC and creates the
+GitHub Release. The `publish-npm` job uses npm trusted publishing.
 
 ## Invariants
 

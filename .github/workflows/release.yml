@@ -979,22 +979,31 @@ jobs:
           set -euo pipefail
           ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           while IFS=$'\t' read -r local_path object_key expected_hash; do
-            if aws s3api head-object --bucket sitecmd-releases --key "$object_key" \
-                 --endpoint-url "$ENDPOINT" >/dev/null 2>&1; then
-              existing=$(mktemp "$RUNNER_TEMP/sitecmd-existing.XXXXXX")
-              aws s3 cp "s3://sitecmd-releases/$object_key" "$existing" \
-                --endpoint-url "$ENDPOINT" >/dev/null
-              actual_hash=$(sha256sum "$existing" | awk '{print $1}')
-              rm -f "$existing"
-              if [ "$actual_hash" != "$expected_hash" ]; then
-                echo "::error::R2 object $object_key already exists with different bytes."
-                exit 1
-              fi
-              echo "R2 object $object_key already matches the verified payload."
+            if upload_error=$(aws s3api put-object --bucket sitecmd-releases --key "$object_key" \
+                 --body "$local_path" --if-none-match '*' --endpoint-url "$ENDPOINT" 2>&1); then
+              echo "Uploaded R2 object $object_key."
               continue
+            else
+              upload_status=$?
             fi
-            aws s3 cp "$local_path" "s3://sitecmd-releases/$object_key" \
-              --endpoint-url "$ENDPOINT"
+            case "$upload_error" in
+              "An error occurred (PreconditionFailed) when calling the PutObject operation:"* | \
+              "An error occurred (412) when calling the PutObject operation:"*) ;;
+              *) printf '%s\n' "$upload_error" >&2; exit "$upload_status" ;;
+            esac
+
+            existing=$(mktemp "$RUNNER_TEMP/sitecmd-existing.XXXXXX")
+            trap 'rm -f "$existing"' EXIT
+            aws s3 cp "s3://sitecmd-releases/$object_key" "$existing" \
+              --endpoint-url "$ENDPOINT" >/dev/null
+            actual_hash=$(sha256sum "$existing" | awk '{print $1}')
+            rm -f "$existing"
+            trap - EXIT
+            if [ "$actual_hash" != "$expected_hash" ]; then
+              echo "::error::R2 object $object_key already exists with different bytes."
+              exit 1
+            fi
+            echo "R2 object $object_key already matches the verified payload."
           done < publication/upload-plan.tsv
 
       - name: Advance the production release manifest

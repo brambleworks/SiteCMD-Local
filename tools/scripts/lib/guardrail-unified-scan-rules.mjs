@@ -97,7 +97,7 @@ const CODE_NORMALIZATION = "apps/desktop/src-tauri/src/core/normalized_scan/code
 const coverageCall =
   /sitecmd_protocol::coverage::covers\(\s*&batch\.coverage,\s*None,\s*&candidate\.check_id,\s*exact_claim_key,?\s*\)/;
 const projectCoverage =
-  /coverage:\s*ScanCoverageManifest::declared\(\s*ScanCoverageKind::Project,\s*Vec::new\(\),/;
+  /ScanCoverageManifest::declared\(\s*ScanCoverageKind::Project,\s*Vec::new\(\),/;
 
 export function scanRunProjectionFailures(read) {
   const failures = [];
@@ -134,8 +134,15 @@ export function scanRunProjectionFailures(read) {
       `${PROJECTION} must load code candidates without a route filter. A code run covers the project tree.`,
     );
   }
-  const normalizer = functionBody(read(CODE_NORMALIZATION), "normalize_code_scan_with_inventory");
-  if (!normalizer || !projectCoverage.test(normalizer)) {
+  const codeNormalization = read(CODE_NORMALIZATION);
+  const normalizer = functionBody(codeNormalization, "normalize_code_scan_with_inventory");
+  const inlineCoverage = new RegExp(`coverage:\\s*${projectCoverage.source}`);
+  const coverage = functionBody(codeNormalization, "code_coverage");
+  const usesSharedCoverage =
+    /coverage:\s*code_coverage\(info\),/.test(normalizer ?? "") &&
+    coverage &&
+    new RegExp(`^\\{\\s*${projectCoverage.source}`).test(coverage);
+  if (!normalizer || (!inlineCoverage.test(normalizer) && !usesSharedCoverage)) {
     failures.push(
       `${CODE_NORMALIZATION} must declare project-wide coverage without page URLs so the projection can resolve checks across the project.`,
     );

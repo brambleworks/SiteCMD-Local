@@ -1,6 +1,100 @@
 use super::*;
 use tempfile::TempDir;
 
+#[cfg(unix)]
+#[test]
+fn audit_output_refuses_a_linked_destination() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let target = root.join("original.txt");
+    let output = root.join("results.sarif");
+    std::fs::write(&target, "original").unwrap();
+    std::os::unix::fs::symlink(&target, &output).unwrap();
+
+    let error = write_report(&output, "report").unwrap_err();
+    assert!(
+        error.contains("symbolic link") && error.contains("results.sarif"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "original");
+}
+
+#[cfg(unix)]
+#[test]
+fn audit_output_creates_directories_below_a_linked_parent() {
+    let project = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.join("reports")).unwrap();
+
+    write_report(&root.join("reports/nested/results.sarif"), "report").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("nested/results.sarif")).unwrap(),
+        "report"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn audit_output_preserves_default_and_existing_file_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let ordinary = root.join("ordinary.txt");
+    let report = root.join("report.txt");
+    std::fs::write(&ordinary, "ordinary").unwrap();
+    let mode = |path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    write_report(&report, "first").unwrap();
+    assert_eq!(mode(&report), mode(&ordinary));
+
+    std::fs::set_permissions(&report, std::fs::Permissions::from_mode(0o640)).unwrap();
+    write_report(&report, "second").unwrap();
+    assert_eq!(mode(&report), 0o640);
+    assert_eq!(std::fs::read_to_string(report).unwrap(), "second");
+}
+
+#[cfg(unix)]
+#[test]
+fn audit_baseline_reads_a_regular_file_below_a_linked_parent() {
+    let project = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let parent = project.path().join("linked");
+    std::fs::write(outside.path().join("previous.json"), empty_baseline()).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &parent).unwrap();
+
+    assert!(read_baseline_fingerprints(&parent.join("previous.json"))
+        .unwrap()
+        .is_empty());
+}
+
+#[cfg(unix)]
+fn empty_baseline() -> String {
+    serde_json::json!({
+        "fingerprintVersion": crate::core::audit::fingerprints::SARIF_KEY,
+        "issues": [],
+        "ignoredFindings": [],
+    })
+    .to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn audit_baseline_refuses_a_linked_json_report() {
+    let project = tempfile::tempdir().unwrap();
+    let target = project.path().join("previous.json");
+    let baseline = project.path().join("baseline.json");
+    std::fs::write(&target, empty_baseline()).unwrap();
+    std::os::unix::fs::symlink(target, &baseline).unwrap();
+
+    let error = read_baseline_fingerprints(&baseline).unwrap_err();
+    assert!(
+        error.contains("symbolic link") && error.contains("baseline.json"),
+        "{error}"
+    );
+}
+
 pub(super) fn run_audit(args: &AuditArgs) -> Result<AuditOutcome, String> {
     let outcome = run_with_interrupt(args, &crate::cli::engine::Interrupt::new())?;
     if let Some(path) = &args.output {

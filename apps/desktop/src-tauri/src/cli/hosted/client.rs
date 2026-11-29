@@ -65,6 +65,7 @@ pub(super) struct Scan {
     pub(super) id: Identifier,
     pub(super) state: ScanState,
     pub(super) finished_at: Option<Timestamp>,
+    requested_at: Option<Timestamp>,
 }
 
 #[derive(Deserialize)]
@@ -225,13 +226,42 @@ pub(super) async fn scans(
     .map_err(|error| error.error)
 }
 
-pub(super) async fn finished_scans(
+pub(super) struct ScanPoll {
+    pub(super) finished: Vec<(jiff::Timestamp, Identifier)>,
+    pub(super) next_cutoff: Option<jiff::Timestamp>,
+}
+
+pub(super) async fn watch_poll(
     client: &ConnectedServiceClient,
     site: &Identifier,
     observe_date: &mut impl FnMut(Option<jiff::Timestamp>),
-) -> Result<Vec<(jiff::Timestamp, Identifier)>, ReadError> {
+    cutoff: Option<jiff::Timestamp>,
+) -> Result<ScanPoll, ReadError> {
     let mut finished = Vec::new();
+    let mut newest = None;
+    let mut oldest_pending = None;
+    let mut missing_timestamp = false;
     scan_pages::<()>(client, site, observe_date, |scan| {
+        let requested_at = scan
+            .requested_at
+            .and_then(|at| at.parse::<jiff::Timestamp>().ok());
+        if let Some(requested_at) = requested_at {
+            // Connect lists rows by requested time, newest first.
+            if !missing_timestamp && cutoff.is_some_and(|cutoff| requested_at < cutoff) {
+                return Some(());
+            }
+            newest = Some(newest.map_or(requested_at, |at: jiff::Timestamp| at.max(requested_at)));
+            if matches!(
+                scan.state,
+                ScanState::Waiting | ScanState::Running | ScanState::Unfinished
+            ) {
+                oldest_pending = Some(
+                    oldest_pending.map_or(requested_at, |at: jiff::Timestamp| at.min(requested_at)),
+                );
+            }
+        } else {
+            missing_timestamp = true;
+        }
         let at = scan
             .finished_at
             .and_then(|at| at.parse::<jiff::Timestamp>().ok());
@@ -243,7 +273,14 @@ pub(super) async fn finished_scans(
         None
     })
     .await?;
-    Ok(finished)
+    Ok(ScanPoll {
+        finished,
+        next_cutoff: if missing_timestamp {
+            None
+        } else {
+            oldest_pending.or(newest).or(cutoff)
+        },
+    })
 }
 
 async fn scan_pages<T>(

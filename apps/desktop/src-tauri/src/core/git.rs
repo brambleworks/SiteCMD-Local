@@ -64,11 +64,14 @@ const GIT_FIXED_ENV: &[(&str, &str)] = &[
     ("LC_ALL", "C"),
 ];
 
-/// The one place git is spawned. Both runners over it, `run_git` and
-/// `run_git_command`, go through here, which a source-scanning test in
-/// `lib_tests.rs` enforces.
-fn hardened_git_command(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Command {
+fn git_command(dir: &Path) -> Command {
     let mut command = Command::new("git");
+    command.current_dir(dir);
+    command
+}
+
+fn hardened_git_command(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Command {
+    let mut command = git_command(dir);
     command.env_clear();
     for key in GIT_INHERITED_ENV {
         if let Some(value) = std::env::var_os(key) {
@@ -78,39 +81,37 @@ fn hardened_git_command(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Com
     for (key, value) in GIT_FIXED_ENV {
         command.env(key, value);
     }
-    command.args(GIT_HARDENING_ARGS).args(args).current_dir(dir);
+    command.args(GIT_HARDENING_ARGS).args(args);
     command
 }
 
-/// Indexed paths among the candidates, or none when tracking cannot be established.
-pub(crate) fn tracked_files(dir: &Path, paths: &[&str]) -> HashSet<String> {
-    if paths.is_empty() {
-        return HashSet::new();
-    }
-    let mut args = vec!["--literal-pathspecs", "ls-files", "--cached", "-z", "--"];
-    args.extend_from_slice(paths);
-    run_git(dir, &args)
-        .unwrap_or_default()
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(str::to_owned)
+/// Indexed paths among the candidates.
+pub(crate) fn tracked_files(dir: &Path, paths: &[&str]) -> std::io::Result<HashSet<String>> {
+    let paths: Vec<_> = paths.iter().map(std::ffi::OsStr::new).collect();
+    tracked_native_files(dir, &paths)?
+        .into_iter()
+        .map(|path| String::from_utf8(path).map_err(|_| std::io::ErrorKind::InvalidData.into()))
         .collect()
 }
 
-pub(super) fn tracked_native_files(dir: &Path, paths: &[&std::ffi::OsStr]) -> HashSet<Vec<u8>> {
+pub(super) fn tracked_native_files(
+    dir: &Path,
+    paths: &[&std::ffi::OsStr],
+) -> std::io::Result<HashSet<Vec<u8>>> {
     if paths.is_empty() {
-        return HashSet::new();
+        return Ok(HashSet::new());
     }
     let mut args = ["--literal-pathspecs", "ls-files", "--cached", "-z", "--"]
         .map(std::ffi::OsStr::new)
         .to_vec();
     args.extend_from_slice(paths);
-    run_git_bytes(dir, &args)
-        .unwrap_or_default()
+    let output = run_git_bytes(dir, &args)
+        .ok_or_else(|| std::io::Error::other("Git index could not be read"))?;
+    Ok(output
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
         .map(<[u8]>::to_vec)
-        .collect()
+        .collect())
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> Option<String> {
@@ -118,7 +119,34 @@ fn run_git(dir: &Path, args: &[&str]) -> Option<String> {
 }
 
 fn run_git_bytes(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Option<Vec<u8>> {
-    let mut child = hardened_git_command(dir, args)
+    bounded_git_stdout(hardened_git_command(dir, args))
+}
+
+pub(crate) fn hooks_dir(dir: &Path) -> Result<std::path::PathBuf, String> {
+    // rev-parse only resolves a path and needs the same configuration as git push.
+    let mut command = git_command(dir);
+    command.args(["rev-parse", "--git-path", "hooks"]);
+    let output = bounded_git_stdout(command)
+        .ok_or("Not a git repository. Run `sitecmd check --install` from within a git repo.")?;
+    let path = output.strip_suffix(b"\n").unwrap_or(&output);
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStrExt;
+        Path::new(std::ffi::OsStr::from_bytes(path))
+    };
+    #[cfg(not(unix))]
+    let path = Path::new(
+        std::str::from_utf8(path.strip_suffix(b"\r").unwrap_or(path))
+            .map_err(|_| "Invalid Git hooks directory.")?,
+    );
+    if path.as_os_str().is_empty() {
+        return Err("Git returned an empty hooks directory.".into());
+    }
+    Ok(dir.join(path))
+}
+
+fn bounded_git_stdout(mut command: Command) -> Option<Vec<u8>> {
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

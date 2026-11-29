@@ -409,6 +409,44 @@ async fn watch_prints_each_new_scan_once_and_never_posts() {
 }
 
 #[tokio::test]
+async fn watch_stops_paging_before_history_older_than_the_oldest_pending_scan() {
+    let date = "2026-11-21T15:59:00.000Z";
+    let mut pending = scan("hs_a", "running", None);
+    pending["requested_at"] = json!(date);
+    let mut finished = scan("hs_a", "applied", Some(FINISHED));
+    finished["requested_at"] = json!(date);
+    let mut historic = scan("hs_old", "applied", Some(PREVIOUS));
+    historic["requested_at"] = json!(PREVIOUS);
+    let (origin, requests) = respond_in_sequence_with_headers(vec![
+        dated(site_page()),
+        page(json!([pending]), None),
+        page(
+            json!([finished, historic]),
+            Some("2026-11-20T16:00:00.000Z hs_old"),
+        ),
+        reply(json!({"code": "unverified_site"}), "403 Forbidden"),
+    ])
+    .await;
+    let clock = FakeClock::default();
+    let mut output = Vec::new();
+    let result = super::super::watch::run_with(
+        &client(&origin),
+        &Url::parse(TARGET).unwrap(),
+        Duration::from_secs(7),
+        &clock,
+        &mut output,
+    )
+    .await;
+    assert_eq!(result, Err(HostedError::UnverifiedSite));
+    assert!(String::from_utf8(output).unwrap().contains("hs_a"));
+    let requests = requests.await.unwrap();
+    assert_eq!(requests.len(), 4);
+    assert!(requests
+        .iter()
+        .all(|request| !request_line(request).contains("?cursor=")));
+}
+
+#[tokio::test]
 async fn watch_retries_transient_failures_with_retry_after() {
     // Bug: A temporary lookup or poll refusal stops watch or retries too soon.
     let limited = (

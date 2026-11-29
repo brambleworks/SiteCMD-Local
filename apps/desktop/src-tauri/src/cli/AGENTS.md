@@ -43,11 +43,15 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   and reads or requests a scan through the connected service. A full local scan outside JSON
   mode writes the .sitecmd artifacts.
 - **Audit.** `audit.rs` calls `crate::core::audit`, applies suppressions and baselines, renders
-  the chosen format, and reports whether `--fail-on` was crossed.
-- **Connected and gate.** The local store in `../db/` builds the payload. `--dry-run` prints the
-  exact serialized submission without sending it; `gate` asks the connected service which
-  findings are new against the site's baseline.
+  the chosen format, and reports whether `--fail-on` was crossed. Baselines use bounded reads.
+  Baseline reads and atomic report writes follow parent directory links and refuse a symbolic link
+  at the file name.
+- **Connected and gate.** Connected submissions use the local store in `../db/`. `--dry-run`
+  prints the exact serialized submission without sending it. `gate` sends a candidate built
+  from the checkout audit and provenance in memory to grade against the site's baseline.
 - **Login.** A device code is approved in the dashboard; the token is stored for that origin.
+- **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
+  to stderr before provisioning repository secrets.
 
 ## Invariants
 
@@ -59,9 +63,11 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `artifact_writer_refuses_a_linked_config_directory` and
   `artifact_writer_replaces_the_link_without_changing_its_target` in `export/artifacts.rs`
   check linked writes.
-- Local checks reuse fresh caches on the configured origin: the tests
+- Local checks reuse fresh caches for the normalized requested URL, including scans that were
+  redirected. The tests
   `fresh_scan_cache_is_reused_for_the_requested_url_and_same_origin_redirect`,
-  `cache_for_a_different_url_requires_a_scan`, and `future_scan_timestamp_is_stale` in `check.rs`.
+  `cache_for_a_different_page_on_the_same_origin_requires_a_scan`, and
+  `cache_without_a_requested_url_requires_a_scan` in `check.rs` pin the cache contract.
 - Autofix brief publication checks the audited location against the project fingerprint key:
   `brief_refuses_a_different_file_for_the_claimed_identity` in `autofix/brief_publish.rs` and
   `missing_export_rejects_the_brief_without_requesting_an_issue_token` in
@@ -113,6 +119,7 @@ Hosted and connected tests use loopback doubles; no account or external network 
 - `connected_submit.rs`
 - `credential_store.rs`
 - `connect.rs`
+- `connect_test_support.rs`
 - `login.rs`
 - `export.rs`
 - `autofix/mod.rs`

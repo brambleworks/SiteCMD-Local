@@ -31,6 +31,120 @@ fn cli(directory: &Path) -> Command {
     command
 }
 
+fn isolated_git_config(root: &Path) -> std::path::PathBuf {
+    let config = root.join("empty.gitconfig");
+    std::fs::write(&config, "").unwrap();
+    config
+}
+
+fn isolated_git(mut command: Command, config: &Path) -> Command {
+    command
+        .env("GIT_CONFIG_GLOBAL", config)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_CONFIG_PARAMETERS")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE");
+    command
+}
+
+#[test]
+fn check_install_preserves_existing_pre_push_hooks() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let config = isolated_git_config(root);
+    assert!(isolated_git(Command::new("git"), &config)
+        .args(["init", "-q"])
+        .current_dir(root)
+        .status()
+        .unwrap()
+        .success());
+    let path = root.join(".git/hooks/pre-push");
+    std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
+
+    let output = isolated_git(cli(root), &config)
+        .args(["check", "--install", "--strict"])
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "#!/bin/sh\nexit 1\n"
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("sitecmd check --strict"));
+}
+
+#[test]
+fn check_install_uses_the_configured_hook_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let config = isolated_git_config(root);
+    for args in [
+        &["init", "-q"][..],
+        &["config", "core.hooksPath", "custom-hooks"],
+    ] {
+        assert!(isolated_git(Command::new("git"), &config)
+            .args(args)
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let subdirectory = root.join("subdirectory");
+    std::fs::create_dir(&subdirectory).unwrap();
+
+    let output = isolated_git(cli(&subdirectory), &config)
+        .args(["check", "--install"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(root.join("custom-hooks/pre-push").is_file());
+    assert!(!root.join(".git/hooks/pre-push").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn check_install_works_with_git_without_path_format_support() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let config = isolated_git_config(root);
+    let git = root.join("git");
+    std::fs::write(
+        &git,
+        "#!/bin/sh\n[ \"$*\" = 'rev-parse --git-path hooks' ] || exit 1\nprintf '%s\n' hooks\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(git, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let output = isolated_git(cli(root), &config)
+        .env("PATH", root)
+        .args(["check", "--install"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(root.join("hooks/pre-push").is_file());
+}
+
+#[test]
+fn check_install_explains_how_to_run_it_outside_a_git_repository() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let config = isolated_git_config(&root);
+    let output = isolated_git(cli(&root), &config)
+        .env("GIT_CEILING_DIRECTORIES", root.parent().unwrap())
+        .args(["check", "--install"])
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("Not a git repository. Run `sitecmd check --install` from within a git repo."));
+}
+
 #[test]
 fn mapped_loopback_target_is_scanned_locally() {
     // Bug: An IPv4-mapped loopback target goes through the hosted scan.

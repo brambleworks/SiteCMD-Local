@@ -5,6 +5,7 @@
   },
   "body": {
     "status": "applied",
-    "key_version": 2
+    "key_version": 2,
+    "withheld_routes": 0
   }
 }

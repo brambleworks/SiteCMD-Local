@@ -103,16 +103,7 @@ pub(super) fn normalize_code_scan_with_inventory(
         started_at,
         completed_at: started_at.saturating_add(duration_ms as i64),
         duration_ms,
-        // Code-scan coverage comes from the active registry because reports only
-        // contain findings. Retired rules stay outside the claim until retirement.
-        coverage: ScanCoverageManifest::declared(
-            ScanCoverageKind::Project,
-            Vec::new(),
-            info.code_rules
-                .iter()
-                .map(|rule| rule.check_id.clone())
-                .collect(),
-        ),
+        coverage: code_coverage(info),
         diagnostics: NormalizedRunDiagnostics {
             project_path: Some(project_path),
             framework: report.framework.clone(),
@@ -121,6 +112,19 @@ pub(super) fn normalize_code_scan_with_inventory(
         status_detail: None,
         findings,
     })
+}
+
+/// Code-scan coverage comes from the active registry because reports only
+/// contain findings. Retired rules stay outside the claim until retirement.
+pub(crate) fn code_coverage(info: &EngineInfo) -> ScanCoverageManifest {
+    ScanCoverageManifest::declared(
+        ScanCoverageKind::Project,
+        Vec::new(),
+        info.code_rules
+            .iter()
+            .map(|rule| rule.check_id.clone())
+            .collect(),
+    )
 }
 
 pub(super) fn code_scan_occurrence_id(issue: &crate::core::audit::CodeIssue) -> String {
