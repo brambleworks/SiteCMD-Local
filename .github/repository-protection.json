@@ -55,10 +55,12 @@
         "refNameExclude": [],
         "ruleTypes": ["deletion", "non_fast_forward", "update"]
       },
-      "mergeMethods": ["squash"]
+      "mergeMethods": ["squash"],
+      "squashCommit": { "title": "PR_TITLE", "message": "PR_BODY" }
     },
     "brambleworks/SiteCMD-Engine": {
       "mergeMethods": ["squash"],
+      "squashCommit": { "title": "PR_TITLE", "message": "PR_BODY" },
       "branchRuleset": {
         "name": "protect-main",
         "target": "branch",

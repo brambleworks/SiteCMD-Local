@@ -53,7 +53,13 @@ it.each([
   const endpoints = [];
   const prefix = `repos/${slug}`;
   const payloads = {
-    [prefix]: { allow_squash_merge: true, allow_merge_commit: false, allow_rebase_merge: false },
+    [prefix]: {
+      allow_squash_merge: true,
+      allow_merge_commit: false,
+      allow_rebase_merge: false,
+      squash_merge_commit_title: "PR_TITLE",
+      squash_merge_commit_message: "PR_BODY",
+    },
     [`${prefix}/rulesets`]: [{ id: 14 }],
     [`${prefix}/rulesets/14`]: { name: "protect-main" },
     [`${prefix}/private-vulnerability-reporting`]: { enabled: true },
@@ -82,6 +88,7 @@ it.each([
   ]);
   expect(settings).toMatchObject({
     mergeMethods: ["squash"],
+    squashCommit: { title: "PR_TITLE", message: "PR_BODY" },
     rulesets: [{ name: "protect-main" }],
   });
 });
@@ -159,6 +166,7 @@ function liveEngine() {
   return {
     privateVulnerabilityReporting: true,
     mergeMethods: ["squash"],
+    squashCommit: { title: "PR_TITLE", message: "PR_BODY" },
     rulesets: [
       {
         name: "protect-main",
@@ -234,6 +242,13 @@ it.each([
       branch.rules.find(({ type }) => type === "pull_request").parameters[field] = value;
     }),
   ).toContainEqual(expect.stringContaining(`pull_request.${field}`));
+});
+
+it.each(["BLANK", "COMMIT_MESSAGES"])("rejects a %s squash commit message", (message) => {
+  const failures = engineFailures((live) => {
+    live.squashCommit.message = message;
+  });
+  expect(failures).toContain(`Squash commit message is ${message}; expected PR_BODY.`);
 });
 
 it("rejects extra engine status checks and repository merge methods", () => {

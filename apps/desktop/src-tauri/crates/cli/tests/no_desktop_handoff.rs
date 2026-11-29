@@ -113,6 +113,8 @@ fn check_reports_only_actionable_criticals_from_the_cached_scan() {
     let project = Project::new();
     project.configure("http://127.0.0.1/");
     let config = project.dir.path().join(".sitecmd");
+    // A cached scan is reused only within a day of when it ran, and never from the future.
+    let scanned_at = sitecmd_runtime::time::now_utc().to_rfc3339();
     std::fs::write(
         config.join("last-scan.json"),
         r#"{
@@ -126,8 +128,9 @@ fn check_reports_only_actionable_criticals_from_the_cached_scan() {
                 {"checkId":"security.source_maps","category":"security","title":"No public source maps","description":"Details","status":"pass","severity":"critical"}
             ],
             "durationMs": 100,
-            "timestamp": "2099-01-01T00:00:00Z"
-        }"#,
+            "timestamp": "SCANNED_AT"
+        }"#
+        .replace("SCANNED_AT", &scanned_at),
     ).unwrap();
     let output = project
         .command()
