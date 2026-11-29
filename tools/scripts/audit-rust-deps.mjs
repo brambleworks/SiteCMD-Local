@@ -15,7 +15,16 @@ const ALLOWED_WARNING_ADVISORIES = new Map([
 ]);
 
 // Vulnerability exceptions require no reachable fix and no untrusted-input path.
-const ALLOWED_VULNERABILITY_ADVISORIES = new Map();
+const ALLOWED_VULNERABILITY_ADVISORIES = new Map([
+  [
+    "RUSTSEC-2026-0620",
+    {
+      reason:
+        "curve25519-dalek 4.1.3 arrives through crypto_box 0.9.1, the latest stable release, which requires the 4.x line; the fix is 5.1.0. The AVX-512 backend in 4.x compiles only on nightly, and the workspace builds on its pinned stable toolchain. The scalar multiplication it seals with uses GitHub's repository public key, not an attacker-chosen point. Remove this exception once crypto_box releases on curve25519-dalek 5.1 or later.",
+      reviewedAt: "2026-11-29",
+    },
+  ],
+]);
 
 const tree = spawnSync(
   "cargo",
