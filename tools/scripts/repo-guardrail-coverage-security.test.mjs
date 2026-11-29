@@ -56,6 +56,18 @@ describe.concurrent(
       );
     });
 
+    it("fails when dependency reads do not debit the cumulative allowance", () => {
+      expectGuardrailFailure(
+        nativeUpdateInventoryFailures,
+        (fixtureRoot) => {
+          const path = "apps/desktop/src-tauri/crates/engine-host/src/wants.rs";
+          const source = readFixtureFile(fixtureRoot, path);
+          writeFixtureFile(fixtureRoot, path, mustMutate(source, "    *remaining -= len;\n", ""));
+        },
+        "Dependency manifests and lockfiles must use the engine host dependency read limit",
+      );
+    });
+
     it("fails when the public history helper stops creating a signed root commit", () => {
       expectGuardrailFailure(
         releaseArtifactSafetyFailures,

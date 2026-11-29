@@ -60,8 +60,10 @@ synthetic module with the same ABI that tests and CI use in place of the real on
   allowed features: `/tools/scripts/lib/guardrail-engine-host-rules.mjs`.
 - Its dependencies come from crates.io or the protocol path:
   `/tools/scripts/lib/guardrail-protocol-contents-rules.mjs`.
-- Dependency manifests and lockfiles are read under the dependency byte limit in `src/wants.rs`:
-  `/tools/scripts/lib/guardrail-update-rules.mjs`.
+- Dependency manifests and lockfiles share a 256 MiB allowance per Code Scan session and a
+  16 MiB cap per file. `src/wants.rs` refuses a request before I/O when its file would exceed
+  the remaining dependency allowance. `/tools/scripts/lib/guardrail-update-rules.mjs` checks
+  that the host applies both limits.
 - The stand-in answers every case in `standin/corpus.json` the way the host expects:
   `tests/standin_corpus.rs`.
 
