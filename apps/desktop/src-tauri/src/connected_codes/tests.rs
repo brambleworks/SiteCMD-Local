@@ -171,7 +171,7 @@ async fn every_vendored_fixture_deserializes_as_its_wire_type() {
             .strip_suffix(".json")
             .unwrap();
         let value = fixture(name);
-        let body = value["body"].clone();
+        let mut body = value["body"].clone();
         match name {
             "issued" => {
                 serde_json::from_value::<DeviceAuthorization>(body).unwrap();
@@ -196,7 +196,12 @@ async fn every_vendored_fixture_deserializes_as_its_wire_type() {
                 captured.await.unwrap();
             }
             "baseline-applied" | "baseline-bootstrapped" => {
-                serde_json::from_value::<BaselineReceipt>(body).unwrap();
+                let receipt: BaselineReceipt = serde_json::from_value(body.clone()).unwrap();
+                assert_eq!(body["withheld_routes"].as_u64(), Some(0));
+                assert_eq!(receipt.withheld_routes, 0);
+                body.as_object_mut().unwrap().remove("withheld_routes");
+                let older_receipt: BaselineReceipt = serde_json::from_value(body).unwrap();
+                assert_eq!(older_receipt.withheld_routes, 0);
             }
             "secrets-token" => {
                 serde_json::from_value::<SecretsToken>(body).unwrap();

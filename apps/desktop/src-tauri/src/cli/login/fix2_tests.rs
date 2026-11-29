@@ -196,7 +196,7 @@ async fn interrupted_save_case(commits: bool, reason: &'static str, expected: &s
         assert_eq!(
             stdout,
             format!(
-                "Signed in to your SiteCMD account. The token is saved in {}{suffix}.\n",
+                "Signed in to Owner sites. The token is saved in {}{suffix}.\n",
                 path.display()
             )
         );

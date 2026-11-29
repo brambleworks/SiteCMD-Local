@@ -17,7 +17,8 @@ connected service. Its manifest is `../crates/runtime/Cargo.toml`; this folder i
   `connected_service/problem.rs` reads RFC 9457 refusals, and `connected_service/autofix_jobs.rs`
   and `connected_service/deployment_ordering.rs` hold the fix-job and CI-ordering calls.
 - `connected_codes.rs` and `connected_codes/`: device authorization for `sitecmd login` and
-  one-use connection setup codes.
+  one-use connection setup codes. `connected_codes/types.rs` reads baseline receipts with a
+  withheld-route count that defaults to zero for older Connect responses.
 - `connected_export.rs`: the encrypted connection export that carries a site's fingerprint key.
 - `connected_ci.rs`, `connected_workflow.rs`, `deployment_input.rs`: CI submission, gate, and
   deployment contracts, payload decisions, and deployment flag parsing.
@@ -109,5 +110,6 @@ account or external network is needed.
 - `network_policy.rs`
 - `constants.rs`
 - `connected_codes.rs`
+- `connected_codes/types.rs`
 - `connected_export.rs`
 - `app_identity.rs`

@@ -1249,7 +1249,8 @@ under the approved connection token. It uses the desktop lane and the
 producer `connect:<code_id>`, with submission sequence 1. On a site with no
 `bootstrapped_at`, it imports an empty group set and the code snapshot as
 its bootstrap; on a connected site it applies that snapshot as a rotation.
-The response is `200 { status: "bootstrapped" | "applied", key_version }`.
+The response is `200 { status: "bootstrapped" | "applied", key_version, withheld_routes }`.
+`withheld_routes` counts distinct paths omitted by the route storage policy.
 It records `baseline_at` atomically with the evidence and the key's
 completion, and writes no finding alert intent. Activity records
 `code_connected` or `connection_keys_replaced` for the approved operation.
@@ -4828,8 +4829,10 @@ commitment and rotate flag, displays the code and verification URI, and waits
 under the same polling rules as login. On approval it builds the snapshot
 with the approved key version and the checkout's HEAD, using the original
 audit environment key, and sends `POST /v1/connect/baseline`. An applied or
-bootstrapped receipt must name that key version. A refusal stops before
-requesting a secrets token or writing any repository secret. Only the approved
+bootstrapped receipt must name that key version. The CLI reports a nonzero
+`withheld_routes` count to stderr and accepts older receipts with the field
+absent. A refusal stops before requesting a secrets token or writing any
+repository secret. Only the approved
 code-flow and connection-use details, or the signed key-epoch details, can
 supply the baseline refusal reason. The code alone selects that reason,
 without a separate HTTP-status guard. Other codes, including unauthorized and

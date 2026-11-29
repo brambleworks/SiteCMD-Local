@@ -48,6 +48,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   exact serialized submission without sending it; `gate` asks the connected service which
   findings are new against the site's baseline.
 - **Login.** A device code is approved in the dashboard; the token is stored for that origin.
+- **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
+  to stderr before provisioning repository secrets.
 
 ## Invariants
 
@@ -113,6 +115,7 @@ Hosted and connected tests use loopback doubles; no account or external network 
 - `connected_submit.rs`
 - `credential_store.rs`
 - `connect.rs`
+- `connect_test_support.rs`
 - `login.rs`
 - `export.rs`
 - `autofix/mod.rs`

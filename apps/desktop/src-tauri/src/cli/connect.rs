@@ -210,6 +210,17 @@ async fn connect_with(
         BaselineStatus::Applied => "Sent this checkout's findings under the new key.".into(),
     };
     notice(stderr, &baseline_notice)?;
+    if receipt.withheld_routes > 0 {
+        let left_out = if receipt.withheld_routes == 1 {
+            "SiteCMD left out 1 page whose address looks like it holds a secret.".to_string()
+        } else {
+            format!(
+                "SiteCMD left out {} pages whose addresses look like they hold secrets.",
+                receipt.withheld_routes
+            )
+        };
+        notice(stderr, &left_out)?;
+    }
     let token = client
         .connect_secrets_token(&connection_token)
         .await

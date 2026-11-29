@@ -23,8 +23,10 @@ editing that crate.
   Guide: `crates/protocol/AGENTS.md`.
 - `src/`: the runtime source, with guides in `src/cli/AGENTS.md`, `src/core/AGENTS.md`, and
   `src/db/AGENTS.md`.
-- `tests/fixtures/`: shared fixtures: connection code-flow checkouts, fix-template checkouts, sync
-  cases, and the wire identifier corpus in `tests/fixtures/parity/wire_identifiers.json`.
+- `tests/fixtures/`: shared fixtures, including Connect code-flow responses pinned by commit and
+  SHA-256 in `tests/fixtures/connect/code-flow/provenance.json`, fix-template checkouts, the shared
+  route storage corpus in `tests/fixtures/sync/route-cases.json`, and the wire identifier corpus
+  in `tests/fixtures/parity/wire_identifiers.json`.
 
 ## Entry points
 
@@ -111,4 +113,6 @@ Add `-p <package>` for one crate and `-- <test_name>` for one test. CI also runs
 - `crates/*/Cargo.toml`
 - `crates/*/build.rs`
 - `crates/engine-host/standin/Cargo.toml`
+- `tests/fixtures/connect/code-flow/provenance.json`
 - `tests/fixtures/parity/wire_identifiers.json`
+- `tests/fixtures/sync/route-cases.json`

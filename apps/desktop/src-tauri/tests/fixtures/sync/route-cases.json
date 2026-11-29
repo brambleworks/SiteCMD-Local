@@ -6521,6 +6521,321 @@
     {
       "route": "/x/admin%253Ahunter2%2540db",
       "storable": false
+    },
+    {
+      "route": "/share/abc123",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/docs/auth/jwks",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/docs/oauth/http",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/docs/auth/sdks",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/preview/html5",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/learn/login/html5-forms",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/SHARE//items/9f8b7c6d",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/share/abc-123",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/share/123456",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/share/read__me",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/share/caf%C3%A9",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/share/readable-readable-readable-readable-readable-readable-readable-readable-readable-readable-readable-readable-readable-word",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/preview/readable-readable-readable-readable-readable-readable-readable-readable-readable-readable-readable-readable-readable-now",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/preview/nextjs-15-upgrade",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/preview/how-to-build-a-production-ready-nextjs-application",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/preview/draft-1",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/preview/by_my-draft",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/preview/face/12345",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/preview/%E2%84%AAit",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/share/twitter",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/auth/callback",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/auth/login",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/session/new",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/login/help",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/docs/token/introduction",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/docs/credentials/rotating-a-key",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/login",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/share",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/reset",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/passwords/NEW",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/confirm/sent",
+      "storable": false,
+      "credential_path": false
+    },
+    {
+      "route": "/verify/expired",
+      "storable": false,
+      "credential_path": false
+    },
+    {
+      "route": "/invite/accept",
+      "storable": false,
+      "credential_path": false
+    },
+    {
+      "route": "/set-password/team-42",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/passwords/abc123/edit",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/passwords/%61%62%63",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/passwords%2F%2Fabc123",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/passwords%252Fabc123",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/passwords%2Fabc123%ZZ",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/passwords%2Fabc123%FF",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/share/ordinary%FF",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/shop;jsessionid=example",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/shop%3BJSESSIONID%3Dexample",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/shop/jsessionid=example",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/shop;jsessionid=;locale=en",
+      "storable": false,
+      "credential_path": false
+    },
+    {
+      "route": "/shop;locale=en",
+      "storable": false,
+      "credential_path": false
+    },
+    {
+      "route": "/shop/j%C5%BFessionid=example",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/blog/eyJabcdef.e.x",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/blog/eyJabcde.e.x",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/blog/Readable%2Babc%3D%3D--abcdefABCDEF0123",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/blog/Readable%2Babc%3D%3D--abcdefABCDEF012",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/blog/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/blog/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/blog/aB3dE5fG7hJ9kL1mN3pQ",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/blog/aB3dE5fG7hJ9kL1mN3p",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/blog/ab3de5fg7hj9kl1mn3pq",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/550e8400-e29b-41d4-a716-446655440000",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/shop/abcdefab-abcd-4444-aaaa-abcdefabcdef",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/docs/abcdefab-abcd-4444-aaaa-abcdefabcdef",
+      "storable": false,
+      "credential_path": false
+    },
+    {
+      "route": "/articles/abcdefab-abcd-abcd-aaaa-abcdefabcdef",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/shop/abcdefab-abcd-abcd-aaaa-abcdefabcdef",
+      "storable": false,
+      "credential_path": true
+    },
+    {
+      "route": "/articles/12345678-1234-1234-1234-123456789012",
+      "storable": true,
+      "credential_path": false
+    },
+    {
+      "route": "/preview/posts/550e8400-e29b-41d4-a716-446655440000",
+      "storable": false,
+      "credential_path": true
     }
   ],
   "origins": [

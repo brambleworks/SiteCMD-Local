@@ -51,11 +51,7 @@ static SLUG_WORD: LazyLock<regex::Regex> = LazyLock::new(|| {
 /// Letter words separated by punctuation or spaces, with optional digit words.
 pub fn word_slug(value: &str) -> bool {
     let pieces = || value.split(['-', '_', '.', ' ']);
-    let uuid = value.split('-').map(str::len).eq([8, 4, 4, 4, 12])
-        && value
-            .split('-')
-            .all(|piece| piece.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    !uuid
+    !is_uuid_segment(value)
         && pieces().all(|piece| {
             !piece.is_empty()
                 && (piece.bytes().all(|byte| byte.is_ascii_digit())
@@ -66,6 +62,13 @@ pub fn word_slug(value: &str) -> bool {
                     })
         })
         && value.chars().any(char::is_alphabetic)
+}
+
+pub(crate) fn is_uuid_segment(value: &str) -> bool {
+    value.split('-').map(str::len).eq([8, 4, 4, 4, 12])
+        && value
+            .split('-')
+            .all(|piece| piece.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 #[cfg(test)]

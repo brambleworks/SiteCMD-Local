@@ -10,7 +10,8 @@ and accepted decisions only.
 - `README.md`: the docs index, linked from the root `/README.md`.
 - `engineering/engine-boundary.md`: how a reader verifies the CLI's filesystem and network
   boundary and the engine module's empty import list.
-- `engineering/connected-service/connected-protocol-spec.md`: the connected-service wire contract.
+- `engineering/connected-service/connected-protocol-spec.md`: the connected-service wire contract,
+  including which fields older connection receipts may omit.
 - `engineering/connected-service/alert-delivery-spec.md`: alert and report delivery.
 - `engineering/connected-service/maintained-surfaces.md`: the maintained-surface matrix, one row
   per surface that asserts what is free, paid, or transmitted.

@@ -72,7 +72,7 @@ async fn login_waits_saves_and_displays_exact_copy() {
     assert_eq!(
         output,
         format!(
-            "Signed in to your SiteCMD account. The token is saved in {}{suffix}.",
+            "Signed in to Owner sites. The token is saved in {}{suffix}.",
             path.display()
         )
     );

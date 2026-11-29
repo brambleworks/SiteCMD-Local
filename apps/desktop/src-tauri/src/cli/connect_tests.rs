@@ -96,6 +96,7 @@ async fn connect_orders_baseline_secrets_revocation_and_report_and_exports_the_a
     assert!(stderr.starts_with("Auditing this checkout.\n"));
     assert!(stderr.contains("To connect example-org/example-site to example.com, open https://app.sitecmd.com/device and enter this code:\nBCDF-GHJK\nThe code works for 15 minutes. Waiting for you to approve it."));
     assert!(stderr.contains("Sent this checkout's findings as example.com's first code baseline."));
+    assert!(!stderr.contains("left out"));
     assert_eq!(output, "Wrote SITECMD_CONNECTION_EXPORT and SITECMD_CONNECTION_PASSPHRASE to example-org/example-site's Actions secrets.\nexample-org/example-site is connected. SiteCMD's workflow runs once you merge its setup pull request.");
     let export = harness.opened_secret("SITECMD_CONNECTION_EXPORT");
     let passphrase = harness.opened_secret("SITECMD_CONNECTION_PASSPHRASE");
@@ -145,6 +146,38 @@ async fn connect_orders_baseline_secrets_revocation_and_report_and_exports_the_a
     ] {
         assert!(!output.contains(forbidden) && !stderr.contains(forbidden));
     }
+}
+
+#[tokio::test]
+async fn connect_reports_withheld_routes_and_continues_setup() {
+    let mut replies = success(1);
+    let mut baseline = super::test_support::fixture("baseline-bootstrapped");
+    baseline["body"]["withheld_routes"] = json!(2);
+    replies[2] = Reply::json(200, baseline["body"].clone());
+    let harness = Harness::new(replies).await;
+    let (result, stderr) = harness.run().await;
+    assert!(result.is_ok());
+    assert!(stderr.lines().any(
+        |line| line == "SiteCMD left out 2 pages whose addresses look like they hold secrets."
+    ));
+    assert_eq!(
+        harness.routes().last().unwrap(),
+        "POST /v1/connect/secrets-provisioned"
+    );
+}
+
+#[tokio::test]
+async fn connect_reports_one_withheld_route_in_the_singular() {
+    let mut replies = success(1);
+    let mut baseline = super::test_support::fixture("baseline-bootstrapped");
+    baseline["body"]["withheld_routes"] = json!(1);
+    replies[2] = Reply::json(200, baseline["body"].clone());
+    let harness = Harness::new(replies).await;
+    let (result, stderr) = harness.run().await;
+    assert!(result.is_ok());
+    assert!(stderr
+        .lines()
+        .any(|line| line == "SiteCMD left out 1 page whose address looks like it holds a secret."));
 }
 
 #[tokio::test]

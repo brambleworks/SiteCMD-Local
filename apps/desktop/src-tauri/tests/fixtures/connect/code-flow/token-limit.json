@@ -7,7 +7,7 @@
     "type": "about:blank",
     "title": "Bad Request",
     "status": 400,
-    "detail": "Your SiteCMD account has 50 personal tokens, the most it may hold. Revoke one on the Personal tokens page, then run sitecmd login again.",
+    "detail": "Owner sites has 50 personal tokens, the most it can hold. Revoke one on the Personal tokens page, then run sitecmd login again.",
     "code": "token_limit_reached",
     "request_id": "REQUESTIDFIXTURE"
   }
