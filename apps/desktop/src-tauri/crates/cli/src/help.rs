@@ -207,7 +207,6 @@ Options:\n  \
   --fail-on <LEVEL>       Fail on new findings at or above this severity:\n                          critical, high (default), medium, low (--threshold is a deprecated alias)\n  \
   --strict                Also fail on findings the service cannot rule out\n                          as a detector or corpus change\n  \
   --path <PATH>           Project root to audit (default: working directory)\n  \
-  --db <PATH>             Deprecated compatibility option\n  \
   --outputs <FILE>        Write verdict=pass, fail or inactive and new=<N>\n                          for a workflow to read\n  \
   --help, -h              Show this help\n\n\
 Audits the checkout, then asks the service which findings are new against the\n\

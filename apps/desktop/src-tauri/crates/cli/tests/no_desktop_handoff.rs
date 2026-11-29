@@ -14,7 +14,7 @@ use handoff::{rendered, Project};
 mod local_site;
 
 #[test]
-fn connected_and_gate_help_describe_their_database_options() {
+fn connected_and_gate_help_describe_standalone_commands() {
     // Bug: Help still attributes the local store and preview to the removed desktop app.
     for command in ["connected", "gate"] {
         let output = Command::new(cli_binary())
@@ -34,8 +34,6 @@ fn connected_and_gate_help_describe_their_database_options() {
                 "{help}"
             );
             assert!(help.contains("reserving no submission sequence"), "{help}");
-        } else {
-            assert!(help.contains("Deprecated compatibility option"), "{help}");
         }
     }
 }

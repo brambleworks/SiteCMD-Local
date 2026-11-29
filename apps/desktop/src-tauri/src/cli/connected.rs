@@ -107,8 +107,6 @@ pub struct GateArgs {
     pub connection_export: PathBuf,
     pub passphrase_env: String,
     pub token_env: String,
-    /// Accepted for compatibility with callers of earlier CLI versions.
-    pub db_path: Option<PathBuf>,
     pub project_path: Option<PathBuf>,
     pub threshold: String,
     pub strict: bool,
@@ -586,7 +584,6 @@ mod tests {
             connection_export,
             passphrase_env,
             token_env,
-            db_path: Some(workspace.join("sitecmd.db")),
             project_path: Some(project_path),
             threshold: "high".into(),
             strict: false,
@@ -636,11 +633,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn gate_grades_the_checkout_without_creating_a_scan_database() {
+    async fn gate_sends_the_checkout_snapshot_with_unknown_basis() {
         let (_repo, root, head) = clean_checkout();
         let workspace = tempfile::tempdir().unwrap();
-        let args = gate_args(workspace.path(), "SITECMD_TEST_GATE_NO_DATABASE", root);
-        let database = args.db_path.clone().unwrap();
+        let args = gate_args(workspace.path(), "SITECMD_TEST_GATE_SNAPSHOT", root);
         let (origin, captured) =
             respond_in_sequence(vec![(gate_verdict("pass", 0), "200 OK")]).await;
 
@@ -651,7 +647,6 @@ mod tests {
         assert_eq!(payload["snapshot"]["code_basis"]["commit_sha"], head);
         assert_eq!(payload["snapshot"]["code_basis"]["kind"], "unknown");
         assert_eq!(payload["snapshot"]["based_on_event_sequence"], 0);
-        assert!(!database.exists(), "gate persisted a scan database");
     }
 
     #[tokio::test]

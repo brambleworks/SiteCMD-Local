@@ -133,6 +133,23 @@ fn check_accepts_fail_under_and_its_deprecated_threshold_alias() {
 }
 
 #[test]
+fn gate_refuses_db_as_an_unknown_option() {
+    let error = parse_gate_args(
+        [
+            "--connection-export",
+            "connection.json",
+            "--db",
+            "sitecmd.db",
+        ]
+        .into_iter()
+        .map(String::from),
+    )
+    .unwrap_err();
+
+    assert_eq!(error, "Unknown option: --db");
+}
+
+#[test]
 fn gate_names_the_file_its_verdict_is_written_to() {
     let args = parse_gate_args(
         [
