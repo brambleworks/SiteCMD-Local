@@ -1,3 +1,5 @@
+import { readReleaseEnvironments, releaseEnvironmentFailures } from "./repository-environments.mjs";
+
 // Static half: every required check must come from a workflow that runs on
 // every pull request, or GitHub waits forever on the pull requests its path,
 // branch, or event filter skips. Live half: the settings SECURITY.md and the
@@ -129,7 +131,12 @@ export function readLiveRepositoryProtection(contract, gh) {
     mergeMethods: ["merge", "squash", "rebase"].filter(
       (method) => repository[`allow_${method}_merge`] === true,
     ),
+    squashCommit: {
+      title: repository.squash_merge_commit_title,
+      message: repository.squash_merge_commit_message,
+    },
     rulesets,
+    environments: readReleaseEnvironments(prefix, contract.releaseEnvironments, gh),
   };
 }
 
@@ -168,6 +175,15 @@ export function liveRepositoryProtectionFailures(contract, live) {
     const expected = settingValues(contract.mergeMethods);
     if (actual !== expected) {
       failures.push(`Repository merge methods are [${actual}]; expected [${expected}].`);
+    }
+  }
+  // The merge queue's squash commit carries only these, so override lines in the pull request
+  // body reach the queue's budget and guide checks only when the message is the body.
+  for (const part of ["title", "message"]) {
+    const expected = contract.squashCommit?.[part];
+    const actual = live.squashCommit?.[part];
+    if (expected && actual !== expected) {
+      failures.push(`Squash commit ${part} is ${actual ?? "missing"}; expected ${expected}.`);
     }
   }
   for (const expected of [contract.branchRuleset, contract.tagRuleset].filter(Boolean)) {
@@ -239,6 +255,7 @@ export function liveRepositoryProtectionFailures(contract, live) {
       }
     }
   }
+  failures.push(...releaseEnvironmentFailures(contract.releaseEnvironments, live.environments));
   return failures;
 }
 

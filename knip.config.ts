@@ -19,6 +19,8 @@ const config: KnipConfig = {
     "minisign",
     // Toolchain binary used to locate the pinned actionlint installation.
     "go",
+    // PowerShell from the CI runner image, for the Windows signer fixture.
+    "pwsh",
   ],
   workspaces: {
     ".": {
