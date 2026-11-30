@@ -2,7 +2,7 @@ use super::*;
 use sitecmd_protocol::coverage::CoverageExceptionReason;
 
 #[test]
-fn n3_submission_omits_bad_occurrences_with_valid_manifests() {
+fn standin_n3_submission_omits_bad_occurrences_with_valid_manifests() {
     // An unencodable occurrence leaves otherwise valid coverage marked complete.
     let (db, project_id) = seeded();
     code_scan(

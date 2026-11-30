@@ -72,7 +72,7 @@ fn persistence_commits_immutable_findings_and_projection_together() {
 }
 
 #[test]
-fn code_persistence_keeps_distinct_findings_at_the_same_location() {
+fn standin_code_persistence_keeps_distinct_findings_at_the_same_location() {
     // The database can conflate two finding identities at the same source location.
     let db = temp_db();
     let project_id = db

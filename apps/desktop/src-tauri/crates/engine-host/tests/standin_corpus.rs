@@ -651,7 +651,7 @@ fn standin_renders_fix_text_and_briefs_for_its_rule() {
 }
 
 #[test]
-fn standin_has_no_imports_and_exact_exports() {
+fn embedded_module_has_no_imports_and_exact_exports() {
     // Bug: An extra export or a host import can change the public Wasm boundary.
     use sitecmd_engine_host::embedded_module;
     use sitecmd_protocol::engine_abi::{decode_answer, ErrorAnswer, EXPORTS};

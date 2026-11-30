@@ -467,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn export_scan_writes_a_module_prompt_for_a_finding_without_one() {
+    fn standin_export_scan_writes_a_module_prompt_for_a_finding_without_one() {
         // Export can drop module guidance when the original finding has no prompt.
         let issue = make_check_result(
             "standin.rule",

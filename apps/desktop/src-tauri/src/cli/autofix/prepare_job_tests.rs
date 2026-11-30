@@ -70,7 +70,7 @@ fn a_checkout_not_at_the_base_sha_is_stale() {
 }
 
 #[test]
-fn an_agent_finding_becomes_a_brief_with_its_location() {
+fn standin_an_agent_finding_becomes_a_brief_with_its_location() {
     // An agent finding can lose its verified location when staged for publishing.
     let (repo, head) = init_test_repo(&[
         ("package.json", "{\"name\":\"loop\"}"),
@@ -346,7 +346,7 @@ async fn a_result_refused_as_inactive_keeps_the_missing_secret_reason() {
 }
 
 #[test]
-fn stages_a_module_template_patch_with_its_manifest() {
+fn standin_stages_a_module_template_patch_with_its_manifest() {
     // A successful template execution can omit the patch or its publication metadata.
     let (repo, head) = init_test_repo(&[
         ("vercel.json", "{\n  \"cleanUrls\": true\n}\n"),
@@ -381,7 +381,7 @@ fn stages_a_module_template_patch_with_its_manifest() {
 }
 
 #[tokio::test]
-async fn s2_prepare_stages_template_without_running_repository_code() {
+async fn standin_s2_prepare_stages_template_without_running_repository_code() {
     let (repo, head) = init_test_repo(&[
         ("vercel.json", "{}\n"),
         ("package.json", r#"{"scripts":{"build":"touch build-ran"}}"#),
@@ -411,7 +411,7 @@ async fn s2_prepare_stages_template_without_running_repository_code() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn staged_build_fixtures_reach_the_expected_publish_result() {
+async fn standin_staged_build_fixtures_reach_the_expected_publish_result() {
     use super::super::{artifact, staged_build};
     for (package, wanted_result) in [
         (r#"{"scripts":{"build":"true"}}"#, "passed"),
@@ -593,7 +593,7 @@ fn clone_fixture(source: &Path) -> tempfile::TempDir {
 }
 
 #[tokio::test]
-async fn staged_template_refuses_missing_and_inexact_build_results() {
+async fn standin_staged_template_refuses_missing_and_inexact_build_results() {
     let (checkout, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let publish_root = clone_fixture(checkout.path());
@@ -656,7 +656,7 @@ fn build_refuses_a_digest_matching_descriptor_for_another_base() {
 }
 
 #[test]
-fn build_refuses_a_digest_matching_descriptor_for_another_tree() {
+fn standin_build_refuses_a_digest_matching_descriptor_for_another_tree() {
     refuses_substituted_descriptor(
         "tree",
         &"0".repeat(40),

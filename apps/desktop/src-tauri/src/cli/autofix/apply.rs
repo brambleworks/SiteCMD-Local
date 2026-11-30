@@ -355,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn applies_a_module_patch_and_reports_its_path() {
+    fn standin_applies_a_module_patch_and_reports_its_path() {
         // Apply can report an edit without writing its accepted module patch.
         let temp = tempfile::tempdir().unwrap();
         std::fs::write(temp.path().join("vercel.json"), "{}\n").unwrap();

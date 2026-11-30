@@ -20,7 +20,7 @@ fn fixture() -> (tempfile::TempDir, crate::core::audit::CodeScanReport) {
 }
 
 #[test]
-fn audit_suppression_stays_active_until_utc_midnight() {
+fn standin_audit_suppression_stays_active_until_utc_midnight() {
     // A second clock read after midnight can expire a suppression on its last day.
     let root = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -137,14 +137,14 @@ fn local_audit_summary_with_source_controls() -> String {
 }
 
 #[test]
-fn interactive_summary_does_not_gain_excerpts() {
+fn standin_interactive_summary_does_not_gain_excerpts() {
     // Bug N4: the local audit path can re-add source excerpts after report projection.
     assert!(!local_audit_summary_with_source_controls().contains("PRIVATE_TERMINAL_EXCERPT"));
 }
 
 #[test]
 #[cfg(unix)]
-fn terminal_summary_does_not_emit_source_control_sequences() {
+fn standin_terminal_summary_does_not_emit_source_control_sequences() {
     // Bug M4: repository paths and suppression values reach the terminal with raw controls.
     let (root, _) = fixture();
     let controls = "\u{1b}]52;c;Y2xpcGJvYXJk\u{7}\u{85}";

@@ -172,7 +172,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn standin_code_coverage_uses_only_the_loaded_module_inventory() {
+    fn code_coverage_uses_only_the_loaded_module_inventory() {
         // A covert channel from module to network
         let engine = sitecmd_engine_host::load().unwrap();
         let mut info = engine.info().clone();

@@ -82,7 +82,8 @@ it.each([
   "Local sites run 8 checks.",
   "`--cwv` and `--no-browser` are gone.",
   "The desktop app and the MCP server are retired.",
-])("records the release change %s", (entry) => {
-  const unreleased = prose("CHANGELOG.md").split("## [Unreleased]")[1].split(" ## [")[0];
-  expect(unreleased).toContain(entry);
+])("records the 2.1.0 change %s", (entry) => {
+  // Pinned to the release, not Unreleased: every release empties Unreleased.
+  const release = prose("CHANGELOG.md").split("## [2.1.0]")[1]?.split(" ## [")[0] ?? "";
+  expect(release).toContain(entry);
 });

@@ -85,6 +85,8 @@ cargo test --locked -p sitecmd-engine-host -p sitecmd-engine-standin
 
 Rebuild the stand-in with `node tools/scripts/build-standin.mjs` from the repository root after
 changing `standin/`; the host embeds whatever `SITECMD_ENGINE_WASM` names at build time.
+The `standin_` corpus tests run in CI and the stand-in replay. The embedded module's ABI,
+empty-import, and exact-export checks also run against the pinned module in release preflight.
 
 ## Boundaries
 

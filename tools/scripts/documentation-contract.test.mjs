@@ -174,8 +174,7 @@ describe("maintained CLI documentation", () => {
     [
       "What it covers.",
       "The compiled SiteCMD engine module (local-engine.wasm) that ships inside SiteCMD CLI releases and on SiteCMD's releases host",
-      "It doesn't cover the SiteCMD CLI's source, which is under the Apache License 2.0",
-      "or any engine version SiteCMD published under the Apache License 2.0, which stays under that license",
+      "It doesn't cover the SiteCMD CLI's source, which is under the Apache License 2.0.",
     ],
     [
       "What you may do.",
@@ -218,6 +217,12 @@ describe("maintained CLI documentation", () => {
     expect(source).toContain("Version 2.0, January 2004");
     expect(source).toContain("END OF TERMS AND CONDITIONS");
     expect(module.trim().split(/\n(?=\d+\. )/)).toHaveLength(licenseTerms.length);
+  });
+
+  // Bug: the module license carried history about earlier Apache-licensed engine versions.
+  it("describes only the module, with no earlier engine versions", () => {
+    const module = read("LICENSE").split("SiteCMD Engine Module License\n")[1].replace(/\s+/g, " ");
+    expect(module).not.toContain("engine version SiteCMD published under the Apache License");
   });
 
   it.each(licenseTerms.map((term, index) => [index + 1, ...term]))(

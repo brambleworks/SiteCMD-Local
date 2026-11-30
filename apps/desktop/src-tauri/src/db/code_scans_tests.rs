@@ -97,7 +97,7 @@ fn save_code_scan_refuses_an_unregistered_import_rule() {
 }
 
 #[test]
-fn save_code_scan_snapshots_canonical_id_inside_payload() {
+fn standin_save_code_scan_snapshots_canonical_id_inside_payload() {
     // A stored finding can keep different canonical IDs in its column and embedded payload.
     let db = temp_db();
     let project_id = db

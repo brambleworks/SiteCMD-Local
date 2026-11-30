@@ -125,7 +125,7 @@ mod signals {
     }
 
     #[test]
-    fn ctrl_c_during_audit_exits_like_today_and_writes_no_output_file() {
+    fn standin_ctrl_c_during_audit_exits_like_today_and_writes_no_output_file() {
         // Ctrl-C during a long audit can leave the module running or write a report.
         let info = sitecmd_runtime::cli::engine::run(std::iter::once("info".into())).unwrap();
         if info.lines().next() != Some("version: standin") {

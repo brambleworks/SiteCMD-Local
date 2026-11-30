@@ -250,7 +250,7 @@ fn rejects_missing_paths_and_unknown_formats() {
 }
 
 #[test]
-fn applies_the_threshold_to_the_module_finding() {
+fn standin_applies_the_threshold_to_the_module_finding() {
     // A failing finding can be rendered without failing the requested threshold.
     let project = report_project();
     let args = AuditArgs {
@@ -272,7 +272,7 @@ fn applies_the_threshold_to_the_module_finding() {
 }
 
 #[test]
-fn redacts_detected_credentials_from_every_report_format() {
+fn standin_redacts_detected_credentials_from_every_report_format() {
     // A module can include credential-shaped evidence in a report.
     let raw_token = fixture_token();
     let project = report_project();
@@ -328,7 +328,7 @@ fn writes_the_requested_report_file() {
 }
 
 #[test]
-fn baseline_from_a_previous_json_report_keeps_old_findings_from_failing() {
+fn standin_baseline_from_a_previous_json_report_keeps_old_findings_from_failing() {
     // An acknowledged finding can keep failing the threshold on later scans.
     let project = report_project();
     let first = run_audit(&AuditArgs {
@@ -364,7 +364,7 @@ fn baseline_from_a_previous_json_report_keeps_old_findings_from_failing() {
 }
 
 #[test]
-fn the_json_report_omits_the_generating_machines_checkout_path() {
+fn standin_the_json_report_omits_the_generating_machines_checkout_path() {
     // An active or suppressed finding can expose the machine path in a committed baseline,
     // or show a domain or emit category beside the rule's one category.
     let project = report_project();
@@ -516,7 +516,7 @@ fn standin_sarif_keeps_suppressed_results() {
 }
 
 #[test]
-fn incomplete_engine_coverage_appears_in_cli_json() {
+fn standin_incomplete_engine_coverage_appears_in_cli_json() {
     let project = report_project();
     let lines: Vec<_> = (1..=12).collect();
     std::fs::write(
