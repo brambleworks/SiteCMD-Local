@@ -11,6 +11,8 @@ public repository history.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-30
+
 ### Added
 
 - `sitecmd rules` lists every Code Scan rule with its producer rule ID,

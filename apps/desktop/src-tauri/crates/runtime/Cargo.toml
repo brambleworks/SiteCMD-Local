@@ -1,6 +1,6 @@
 [package]
 name = "sitecmd-runtime"
-version = "2.0.0"
+version = "2.1.0"
 description = "Shared network transport, persistence, and CLI runtime"
 license = "Apache-2.0"
 publish = false
