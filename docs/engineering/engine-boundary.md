@@ -61,7 +61,7 @@ Every request comes from open code:
 - `sitecmd connect` uses `api.github.com` to fetch the repository's public key
   and write encrypted repository secrets for the connection export and
   passphrase. The requests use a GitHub token.
-- Attested CI submissions and autofix jobs such as `run-job` request an OIDC
+- Attested CI submissions and autofix jobs such as `prepare-job` request an OIDC
   token from `actions.githubusercontent.com` or
   `*.actions.githubusercontent.com`. The request carries GitHub Actions'
   request token and audience.

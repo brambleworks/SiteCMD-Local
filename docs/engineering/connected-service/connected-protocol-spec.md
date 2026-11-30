@@ -1773,7 +1773,7 @@ disagree with sync about what a finding is, and the composite action at
 blocked merge as exit 1 and an unreachable service as neither. An inactive
 account's CI doors and fix-job doors answer `403 account_inactive`, and on
 that code `sitecmd gate`, `sitecmd deploy`, `sitecmd connected --submit`
-and the fix job's `sitecmd autofix run-job` and `publish-job` print a notice
+and the fix job's `sitecmd autofix prepare-job` and `publish-job` print a notice
 and exit 0, so the account's pipelines stay green. The gate action reports
 that run's verdict as `inactive`, never as a pass.
 
@@ -2285,14 +2285,17 @@ directly from `setup_pr_closed`, without creating a branch or opening a pull
 request. Commits use the App's identity with no custom author, committer or
 signature, and the branch is moved only after GitHub verifies the commit. The workflow runs
 only `repository_dispatch` with action `sitecmd-fix`; top-level permissions
-are `contents: read`, each job grants `contents: read` and `id-token: write`,
-and checkout uses the dispatched `base_sha` with credentials persistence off.
+are `contents: read`. Prepare and publish also grant `id-token: write`. The
+build job grants only `contents: read` and receives no connection secrets.
+Checkout uses the dispatched `base_sha` with credentials persistence off.
 Checkout is `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1`
 with the version comment `v7`.
 The released Action commit must be a 40-character hex SHA named in
 `PUBLISH_WORKFLOW_SHAS`, with a `vMAJOR.MINOR.PATCH` version. The publish job
 calls the reusable workflow at that same pinned commit and runs only when
-the autofix job outputs `publish = true`. The caller passes `SITECMD_CONNECTION_EXPORT`
+prepare outputs `publish = true` and an immutable candidate artifact ID. The
+build job passes its verdict as a job output. Publish requires a passing verdict
+and a matching regenerated Git tree for template edits. The caller passes `SITECMD_CONNECTION_EXPORT`
 and `SITECMD_CONNECTION_PASSPHRASE` as secrets to the reusable workflow,
 which exposes them only to the `publish-job` step. The CLI decrypts the
 export for issue briefs to verify the freshly audited file against the

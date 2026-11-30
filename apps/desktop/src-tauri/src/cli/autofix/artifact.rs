@@ -6,8 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 pub const ARTIFACT_SCHEMA_VERSION: u16 = 2;
-pub const TEMPLATE_PLAN: &str = "sitecmd-template-plan-v2\n";
-pub(super) const STAGED_TEMPLATE_PLAN: &str = "sitecmd-template-plan-with-build-v2\n";
+const STAGED_TEMPLATE_PLAN: &str = "sitecmd-template-plan-with-build-v2\n";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 pub(crate) const MAX_PATCH_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -56,15 +55,12 @@ pub struct Manifest {
     pub brief: Option<BriefArtifact>,
 }
 
-pub fn write_artifact(dir: &Path, manifest: &Manifest, patch: &str) -> Result<(), String> {
-    write_candidate(
-        dir,
-        manifest,
-        if patch.is_empty() { "" } else { TEMPLATE_PLAN },
-    )
-}
-
-pub(super) fn write_candidate(dir: &Path, manifest: &Manifest, marker: &str) -> Result<(), String> {
+pub fn write_artifact(dir: &Path, manifest: &Manifest, tree: Option<&str>) -> Result<(), String> {
+    let marker = match tree {
+        Some(tree) if valid_tree_id(tree) => format!("{STAGED_TEMPLATE_PLAN}{tree}\n"),
+        Some(_) => return Err("invalid template tree ID".into()),
+        None => String::new(),
+    };
     std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     let encoded = serde_json::to_string_pretty(manifest)
         .map_err(|error| format!("manifest could not be encoded: {error}"))?;
@@ -73,6 +69,20 @@ pub(super) fn write_candidate(dir: &Path, manifest: &Manifest, marker: &str) -> 
     std::fs::write(dir.join("patch.diff"), marker)
         .map_err(|error| format!("patch.diff could not be written: {error}"))?;
     Ok(())
+}
+
+fn valid_tree_id(tree: &str) -> bool {
+    tree.len() == 40
+        && tree
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub(super) fn template_tree(marker: &str) -> Option<&str> {
+    marker
+        .strip_prefix(STAGED_TEMPLATE_PLAN)?
+        .strip_suffix('\n')
+        .filter(|tree| valid_tree_id(tree))
 }
 
 fn read_bounded(path: &Path, limit: u64, label: &str) -> Result<String, String> {
@@ -98,8 +108,8 @@ pub fn read_artifact(dir: &Path) -> Result<(Manifest, String), String> {
     Ok((manifest, patch))
 }
 
-pub fn has_something_to_publish(manifest: &Manifest, patch: &str) -> bool {
-    !patch.trim().is_empty()
+pub fn has_something_to_publish(manifest: &Manifest, has_tree: bool) -> bool {
+    has_tree
         || manifest
             .brief
             .as_ref()
@@ -135,27 +145,22 @@ mod tests {
     #[test]
     fn round_trips_manifest_and_patch() {
         let temp = tempfile::tempdir().unwrap();
-        write_artifact(
-            temp.path(),
-            &manifest(),
-            "diff --git a/vercel.json b/vercel.json\n",
-        )
-        .unwrap();
+        write_artifact(temp.path(), &manifest(), Some(&"f".repeat(40))).unwrap();
         let (read, patch) = read_artifact(temp.path()).unwrap();
         assert_eq!(read, manifest());
         assert!(serde_json::to_value(&read)
             .unwrap()
             .get("summary")
             .is_none());
-        assert_eq!(patch, TEMPLATE_PLAN);
+        assert_eq!(template_tree(&patch), Some("f".repeat(40).as_str()));
         assert!(temp.path().join("manifest.json").is_file());
         assert!(temp.path().join("patch.diff").is_file());
     }
 
     #[test]
     fn something_to_publish_means_a_patch_or_a_brief_with_locations() {
-        assert!(!has_something_to_publish(&manifest(), ""));
-        assert!(has_something_to_publish(&manifest(), "diff"));
+        assert!(!has_something_to_publish(&manifest(), false));
+        assert!(has_something_to_publish(&manifest(), true));
         let mut with_brief = manifest();
         with_brief.brief = Some(BriefArtifact {
             attempt: 1,
@@ -170,11 +175,11 @@ mod tests {
             }],
             job_id: "job_0123456789abcdef".into(),
         });
-        assert!(has_something_to_publish(&with_brief, ""));
+        assert!(has_something_to_publish(&with_brief, false));
         with_brief.brief.as_mut().unwrap().findings[0]
             .locations
             .clear();
-        assert!(!has_something_to_publish(&with_brief, ""));
+        assert!(!has_something_to_publish(&with_brief, false));
     }
 
     #[test]

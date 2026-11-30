@@ -109,7 +109,7 @@ fn claim_body(base_sha: &str) -> String {
 fn args(origin: String, artifact_dir: &std::path::Path, root: &std::path::Path) -> PublishJobArgs {
     PublishJobArgs {
         artifact_dir: artifact_dir.to_path_buf(),
-        build_result_dir: None,
+        build_result: Some("passed".into()),
         connect_origin: origin,
         job_id: "job_0123456789abcdef".into(),
         path: root.to_path_buf(),
@@ -127,7 +127,7 @@ async fn publish_this_patch(
     head: &str,
     patch: &str,
 ) -> (Result<(u8, String), String>, Vec<String>) {
-    write_artifact(artifact_dir, &manifest(head), "").unwrap();
+    write_artifact(artifact_dir, &manifest(head), None).unwrap();
     std::fs::write(artifact_dir.join("patch.diff"), patch).unwrap();
     let (origin, captured) = respond_in_sequence(vec![
         (claim_body(head), "200 OK"),
@@ -276,12 +276,7 @@ async fn reports_patch_rejected_when_the_manifest_names_another_job() {
     let artifact_dir = workspace.path().join("artifact");
     let mut stale = manifest(&head);
     stale.job_id = "job_ffffffffffffffff".into();
-    write_artifact(
-        &artifact_dir,
-        &stale,
-        "diff --git a/vercel.json b/vercel.json\n",
-    )
-    .unwrap();
+    write_artifact(&artifact_dir, &stale, Some(&"0".repeat(40))).unwrap();
     let (origin, captured) = respond_in_sequence(vec![
         (claim_body(&head), "200 OK"),
         (RESULT_RECEIPT.to_string(), "200 OK"),
@@ -422,12 +417,7 @@ async fn reports_patch_rejected_when_the_artifact_carries_both_halves() {
             "category": "security", "check_id": "code_scan.open-redirect",
             "class": "agent-easy", "identity": "f".repeat(64)
         }));
-    write_artifact(
-        &artifact_dir,
-        &both,
-        "diff --git a/vercel.json b/vercel.json\n",
-    )
-    .unwrap();
+    write_artifact(&artifact_dir, &both, Some(&"0".repeat(40))).unwrap();
     let (origin, captured) = respond_in_sequence(vec![
         (claim.to_string(), "200 OK"),
         (RESULT_RECEIPT.to_string(), "200 OK"),
@@ -487,7 +477,7 @@ async fn refuses_an_artifact_directory_inside_the_checkout() {
     // The audit would see the artifact's own files as paths the patch never
     // declared, so the job is refused before it costs an attempt.
     let artifact_dir = repo_dir.path().join("job");
-    write_artifact(&artifact_dir, &manifest(&head), "").unwrap();
+    write_artifact(&artifact_dir, &manifest(&head), None).unwrap();
     let (origin, captured) = respond_in_sequence(vec![]).await;
 
     let error = run_with_witness(
@@ -638,7 +628,7 @@ fn the_unshallow_fetch_names_the_remote_it_pushes_to() {
 
 /// The patch the fix job would leave for the fixture finding, made the same
 /// way and then reset, so the checkout is still at its base.
-fn fixture_patch(root: &std::path::Path) -> String {
+fn fixture_tree(root: &std::path::Path) -> String {
     let project = list_project(root).unwrap();
     let catalog = template_plan::catalog().unwrap();
     let fixer = catalog
@@ -659,7 +649,7 @@ fn fixture_patch(root: &std::path::Path) -> String {
     })
     .unwrap();
     repo::stage(root, &["vercel.json".into()]).unwrap();
-    let diff = repo::staged_patch(root).unwrap();
+    let tree = repo::staged_tree(root).unwrap();
     crate::core::git::run_git_command(
         root,
         &["reset", "--hard", "-q"],
@@ -667,7 +657,7 @@ fn fixture_patch(root: &std::path::Path) -> String {
         None,
     )
     .unwrap();
-    diff
+    tree
 }
 
 #[tokio::test]
@@ -679,7 +669,7 @@ async fn an_inactive_account_opens_nothing_and_exits_zero() {
     write_artifact(
         &artifact_dir,
         &fixture_manifest(&head),
-        &fixture_patch(repo_dir.path()),
+        Some(&fixture_tree(repo_dir.path())),
     )
     .unwrap();
     let (origin, captured) = respond_in_sequence(vec![(
@@ -709,7 +699,7 @@ async fn a_suspended_subscription_still_fails_the_publish_claim() {
     let (repo_dir, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let artifact_dir = workspace.path().join("artifact");
-    write_artifact(&artifact_dir, &manifest(&head), "").unwrap();
+    write_artifact(&artifact_dir, &manifest(&head), None).unwrap();
     let (origin, _captured) = respond_in_sequence(vec![(
         ENTITLEMENT_SUSPENDED_PROBLEM.to_string(),
         "403 Forbidden",
@@ -739,7 +729,7 @@ async fn a_publish_token_refused_as_inactive_pushes_nothing_and_exits_zero() {
     write_artifact(
         &artifact_dir,
         &fixture_manifest(&head),
-        &fixture_patch(repo_dir.path()),
+        Some(&fixture_tree(repo_dir.path())),
     )
     .unwrap();
     let (origin, captured) = respond_in_sequence(vec![
@@ -803,7 +793,7 @@ fn brief_publish_fixture() -> (tempfile::TempDir, tempfile::TempDir, PathBuf, St
     brief_manifest.write_set = Vec::new();
     let workspace = tempfile::tempdir().unwrap();
     let artifact_dir = workspace.path().join("artifact");
-    write_artifact(&artifact_dir, &brief_manifest, "").unwrap();
+    write_artifact(&artifact_dir, &brief_manifest, None).unwrap();
     let mut claim: serde_json::Value = serde_json::from_str(&claim_body(&head)).unwrap();
     claim["findings"] = serde_json::json!([{
         "category": "security",
@@ -902,7 +892,7 @@ async fn a_result_refused_as_inactive_keeps_the_jobs_own_summary() {
     let (repo_dir, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let artifact_dir = workspace.path().join("artifact");
-    write_artifact(&artifact_dir, &manifest(&head), "").unwrap();
+    write_artifact(&artifact_dir, &manifest(&head), None).unwrap();
     let (origin, captured) = respond_in_sequence(vec![
         (claim_body(&head), "200 OK"),
         (ACCOUNT_INACTIVE_PROBLEM.to_string(), "403 Forbidden"),
@@ -964,10 +954,9 @@ fn commits_a_regenerated_module_patch_as_the_claimed_bot() {
         path.as_str() == "vercel.json"
     })
     .unwrap();
-    let changed = vec!["vercel.json".to_string()];
-    let committed = repo::commit(
+    repo::stage(repo_dir.path(), &["vercel.json".into()]).unwrap();
+    let committed = repo::commit_staged(
         repo_dir.path(),
-        &changed,
         COMMITTER_NAME,
         COMMITTER_EMAIL,
         &brief.as_brief().title,
@@ -988,4 +977,55 @@ fn commits_a_regenerated_module_patch_as_the_claimed_bot() {
         author.stdout.trim(),
         "sitecmd-loop[bot] <1+sitecmd-loop[bot]@users.noreply.github.com>\nSample finding"
     );
+}
+
+#[tokio::test]
+async fn rejects_the_wrong_regenerated_tree_before_requesting_a_publish_token() {
+    let (root, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let artifact = workspace.path().join("candidate");
+    write_artifact(&artifact, &fixture_manifest(&head), Some(&"0".repeat(40))).unwrap();
+    let (outcome, requests) = respond_during(
+        vec![
+            (
+                claim_body(&head).replace(CHECK_ID, "standin.rule"),
+                "200 OK",
+            ),
+            (RESULT_RECEIPT.into(), "200 OK"),
+        ],
+        async |origin| {
+            run_with_witness(&args(origin, &artifact, root.path()), "witness-token", true).await
+        },
+    )
+    .await;
+    let (code, summary) = outcome.unwrap();
+    assert_eq!(code, 1);
+    assert!(
+        summary.contains("regenerated Git tree does not match the prepared build tree"),
+        "{summary}"
+    );
+    assert_eq!(repo::head_sha(root.path()).unwrap(), head);
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].contains(r#""outcome_code":"patch_rejected""#));
+}
+
+#[tokio::test]
+async fn rejects_a_template_marker_without_a_prepared_tree_id() {
+    let (root, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
+    let artifact = tempfile::tempdir().unwrap();
+    let (outcome, requests) = publish_this_patch(
+        root.path(),
+        artifact.path(),
+        &head,
+        "sitecmd-template-plan-v2\n",
+    )
+    .await;
+    let (code, summary) = outcome.unwrap();
+    assert_eq!(code, 1);
+    assert!(
+        summary.contains("source-bearing patches are not accepted"),
+        "{summary}"
+    );
+    assert!(requests[1].contains(r#""outcome_code":"patch_rejected""#));
+    assert_eq!(repo::head_sha(root.path()).unwrap(), head);
 }

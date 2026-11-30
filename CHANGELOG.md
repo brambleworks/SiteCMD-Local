@@ -34,6 +34,9 @@ public repository history.
 
 ### Changed
 
+- Autofix uses `prepare-job`, `build-job`, and `publish-job` on separate
+  runners. Template publication verifies the Git tree checked by the build.
+
 - Public-site scans require sign-in. `sitecmd scan` uses the hosted scanner
   for public sites in your SiteCMD account. Hosted scans create `.sitecmd/`
   if needed. `--latest` reads the last finished scan.

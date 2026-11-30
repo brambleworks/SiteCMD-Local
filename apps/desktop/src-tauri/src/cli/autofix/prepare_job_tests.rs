@@ -51,52 +51,13 @@ fn fixture_finding() -> ClaimedFinding {
     }
 }
 
-#[cfg(unix)]
-#[test]
-fn a_failing_build_reports_build_failed_and_publishes_nothing() {
-    // A failed build can leave the publish job a patch or a finding outcome.
-    // Bug I1: build failures discard the customer-owned Actions log.
-    let (repo, head) = init_test_repo(&[
-        ("vercel.json", "{}\n"),
-        (
-            "package.json",
-            "{\"scripts\":{\"build\":\"node -e \\\"console.error('refused'); process.exit(1)\\\"\"}}",
-        ),
-    ])
-    .unwrap();
-    let mut log = Vec::new();
-    let execution = execute_fix_job(
-        &claimed(&head, vec![fixture_finding()]),
-        repo.path(),
-        None,
-        &mut log,
-    )
-    .unwrap();
-    assert!(!execution.publish);
-    let result = execution.result.expect("a result to report");
-    assert_eq!(result.outcome_code, "build_failed");
-    assert_eq!(
-        execution.summary,
-        "Build failed at build with exit status 1; see the Actions log"
-    );
-    assert!(!execution.summary.contains("refused"));
-    assert!(result.findings.is_empty());
-    assert!(String::from_utf8_lossy(&log).contains("refused"));
-    assert_eq!(
-        execution.manifest.outcome_code.as_deref(),
-        Some("build_failed")
-    );
-    assert!(execution.patch.is_empty());
-}
-
 #[test]
 fn a_checkout_not_at_the_base_sha_is_stale() {
     let (repo, _head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
-    let execution = execute_fix_job(
+    let execution = prepare_fix(
         &claimed(&"1".repeat(40), vec![header_finding()]),
         repo.path(),
-        None,
-        &mut Vec::new(),
+        &ProjectFingerprintKey::from_bytes([7; 32]),
     )
     .unwrap();
     assert_eq!(execution.result.unwrap().outcome_code, "stale_base");
@@ -120,15 +81,9 @@ fn an_agent_finding_becomes_a_brief_with_its_location() {
         fallback_class: None,
         identity,
     };
-    let execution = execute_fix_job(
-        &claimed(&head, vec![finding]),
-        repo.path(),
-        Some(&key),
-        &mut Vec::new(),
-    )
-    .unwrap();
+    let execution = prepare_fix(&claimed(&head, vec![finding]), repo.path(), &key).unwrap();
     assert!(execution.publish);
-    assert!(execution.patch.is_empty());
+    assert!(execution.tree.is_none());
     let brief = execution.manifest.brief.expect("brief");
     assert_eq!(
         brief.findings[0].locations[0].path,
@@ -150,11 +105,10 @@ fn a_finding_without_a_fixer_is_declined_with_a_result() {
         fallback_class: None,
         identity: "/".into(),
     };
-    let execution = execute_fix_job(
+    let execution = prepare_fix(
         &claimed(&head, vec![finding]),
         repo.path(),
-        None,
-        &mut Vec::new(),
+        &ProjectFingerprintKey::from_bytes([7; 32]),
     )
     .unwrap();
     assert!(!execution.publish);
@@ -172,13 +126,13 @@ async fn the_command_claims_then_reports_missing_secrets() {
         (RESULT_RECEIPT.to_string(), "200 OK"),
     ])
     .await;
-    let args = RunJobArgs {
+    let args = PrepareJobArgs {
         artifact_dir: artifact_dir.clone(),
         connect_origin: origin,
-        export: ExportSource::Env("SITECMD_TEST_RUN_JOB_MISSING_EXPORT".into()),
+        export: ExportSource::Env("SITECMD_TEST_PREPARE_JOB_MISSING_EXPORT".into()),
         job_id: "job_0123456789abcdef".into(),
         outputs: Some(outputs.clone()),
-        passphrase_env: "SITECMD_TEST_RUN_JOB_MISSING_PASSPHRASE".into(),
+        passphrase_env: "SITECMD_TEST_PREPARE_JOB_MISSING_PASSPHRASE".into(),
         path: repo.path().to_path_buf(),
     };
 
@@ -192,14 +146,14 @@ async fn the_command_claims_then_reports_missing_secrets() {
     assert_eq!(
         summary,
         format!(
-            "{MISSING_SECRETS_SUMMARY}\nSITECMD_TEST_RUN_JOB_MISSING_EXPORT is missing or empty"
+            "{MISSING_SECRETS_SUMMARY}\nSITECMD_TEST_PREPARE_JOB_MISSING_EXPORT is missing or empty"
         )
     );
     assert_eq!(
         std::fs::read_to_string(&outputs).expect("outputs"),
         "publish=false\n"
     );
-    assert!(!artifact_dir.join("manifest.json").exists());
+    assert!(!artifact_dir.join("publish/manifest.json").exists());
 
     let requests = captured.await.expect("capture");
     assert_eq!(requests.len(), 2);
@@ -234,7 +188,7 @@ async fn the_command_claims_then_reports_missing_secrets() {
     assert!(!requests[1].contains("summary"), "{}", requests[1]);
     // The outcome carries no diagnostic text from the repository.
     assert!(
-        !requests[1].contains("SITECMD_TEST_RUN_JOB_MISSING_EXPORT"),
+        !requests[1].contains("SITECMD_TEST_PREPARE_JOB_MISSING_EXPORT"),
         "{}",
         requests[1]
     );
@@ -256,13 +210,13 @@ async fn a_job_that_already_moved_on_does_nothing_and_succeeds() {
         "409 Conflict",
     )])
     .await;
-    let args = RunJobArgs {
+    let args = PrepareJobArgs {
         artifact_dir: artifact_dir.clone(),
         connect_origin: origin,
-        export: ExportSource::Env("SITECMD_TEST_RUN_JOB_MISSING_EXPORT".into()),
+        export: ExportSource::Env("SITECMD_TEST_PREPARE_JOB_MISSING_EXPORT".into()),
         job_id: "job_0123456789abcdef".into(),
         outputs: Some(outputs.clone()),
-        passphrase_env: "SITECMD_TEST_RUN_JOB_MISSING_PASSPHRASE".into(),
+        passphrase_env: "SITECMD_TEST_PREPARE_JOB_MISSING_PASSPHRASE".into(),
         path: repo.path().to_path_buf(),
     };
 
@@ -276,7 +230,7 @@ async fn a_job_that_already_moved_on_does_nothing_and_succeeds() {
         std::fs::read_to_string(&outputs).expect("outputs"),
         "publish=false\n"
     );
-    assert!(!artifact_dir.join("manifest.json").exists());
+    assert!(!artifact_dir.join("publish/manifest.json").exists());
     let requests = captured.await.expect("capture");
     assert_eq!(requests.len(), 1, "{requests:?}");
     assert!(
@@ -288,14 +242,18 @@ async fn a_job_that_already_moved_on_does_nothing_and_succeeds() {
     );
 }
 
-fn job_args(origin: String, workspace: &std::path::Path, checkout: &std::path::Path) -> RunJobArgs {
-    RunJobArgs {
+fn job_args(
+    origin: String,
+    workspace: &std::path::Path,
+    checkout: &std::path::Path,
+) -> PrepareJobArgs {
+    PrepareJobArgs {
         artifact_dir: workspace.join("artifact"),
         connect_origin: origin,
-        export: ExportSource::Env("SITECMD_TEST_RUN_JOB_MISSING_EXPORT".into()),
+        export: ExportSource::Env("SITECMD_TEST_PREPARE_JOB_MISSING_EXPORT".into()),
         job_id: "job_0123456789abcdef".into(),
         outputs: Some(workspace.join("outputs.txt")),
-        passphrase_env: "SITECMD_TEST_RUN_JOB_MISSING_PASSPHRASE".into(),
+        passphrase_env: "SITECMD_TEST_PREPARE_JOB_MISSING_PASSPHRASE".into(),
         path: checkout.to_path_buf(),
     }
 }
@@ -321,7 +279,10 @@ async fn an_inactive_account_claims_nothing_publishes_nothing_and_exits_zero() {
         std::fs::read_to_string(workspace.path().join("outputs.txt")).expect("outputs"),
         "publish=false\n"
     );
-    assert!(!workspace.path().join("artifact/manifest.json").exists());
+    assert!(!workspace
+        .path()
+        .join("artifact/publish/manifest.json")
+        .exists());
     let requests = captured.await.expect("capture");
     assert_eq!(requests.len(), 1, "{requests:?}");
 }
@@ -366,7 +327,7 @@ async fn a_result_refused_as_inactive_keeps_the_missing_secret_reason() {
     assert_eq!(code, 0);
     assert!(
         summary.starts_with(&format!(
-            "{MISSING_SECRETS_SUMMARY}\nSITECMD_TEST_RUN_JOB_MISSING_EXPORT is missing or empty\n{ACCOUNT_INACTIVE_RESULT_NOTICE}"
+            "{MISSING_SECRETS_SUMMARY}\nSITECMD_TEST_PREPARE_JOB_MISSING_EXPORT is missing or empty\n{ACCOUNT_INACTIVE_RESULT_NOTICE}"
         )),
         "{summary}"
     );
@@ -383,67 +344,6 @@ async fn a_result_refused_as_inactive_keeps_the_missing_secret_reason() {
     );
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn a_result_refused_as_inactive_keeps_the_build_failure() {
-    // Bug: A slow build lets the test listener close before the result request.
-    let (repo, head) = init_test_repo(&[
-        ("vercel.json", "{}\n"),
-        (
-            "package.json",
-            "{\"scripts\":{\"build\":\"node -e \\\"console.error('refused'); process.exit(1)\\\"\"}}",
-        ),
-    ])
-    .unwrap();
-    let workspace = tempfile::tempdir().unwrap();
-    let passphrase = "correct horse battery staple";
-    let export = crate::connected_export::encrypt_site_connection(
-        "site_run_job",
-        "https://loop.example.com",
-        1,
-        [7_u8; 32],
-        passphrase,
-    )
-    .unwrap();
-    std::env::set_var("SITECMD_TEST_RUN_JOB_BUILD_EXPORT", export);
-    std::env::set_var("SITECMD_TEST_RUN_JOB_BUILD_PASSPHRASE", passphrase);
-    let claim = CLAIM.replace("0123456789abcdef0123456789abcdef01234567", &head);
-    let claim = claim.replace("security.headers.x_content_type_options", "standin.rule");
-    let responses = vec![
-        (claim, "200 OK"),
-        (ACCOUNT_INACTIVE_PROBLEM.to_string(), "403 Forbidden"),
-    ];
-    let (outcome, requests) =
-        crate::connected_service::test_double::respond_during(responses, async |origin| {
-            let args = RunJobArgs {
-                export: ExportSource::Env("SITECMD_TEST_RUN_JOB_BUILD_EXPORT".into()),
-                passphrase_env: "SITECMD_TEST_RUN_JOB_BUILD_PASSPHRASE".into(),
-                ..job_args(origin, workspace.path(), repo.path())
-            };
-            run_with_witness(&args, "witness-token", true).await
-        })
-        .await;
-    let (code, summary) = outcome.expect("an inactive account is not a failure");
-
-    assert_eq!(code, 0);
-    assert!(
-        summary.starts_with(&format!(
-            "Build failed at build with exit status 1; see the Actions log\n{ACCOUNT_INACTIVE_RESULT_NOTICE}"
-        )),
-        "{summary}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(workspace.path().join("outputs.txt")).expect("outputs"),
-        "publish=false\n"
-    );
-    assert_eq!(requests.len(), 2, "{requests:?}");
-    assert!(
-        requests[1].contains(r#""outcome_code":"build_failed""#),
-        "{}",
-        requests[1]
-    );
-}
-
 #[test]
 fn stages_a_module_template_patch_with_its_manifest() {
     // A successful template execution can omit the patch or its publication metadata.
@@ -452,21 +352,21 @@ fn stages_a_module_template_patch_with_its_manifest() {
         ("package.json", "{\"name\":\"loop\"}"),
     ])
     .unwrap();
-    let execution = execute_fix_job(
+    let execution = prepare_fix(
         &claimed(&head, vec![fixture_finding()]),
         repo.path(),
-        None,
-        &mut Vec::new(),
+        &ProjectFingerprintKey::from_bytes([7; 32]),
     )
     .unwrap();
     assert!(execution.publish);
     assert!(execution.result.is_none());
-    assert!(
-        execution.patch.contains("+++ b/vercel.json"),
-        "{}",
-        execution.patch
+    assert_eq!(
+        execution.tree.unwrap(),
+        repo::staged_tree(repo.path()).unwrap()
     );
-    assert!(execution.patch.contains("\"example\":true"));
+    assert!(std::fs::read_to_string(repo.path().join("vercel.json"))
+        .unwrap()
+        .contains("\"example\":true"));
     assert_eq!(
         execution.manifest.write_set,
         vec!["vercel.json".to_string()]
@@ -502,21 +402,24 @@ async fn s2_prepare_stages_template_without_running_repository_code() {
     let (manifest, marker) =
         super::super::artifact::read_artifact(&args.artifact_dir.join("publish")).unwrap();
     assert_eq!(manifest.base_sha, head);
-    assert_eq!(marker, super::super::artifact::STAGED_TEMPLATE_PLAN);
+    assert_eq!(
+        super::super::artifact::template_tree(&marker),
+        Some(repo::staged_tree(repo.path()).unwrap().as_str())
+    );
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn s2_staged_jobs_match_run_job_fixtures() {
-    use super::super::{artifact, publish_job, staged_build};
-    use crate::connected_service::test_double::respond_during;
-
-    for (script, wanted_result) in [("true", "passed\n"), ("exit 1", "failed\n")] {
-        let package = serde_json::json!({"scripts":{"build":script}}).to_string();
+async fn staged_build_fixtures_reach_the_expected_publish_result() {
+    use super::super::{artifact, staged_build};
+    for (package, wanted_result) in [
+        (r#"{"scripts":{"build":"true"}}"#, "passed"),
+        (r#"{"scripts":{"build":"echo refused; exit 1"}}"#, "failed"),
+        (r#"{"name":"no-build-script"}"#, "no-build"),
+    ] {
         let (prep, head) =
-            init_test_repo(&[("vercel.json", "{}\n"), ("package.json", &package)]).unwrap();
+            init_test_repo(&[("vercel.json", "{}\n"), ("package.json", package)]).unwrap();
         let build = clone_fixture(prep.path());
-        let legacy = clone_fixture(prep.path());
         let publish = clone_fixture(prep.path());
         let workspace = tempfile::tempdir().unwrap();
 
@@ -543,69 +446,90 @@ async fn s2_staged_jobs_match_run_job_fixtures() {
             .into_iter(),
         )
         .unwrap();
-        staged_build::run(&build_args, &mut Vec::new()).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(results.join("build-result")).unwrap(),
-            wanted_result
-        );
-        assert_eq!(
-            repo::staged_patch(build.path()).unwrap(),
-            repo::staged_patch(prep.path()).unwrap()
-        );
+        let mut log = Vec::new();
+        staged_build::run(&build_args, &mut log).unwrap();
+        let result = std::fs::read_to_string(results.join("build-result")).unwrap();
+        assert_eq!(result, format!("{wanted_result}\n"));
 
-        let legacy = execute_fix_job(
-            &claimed(&head, vec![fixture_finding()]),
-            legacy.path(),
-            None,
-            &mut Vec::new(),
-        )
-        .unwrap();
         let publish_dir = args.artifact_dir.join("publish");
-        if legacy.publish {
-            assert_eq!(
-                artifact::read_artifact(&publish_dir).unwrap(),
-                (legacy.manifest, artifact::STAGED_TEMPLATE_PLAN.into()),
-            );
-            assert!(staged_build::build_passed(&results));
-            continue;
-        }
+        let (manifest, marker) = artifact::read_artifact(&publish_dir).unwrap();
+        let tree = repo::staged_tree(build.path()).unwrap();
+        assert_eq!(tree, repo::staged_tree(prep.path()).unwrap());
+        assert_eq!(artifact::template_tree(&marker), Some(tree.as_str()));
+        assert_eq!(manifest.findings[0].outcome.as_deref(), Some("applied"));
 
-        let publish_claim = fixture_claim(&head)
-            .replace("\"purpose\":\"execute\"", "\"purpose\":\"publish\"")
-            .replace("sitecmd_job_execute_", "sitecmd_job_publish_");
-        let (outcome, requests) = respond_during(
-            vec![(publish_claim, "200 OK"), (RESULT_RECEIPT.into(), "200 OK")],
-            async |origin| {
-                let args = publish_job::parse(
-                    [
-                        "job_0123456789abcdef",
-                        "--connect-origin",
-                        &origin,
-                        "--artifact-dir",
-                        publish_dir.to_str().unwrap(),
-                        "--build-result-dir",
-                        results.to_str().unwrap(),
-                        "--path",
-                        publish.path().to_str().unwrap(),
-                    ]
-                    .map(String::from)
-                    .into_iter(),
-                )
-                .unwrap();
-                publish_job::run_with_witness(&args, "witness-token", true).await
-            },
+        let success = wanted_result != "failed";
+        let response = if success {
+            (ACCOUNT_INACTIVE_PROBLEM, "403 Forbidden")
+        } else {
+            (RESULT_RECEIPT, "200 OK")
+        };
+        let (code, summary, requests) = publish_fixture(
+            &head,
+            publish.path(),
+            &publish_dir,
+            result.strip_suffix('\n'),
+            response,
         )
         .await;
-        assert_eq!(outcome.unwrap().0, 1);
-        let legacy_result = legacy.result.unwrap();
-        assert!(requests[1].contains(&format!(
-            "\"outcome_code\":\"{}\"",
-            legacy_result.outcome_code
-        )));
-        assert!(requests[1].contains(r#""findings":[]"#));
-        assert!(requests[1].contains("authorization: Bearer sitecmd_job_publish_"));
-        assert!(repo::staged_patch(publish.path()).unwrap().is_empty());
+        assert_eq!(requests.len(), 2);
+        if success {
+            assert_eq!(
+                request_line(&requests[1]),
+                "POST /v1/fix-jobs/job_0123456789abcdef/publish-token HTTP/1.1"
+            );
+            assert_eq!(code, 0);
+            assert_ne!(repo::head_sha(publish.path()).unwrap(), head);
+            assert_eq!(repo::staged_tree(publish.path()).unwrap(), tree);
+        } else {
+            let log = String::from_utf8(log).unwrap();
+            assert!(log.contains("refused"));
+            assert!(log.contains("Build failed at build with exit status 1"));
+            assert_eq!(code, 1);
+            assert!(!summary.contains("refused"));
+            assert!(requests[1].contains(r#""outcome_code":"build_failed""#));
+            assert!(requests[1].contains(r#""findings":[]"#));
+            assert!(requests[1].contains("authorization: Bearer sitecmd_job_publish_"));
+            assert_eq!(repo::head_sha(publish.path()).unwrap(), head);
+            assert!(repo::staged_patch(publish.path()).unwrap().is_empty());
+        }
     }
+}
+
+async fn publish_fixture(
+    head: &str,
+    root: &Path,
+    artifact: &Path,
+    result: Option<&str>,
+    reply: (&str, &'static str),
+) -> (u8, String, Vec<String>) {
+    use super::super::publish_job;
+    use crate::connected_service::test_double::respond_during;
+    let (outcome, requests) = respond_during(
+        vec![
+            (fixture_publish_claim(head), "200 OK"),
+            (reply.0.into(), reply.1),
+        ],
+        async |origin| {
+            let mut argv = vec![
+                "job_0123456789abcdef",
+                "--connect-origin",
+                &origin,
+                "--artifact-dir",
+                artifact.to_str().unwrap(),
+                "--path",
+                root.to_str().unwrap(),
+            ];
+            if let Some(result) = result {
+                argv.extend(["--build-result", result]);
+            }
+            let args = publish_job::parse(argv.into_iter().map(String::from)).unwrap();
+            publish_job::run_with_witness(&args, "witness-token", true).await
+        },
+    )
+    .await;
+    let (code, summary) = outcome.unwrap();
+    (code, summary, requests)
 }
 
 fn fixture_claim(head: &str) -> String {
@@ -614,11 +538,21 @@ fn fixture_claim(head: &str) -> String {
         .replace("security.headers.x_content_type_options", "standin.rule")
 }
 
-async fn prepare_fixture(root: &Path, head: &str, workspace: &Path) -> RunJobArgs {
+fn fixture_publish_claim(head: &str) -> String {
+    let mut claim: serde_json::Value = serde_json::from_str(&fixture_claim(head)).unwrap();
+    claim["purpose"] = "publish".into();
+    claim["job_token"] = "sitecmd_job_publish_00000000000000000000000000000000".into();
+    claim["committer"] = serde_json::json!({
+        "name": "fixture[bot]", "email": "fixture[bot]@users.noreply.github.com"
+    });
+    claim.to_string()
+}
+
+async fn prepare_fixture(root: &Path, head: &str, workspace: &Path) -> PrepareJobArgs {
     use crate::connected_service::test_double::respond_during;
     let passphrase = "fixture-seal";
     let export = crate::connected_export::encrypt_site_connection(
-        "site_run_job",
+        "site_prepare_job",
         "https://loop.example.com",
         1,
         [7_u8; 32],
@@ -630,15 +564,12 @@ async fn prepare_fixture(root: &Path, head: &str, workspace: &Path) -> RunJobArg
     std::env::set_var("SITECMD_TEST_PREPARE_PASSPHRASE", passphrase);
     let ((outcome, args), requests) =
         respond_during(vec![(fixture_claim(head), "200 OK")], async |origin| {
-            let args = RunJobArgs {
+            let args = PrepareJobArgs {
                 export: ExportSource::File(export_path),
                 passphrase_env: "SITECMD_TEST_PREPARE_PASSPHRASE".into(),
                 ..job_args(origin, workspace, root)
             };
-            (
-                run_with_witness_for_stage(&args, "witness-token", true, true).await,
-                args,
-            )
+            (run_with_witness(&args, "witness-token", true).await, args)
         })
         .await;
     assert_eq!(outcome.unwrap().0, 0);
@@ -661,43 +592,121 @@ fn clone_fixture(source: &Path) -> tempfile::TempDir {
 }
 
 #[tokio::test]
-async fn s2_prepared_template_refuses_publication_without_a_build_result() {
-    use super::super::publish_job;
-    use crate::connected_service::test_double::respond_during;
-
+async fn staged_template_refuses_missing_and_inexact_build_results() {
     let (checkout, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let publish_root = clone_fixture(checkout.path());
     let prepared = prepare_fixture(checkout.path(), &head, workspace.path()).await;
-    let publish_artifact = prepared.artifact_dir.join("publish");
-    let publish_claim = fixture_claim(&head)
-        .replace("\"purpose\":\"execute\"", "\"purpose\":\"publish\"")
-        .replace("sitecmd_job_execute_", "sitecmd_job_publish_");
-    let (outcome, requests) = respond_during(
-        vec![(publish_claim, "200 OK"), (RESULT_RECEIPT.into(), "200 OK")],
-        async |origin| {
-            let args = publish_job::parse(
-                [
-                    "job_0123456789abcdef",
-                    "--connect-origin",
-                    &origin,
-                    "--artifact-dir",
-                    publish_artifact.to_str().unwrap(),
-                    "--path",
-                    publish_root.path().to_str().unwrap(),
-                ]
-                .map(String::from)
-                .into_iter(),
-            )
-            .unwrap();
-            publish_job::run_with_witness(&args, "witness-token", true).await
-        },
+    let candidate = prepared.artifact_dir.join("publish");
+
+    for result in [
+        None,
+        Some(""),
+        Some("passed\n"),
+        Some("Passed"),
+        Some("--passed"),
+    ] {
+        let (code, _, requests) = publish_fixture(
+            &head,
+            publish_root.path(),
+            &candidate,
+            result,
+            (RESULT_RECEIPT, "200 OK"),
+        )
+        .await;
+        assert_eq!(code, 1);
+        assert!(requests[1].contains(r#""outcome_code":"build_failed""#));
+        assert_eq!(
+            std::fs::read_to_string(publish_root.path().join("vercel.json")).unwrap(),
+            "{}\n"
+        );
+    }
+
+    let (code, summary, requests) = publish_fixture(
+        &head,
+        publish_root.path(),
+        &candidate,
+        Some("failed"),
+        (ACCOUNT_INACTIVE_PROBLEM, "403 Forbidden"),
     )
     .await;
-    assert_eq!(outcome.unwrap().0, 1);
+    assert_eq!(code, 0);
+    assert!(summary.starts_with("Build did not produce a passing result; see the Actions log"));
+    assert!(summary.contains(ACCOUNT_INACTIVE_RESULT_NOTICE));
     assert!(requests[1].contains(r#""outcome_code":"build_failed""#));
-    assert_eq!(
-        std::fs::read_to_string(publish_root.path().join("vercel.json")).unwrap(),
-        "{}\n"
+}
+
+#[test]
+fn build_refuses_a_digest_matching_descriptor_for_another_job() {
+    refuses_substituted_descriptor(
+        "job_id",
+        "job_fedcba9876543210",
+        "staged input names another job",
     );
+}
+
+#[test]
+fn build_refuses_a_digest_matching_descriptor_for_another_base() {
+    refuses_substituted_descriptor(
+        "base_sha",
+        &"0".repeat(40),
+        "checkout does not match the staged base commit",
+    );
+}
+
+#[test]
+fn build_refuses_a_digest_matching_descriptor_for_another_tree() {
+    refuses_substituted_descriptor(
+        "tree",
+        &"0".repeat(40),
+        "recreated tree does not match the staged Git tree",
+    );
+}
+
+fn refuses_substituted_descriptor(field: &str, replacement: &str, expected: &str) {
+    use super::super::staged_build;
+    use sha2::{Digest, Sha256};
+
+    let (prepared, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
+    let build = clone_fixture(prepared.path());
+    let workspace = tempfile::tempdir().unwrap();
+    let mut descriptor = serde_json::json!({
+        "job_id": "job_0123456789abcdef",
+        "base_sha": head,
+        "tree": "",
+        "targets": [{ "check_id": "standin.rule", "identity": "/" }],
+        "write_set": ["vercel.json"],
+    });
+    prepare_fix(
+        &claimed(&head, vec![fixture_finding()]),
+        prepared.path(),
+        &ProjectFingerprintKey::from_bytes([7; 32]),
+    )
+    .unwrap();
+    descriptor["tree"] = repo::staged_tree(prepared.path()).unwrap().into();
+    descriptor[field] = replacement.into();
+    let encoded = serde_json::to_vec(&descriptor).unwrap();
+    let digest = hex::encode(Sha256::digest(&encoded));
+    std::fs::write(workspace.path().join("staged.json"), &encoded).unwrap();
+    let parsed = staged_build::parse(
+        [
+            "job_0123456789abcdef",
+            "--artifact-dir",
+            workspace.path().to_str().unwrap(),
+            "--staged-sha256",
+            &digest,
+            "--path",
+            build.path().to_str().unwrap(),
+            "--result-dir",
+            workspace.path().to_str().unwrap(),
+        ]
+        .map(String::from)
+        .into_iter(),
+    )
+    .unwrap();
+    assert_eq!(
+        staged_build::run(&parsed, &mut Vec::new()).unwrap_err(),
+        expected
+    );
+    assert!(!workspace.path().join("build-result").exists());
 }

@@ -133,14 +133,12 @@ pub fn undeclared_paths(before: &[String], after: &[String], declared: &[String]
         .collect()
 }
 
-pub fn commit(
+pub(super) fn commit_staged(
     root: &Path,
-    paths: &[String],
     name: &str,
     email: &str,
     message: &str,
 ) -> Result<String, String> {
-    stage(root, paths)?;
     let user_name = format!("user.name={name}");
     let user_email = format!("user.email={email}");
     expect_ok(
@@ -234,13 +232,8 @@ pub fn init_test_repo(files: &[(&str, &str)]) -> Result<(tempfile::TempDir, Stri
         )?,
         "git init",
     )?;
-    let head = commit(
-        temp.path(),
-        &[".".to_string()],
-        "Test",
-        "test@example.com",
-        "Initial",
-    )?;
+    stage(temp.path(), &[".".into()])?;
+    let head = commit_staged(temp.path(), "Test", "test@example.com", "Initial")?;
     Ok((temp, head))
 }
 

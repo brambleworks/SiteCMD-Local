@@ -9,17 +9,16 @@ use sha2::{Digest, Sha256};
 use sitecmd_protocol::engine_abi::FixTarget;
 
 use super::apply::write_patches;
-use super::artifact::{write_candidate, STAGED_TEMPLATE_PLAN};
-use super::run_job::{build_failure_summary, FixJobExecution, RunJobArgs};
+use super::artifact::write_artifact;
+use super::prepare_job::{PrepareJobArgs, PreparedFix};
 use super::{repo, template_plan};
-use crate::core::fix_templates::build_check;
+use crate::core::fix_templates::build_check::{self, BuildOutcome};
 use crate::core::project_listing::list_project;
 use crate::core::safe_fs::read_bounded_text;
 
 const STAGED_FILE: &str = "staged.json";
 const RESULT_FILE: &str = "build-result";
 const MAX_STAGED_BYTES: u64 = 1024 * 1024;
-const MAX_RESULT_BYTES: u64 = 16;
 
 #[derive(Debug)]
 pub struct BuildJobArgs {
@@ -84,25 +83,20 @@ pub(super) fn require_clean_checkout(root: &Path) -> Result<String, String> {
     Ok(head)
 }
 
-pub(super) fn write_prepared(
-    args: &RunJobArgs,
-    root: &Path,
-    execution: &FixJobExecution,
-) -> Result<(), String> {
-    let mut outputs = format!("publish={}\n", execution.publish);
-    if execution.publish {
-        let manifest = &execution.manifest;
-        let marker = if execution.patch.is_empty() {
-            ""
-        } else {
-            STAGED_TEMPLATE_PLAN
-        };
-        write_candidate(&args.artifact_dir.join("publish"), manifest, marker)?;
-        if !execution.patch.is_empty() {
+pub(super) fn write_prepared(args: &PrepareJobArgs, prepared: &PreparedFix) -> Result<(), String> {
+    let mut outputs = format!("publish={}\n", prepared.publish);
+    if prepared.publish {
+        let manifest = &prepared.manifest;
+        write_artifact(
+            &args.artifact_dir.join("publish"),
+            manifest,
+            prepared.tree.as_deref(),
+        )?;
+        if let Some(tree) = &prepared.tree {
             let staged = StagedTree {
                 job_id: manifest.job_id.clone(),
                 base_sha: manifest.base_sha.clone(),
-                tree: repo::staged_tree(root)?,
+                tree: tree.clone(),
                 targets: manifest
                     .findings
                     .iter()
@@ -211,7 +205,15 @@ pub(super) fn run(args: &BuildJobArgs, out: &mut dyn Write) -> Result<(), String
         .map_err(|error| format!("build result could not be written: {error}"))
 }
 
-pub(super) fn build_passed(dir: &Path) -> bool {
-    let result = read_bounded_text(dir, Path::new(RESULT_FILE), MAX_RESULT_BYTES);
-    matches!(result.as_deref(), Ok("passed\n" | "no-build\n"))
+/// Build diagnostics belong in the build runner's log.
+fn build_failure_summary(outcome: &BuildOutcome) -> String {
+    match (outcome.failed_step, outcome.exit_status) {
+        (Some(step), Some(status)) => {
+            format!("Build failed at {step} with exit status {status}; see the Actions log")
+        }
+        (Some(step), None) => {
+            format!("Build failed at {step} without an exit status; see the Actions log")
+        }
+        (None, _) => "Build failed before install; see the Actions log".into(),
+    }
 }

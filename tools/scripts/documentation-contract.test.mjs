@@ -136,7 +136,7 @@ describe("maintained CLI documentation", () => {
       "connection export and passphrase",
       "`actions.githubusercontent.com`",
       "`*.actions.githubusercontent.com`",
-      "`run-job`",
+      "`prepare-job`",
       "OIDC token",
       "request token and audience",
       "Neither GitHub request carries source code.",
