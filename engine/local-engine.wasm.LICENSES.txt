@@ -7,8 +7,10 @@ crate compiled into that build and carries the license texts those crates ship.
 Link-time optimization drops code the exported functions never reach, so the list
 can name a crate whose code the bytes no longer hold; it errs toward crediting.
 
-engine_commit: ad25884158c13250dd1a6feaff8f0f9f6a8635b7
-artifact_sha256: 9176413b6365c1cb9b31ba0b332f0b812581811cce1cd4ce01892ceb5edda405
+engine_commit: 443ef8068bce460a760713db2b36054148abadcf
+artifact_sha256: 51e0171a85df2d3748d46a3494de615fd7d3d9dac739b43a634efcda1465fedf
+artifact_size_bytes: 4229008
+artifact_size_limit_bytes: 5242880
 
 Embedded engine module materials
 
