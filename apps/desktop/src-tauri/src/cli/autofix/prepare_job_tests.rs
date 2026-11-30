@@ -15,6 +15,11 @@ const CLAIM: &str = r#"{"job_id":"job_0123456789abcdef","attempt":1,"purpose":"e
 
 const RESULT_RECEIPT: &str = r#"{"job_id":"job_0123456789abcdef","state":"blocked"}"#;
 
+/// The fixed fingerprint key every fixture in this file hashes locations with.
+fn fixture_key() -> ProjectFingerprintKey {
+    ProjectFingerprintKey::from_bytes([7; 32])
+}
+
 fn claimed(base_sha: &str, findings: Vec<ClaimedFinding>) -> ClaimedJob {
     ClaimedJob {
         agent: "claude".into(),
@@ -57,7 +62,7 @@ fn a_checkout_not_at_the_base_sha_is_stale() {
     let execution = prepare_fix(
         &claimed(&"1".repeat(40), vec![header_finding()]),
         repo.path(),
-        &ProjectFingerprintKey::from_bytes([7; 32]),
+        &fixture_key(),
     )
     .unwrap();
     assert_eq!(execution.result.unwrap().outcome_code, "stale_base");
@@ -72,7 +77,7 @@ fn an_agent_finding_becomes_a_brief_with_its_location() {
         ("app/api/signin/fixture-findings.txt", "synthetic finding\n"),
     ])
     .unwrap();
-    let key = ProjectFingerprintKey::from_bytes([7_u8; 32]);
+    let key = fixture_key();
     let identity = key.location_hash("standin.rule", "app/api/signin/fixture-findings.txt");
     let finding = ClaimedFinding {
         category: "security".into(),
@@ -105,12 +110,8 @@ fn a_finding_without_a_fixer_is_declined_with_a_result() {
         fallback_class: None,
         identity: "/".into(),
     };
-    let execution = prepare_fix(
-        &claimed(&head, vec![finding]),
-        repo.path(),
-        &ProjectFingerprintKey::from_bytes([7; 32]),
-    )
-    .unwrap();
+    let execution =
+        prepare_fix(&claimed(&head, vec![finding]), repo.path(), &fixture_key()).unwrap();
     assert!(!execution.publish);
     assert_eq!(execution.result.unwrap().outcome_code, "no_template");
 }
@@ -355,7 +356,7 @@ fn stages_a_module_template_patch_with_its_manifest() {
     let execution = prepare_fix(
         &claimed(&head, vec![fixture_finding()]),
         repo.path(),
-        &ProjectFingerprintKey::from_bytes([7; 32]),
+        &fixture_key(),
     )
     .unwrap();
     assert!(execution.publish);
@@ -680,7 +681,7 @@ fn refuses_substituted_descriptor(field: &str, replacement: &str, expected: &str
     prepare_fix(
         &claimed(&head, vec![fixture_finding()]),
         prepared.path(),
-        &ProjectFingerprintKey::from_bytes([7; 32]),
+        &fixture_key(),
     )
     .unwrap();
     descriptor["tree"] = repo::staged_tree(prepared.path()).unwrap().into();
