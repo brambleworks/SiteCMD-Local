@@ -11,6 +11,11 @@ public repository history.
 
 ## [Unreleased]
 
+### Fixed
+
+- Release builds sign and notarize the macOS binary again. 2.1.0 stopped
+  before it was published, so 2.1.1 is the first release with its changes.
+
 ## [2.1.0] - 2026-11-30
 
 ### Added
