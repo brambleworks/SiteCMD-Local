@@ -1,5 +1,4 @@
-//! `sitecmd autofix`: the template engine on a checkout (`apply`), and the
-//! two halves of a Connect fix job (`run-job`, `publish-job`).
+//! `sitecmd autofix`: local template fixes and the stages of a Connect fix job.
 
 pub mod apply;
 pub mod artifact;
@@ -12,6 +11,7 @@ pub mod publish_job;
 pub mod repo;
 pub mod run_job;
 pub mod secrets;
+mod staged_build;
 pub(crate) mod template_plan;
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;
@@ -22,6 +22,8 @@ pub const HELP: &str = concat!(
     "Commands:\n",
     "  apply                  Apply every applicable template fix to this checkout\n",
     "  run-job <JOB_ID>       The fix job's entry point inside GitHub Actions\n",
+    "  prepare-job <JOB_ID>   Claim and stage a fix without running the build\n",
+    "  build-job <JOB_ID>     Recreate the staged tree and run the build without credentials\n",
     "  publish-job <JOB_ID>   The publish job's entry point inside GitHub Actions\n",
     "  locate                 Print a code finding's identity hash for a check\n\n",
     "Options for apply:\n",
@@ -29,22 +31,28 @@ pub const HELP: &str = concat!(
     "  --dry-run              Plan the patches and print them without writing\n",
     "  --path <PATH>          Checkout root (default: working directory)\n",
     "  --help, -h             Show this help\n\n",
-    "Options for run-job:\n",
+    "Options for run-job and prepare-job:\n",
     "  --connect-origin <URL>\n",
     "                         The SiteCMD origin that issued this job\n",
     "  --connection-export <PATH>\n",
     "                         The connection export this site was connected with\n",
     "  --connection-export-env <NAME>\n",
     "                         Environment variable holding that export instead\n",
-    "  --artifact-dir <DIR>   Where to write manifest.json and patch.diff\n",
-    "  --outputs <FILE>       Where to write publish=true or publish=false\n",
+    "  --artifact-dir <DIR>   Where to write the job artifacts\n",
+    "  --outputs <FILE>       Where to write publish and the staged digest, if present\n",
     "  --passphrase-env <NAME>\n",
     "                         Variable holding its passphrase (default: SITECMD_CONNECTION_PASSPHRASE)\n",
     "  --path <PATH>          Checkout root (default: working directory)\n\n",
+    "Options for build-job:\n",
+    "  --artifact-dir <DIR>   Directory containing staged.json from prepare-job\n",
+    "  --staged-sha256 <HEX>  Digest from the prepare-job outputs file\n",
+    "  --result-dir <DIR>     Where to write the build result artifact\n",
+    "  --path <PATH>          Clean base checkout (default: working directory)\n\n",
     "Options for publish-job:\n",
     "  --connect-origin <URL>\n",
     "                         The SiteCMD origin that issued this job\n",
     "  --artifact-dir <DIR>   Where the fix job left manifest.json and patch.diff\n",
+    "  --build-result-dir <DIR> Directory for the build result when a build was required\n",
     "  --connection-export-env <NAME>\n",
     "                         Variable holding the export for issue briefs (default: SITECMD_CONNECTION_EXPORT)\n",
     "  --passphrase-env <NAME>\n",
@@ -74,7 +82,9 @@ pub const HELP: &str = concat!(
 #[derive(Debug)]
 pub enum AutofixCommand {
     Apply(apply::ApplyArgs),
+    BuildJob(staged_build::BuildJobArgs),
     Locate(locate::LocateArgs),
+    PrepareJob(run_job::RunJobArgs),
     PublishJob(publish_job::PublishJobArgs),
     RunJob(run_job::RunJobArgs),
 }
@@ -106,10 +116,12 @@ pub fn parse_args(args: Vec<String>) -> Result<AutofixCommand, String> {
     match args.next().as_deref() {
         Some("apply") => apply::parse(args).map(AutofixCommand::Apply),
         Some("locate") => locate::parse(args).map(AutofixCommand::Locate),
-        Some("run-job") => run_job::parse(args).map(AutofixCommand::RunJob),
+        Some("run-job") => run_job::parse(args, "run-job").map(AutofixCommand::RunJob),
+        Some("prepare-job") => run_job::parse(args, "prepare-job").map(AutofixCommand::PrepareJob),
+        Some("build-job") => staged_build::parse(args).map(AutofixCommand::BuildJob),
         Some("publish-job") => publish_job::parse(args).map(AutofixCommand::PublishJob),
         Some(other) => Err(format!("Unknown autofix command: {other}")),
-        None => Err("autofix needs a command: apply, run-job, publish-job or locate".into()),
+        None => Err("autofix needs a command: apply, locate, prepare-job, build-job, publish-job or run-job".into()),
     }
 }
 
@@ -134,6 +146,16 @@ pub async fn run(command: AutofixCommand) -> Result<u8, String> {
             let (code, out) = run_job::run(&args).await?;
             println!("{out}");
             Ok(code)
+        }
+        AutofixCommand::PrepareJob(args) => {
+            let (code, out) = run_job::prepare(&args).await?;
+            println!("{out}");
+            Ok(code)
+        }
+        AutofixCommand::BuildJob(args) => {
+            staged_build::refuse_credentials()?;
+            staged_build::run(&args, &mut std::io::stdout().lock())?;
+            Ok(0)
         }
     }
 }

@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::artifact::{read_artifact, Manifest, TEMPLATE_PLAN};
+use super::artifact::{read_artifact, Manifest, STAGED_TEMPLATE_PLAN, TEMPLATE_PLAN};
 use super::exit_check::{check_publish_brief, HandedLines};
 use super::github_api::GitHubApi;
 use super::repo;
@@ -28,6 +28,7 @@ pub struct PublishJobArgs {
     pub job_id: String,
     pub connect_origin: String,
     pub artifact_dir: PathBuf,
+    pub build_result_dir: Option<PathBuf>,
     pub path: PathBuf,
     pub export: ExportSource,
     pub passphrase_env: String,
@@ -40,6 +41,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
         .ok_or("publish-job needs a job id like job_0123456789abcdef")?;
     let mut connect_origin = None;
     let mut artifact_dir = None;
+    let mut build_result_dir = None;
     let mut path = PathBuf::from(".");
     let mut export = ExportSource::Env("SITECMD_CONNECTION_EXPORT".into());
     let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".into();
@@ -57,6 +59,9 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
             "--connection-export-env" => {
                 export = ExportSource::Env(super::next_value(&mut args, "--connection-export-env")?)
             }
+            "--build-result-dir" => {
+                build_result_dir = Some(super::next_value(&mut args, "--build-result-dir")?.into())
+            }
             "--passphrase-env" => {
                 passphrase_env = super::next_value(&mut args, "--passphrase-env")?
             }
@@ -66,6 +71,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
     }
     Ok(PublishJobArgs {
         artifact_dir: artifact_dir.ok_or("publish-job needs --artifact-dir")?,
+        build_result_dir,
         connect_origin: connect_origin.ok_or("publish-job needs --connect-origin")?,
         job_id,
         path,
@@ -468,8 +474,28 @@ async fn publish_artifact(
         return Ok(rejected("artifact carries both a patch and a brief".into()));
     }
     if carries_a_patch {
-        if patch != TEMPLATE_PLAN {
+        if !matches!(patch, TEMPLATE_PLAN | STAGED_TEMPLATE_PLAN) {
             return Ok(rejected("source-bearing patches are not accepted".into()));
+        }
+        let build_required = patch == STAGED_TEMPLATE_PLAN || args.build_result_dir.is_some();
+        if build_required
+            && !args
+                .build_result_dir
+                .as_deref()
+                .is_some_and(super::staged_build::build_passed)
+        {
+            return Ok((
+                1,
+                report(
+                    claimed.attempt,
+                    "build_failed",
+                    "Build did not produce a passing result; see the Actions log".into(),
+                    Vec::new(),
+                    None,
+                    None,
+                    true,
+                ),
+            ));
         }
         return publish_patch(root, claimed, manifest, job_client).await;
     }
@@ -528,6 +554,9 @@ async fn publish(
 ) -> Result<(u8, String), ConnectStop> {
     let root = checkout_root(args)?;
     refuse_an_artifact_inside_the_checkout(&root, &args.artifact_dir)?;
+    if let Some(dir) = &args.build_result_dir {
+        refuse_an_artifact_inside_the_checkout(&root, dir)?;
+    }
     let claim_client =
         ConnectedServiceClient::for_endpoint(&args.connect_origin, None, allow_http_loopback)?;
     let claimed = claim_client

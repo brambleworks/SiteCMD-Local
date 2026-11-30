@@ -14,9 +14,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - `audit.rs`, `audit_suppressions.rs`, `audit_interrupt.rs`: `sitecmd audit`, its report formats,
   baselines, the suppressions in the project's .sitecmd/config.json, and SIGINT handling.
 - `rules.rs`: `sitecmd rules`. `engine.rs`: `sitecmd engine info`.
-- `autofix/`: `sitecmd autofix apply`, and `run-job` and `publish-job`, the two halves of a fix job
-  inside GitHub Actions. `autofix/github_api.rs` calls api.github.com; `autofix/exit_check.rs`
-  checks the text sent to GitHub against the file answers.
+- `autofix/`: `sitecmd autofix apply` and the `prepare-job`, `build-job`, and `publish-job` stages
+  used by GitHub Actions. `run-job` supports older pinned Actions. `autofix/staged_build.rs`
+  defines the staged tree and result formats. `autofix/github_api.rs` calls api.github.com;
+  `autofix/exit_check.rs` checks the text sent to GitHub against the file answers.
 - `login.rs`, `login/`, `credential_store.rs`, `credential_store/`: `sitecmd login` and `logout`,
   and per-origin token storage in the keyring or a private file.
 - `connect.rs`, `connect_repo.rs`, `connect_seal.rs`: `sitecmd connect`, which writes a site's
@@ -75,6 +76,12 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - Autofix reports structured outcomes to Connect and keeps diagnostics in the caller's logs:
   `artifact_rejection_sends_structured_result_without_manifest_diagnostics` in
   `autofix/publish_job_tests.rs`.
+- Prepare claims the job and writes a source-free description of the staged Git tree. Build
+  verifies its SHA-256 from the prepare job output, reconstructs it from a clean base checkout,
+  and verifies the Git tree ID before install or build. Only that runner runs repository code.
+  Publish consumes the bounded result as data and reports a missing or unsuccessful required
+  build before requesting an installation token. See the staged job tests in
+  `autofix/run_job_tests.rs` and `../../crates/cli/tests/autofix_stages.rs`.
 - Code Scan outputs omit source excerpts and code lines:
   `/tools/scripts/lib/guardrail-code-scan-security-rules.mjs`.
 - Autofix uses only the public engine host and protocol APIs:

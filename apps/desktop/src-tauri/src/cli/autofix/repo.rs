@@ -1,4 +1,4 @@
-//! The git operations the two job halves need, all through the hardened
+//! The Git operations the job stages need, all through the hardened
 //! runner in `core::git`.
 
 use std::path::Path;
@@ -38,6 +38,19 @@ pub fn stage(root: &Path, paths: &[String]) -> Result<(), String> {
         "git add",
     )
     .map(|_| ())
+}
+
+pub(super) fn staged_tree(root: &Path) -> Result<String, String> {
+    expect_ok(
+        run_git_command(
+            root,
+            &["write-tree"],
+            crate::constants::AUTOFIX_GIT_TIMEOUT,
+            None,
+        )?,
+        "git write-tree",
+    )
+    .map(|run| run.stdout.trim().to_owned())
 }
 
 pub fn staged_patch(root: &Path) -> Result<String, String> {

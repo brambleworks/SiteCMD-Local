@@ -1,7 +1,6 @@
-//! `sitecmd autofix run-job`: the untrusted half of a fix job. It claims the
-//! job with the runner's own OIDC witness, applies the template fixes it can,
-//! locates the code findings an agent will fix, proves the build, and leaves
-//! the trusted publish job an artifact. It never holds an installation token.
+//! Claim the execute job, stage template fixes, and locate code findings.
+//! Legacy run-job also runs the build in this process. Prepare-job hands
+//! the staged tree to a separate runner.
 
 use std::path::{Path, PathBuf};
 
@@ -44,11 +43,14 @@ pub struct RunJobArgs {
     pub path: PathBuf,
 }
 
-pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<RunJobArgs, String> {
+pub(super) fn parse(
+    mut args: impl Iterator<Item = String>,
+    command: &str,
+) -> Result<RunJobArgs, String> {
     let job_id = args
         .next()
         .filter(|id| super::is_job_id(id))
-        .ok_or("run-job needs a job id like job_0123456789abcdef")?;
+        .ok_or_else(|| format!("{command} needs a job id like job_0123456789abcdef"))?;
     let mut connect_origin = None;
     let mut export = None;
     let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".to_string();
@@ -89,10 +91,12 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<RunJobArgs
         }
     }
     Ok(RunJobArgs {
-        artifact_dir: artifact_dir.ok_or("run-job needs --artifact-dir")?,
-        connect_origin: connect_origin.ok_or("run-job needs --connect-origin")?,
-        export: export
-            .ok_or("run-job needs --connection-export <path> or --connection-export-env <NAME>")?,
+        artifact_dir: artifact_dir.ok_or_else(|| format!("{command} needs --artifact-dir"))?,
+        connect_origin: connect_origin
+            .ok_or_else(|| format!("{command} needs --connect-origin"))?,
+        export: export.ok_or_else(|| {
+            format!("{command} needs --connection-export <path> or --connection-export-env <NAME>")
+        })?,
         job_id,
         outputs,
         passphrase_env,
@@ -184,7 +188,7 @@ fn declined_result(manifest: &Manifest, code: &str) -> ResultReport {
 
 /// What a failed build tells the person running the job.
 /// Build tool output is forwarded to the customer's Actions log and never sent to SiteCMD.
-fn build_failure_summary(outcome: &BuildOutcome) -> String {
+pub(super) fn build_failure_summary(outcome: &BuildOutcome) -> String {
     match (outcome.failed_step, outcome.exit_status) {
         (Some(step), Some(status)) => {
             format!("Build failed at {step} with exit status {status}; see the Actions log")
@@ -204,6 +208,17 @@ pub fn execute_fix_job(
     root: &Path,
     key: Option<&ProjectFingerprintKey>,
     out: &mut dyn std::io::Write,
+) -> Result<FixJobExecution, String> {
+    execute_fix_job_with_build(claimed, root, key, |root| {
+        build_check::run_build_check_with_output(root, out).map(Some)
+    })
+}
+
+fn execute_fix_job_with_build(
+    claimed: &ClaimedJob,
+    root: &Path,
+    key: Option<&ProjectFingerprintKey>,
+    build: impl FnOnce(&Path) -> Result<Option<BuildOutcome>, String>,
 ) -> Result<FixJobExecution, String> {
     let mut manifest = manifest_for(claimed);
     let head = repo::head_sha(root)?;
@@ -330,29 +345,29 @@ pub fn execute_fix_job(
             write_set.iter().any(|allowed| allowed == path.as_str())
         })?;
         repo::stage(root, &write_set)?;
-        let build = build_check::run_build_check_with_output(root, out)?;
-        if !build.success {
-            manifest.outcome_code = Some("build_failed".into());
-            let summary = build_failure_summary(&build);
-            manifest.write_set = write_set;
-            let result = failure_result(&manifest, "build_failed");
-            return Ok(FixJobExecution {
-                manifest,
-                summary,
-                patch: String::new(),
-                publish: false,
-                result: Some(result),
-            });
-        }
-        // Build details stay in the customer's Actions log or terminal.
-        notes.push(
-            if build.ran {
-                "build passed"
-            } else {
-                "no build to run"
+        if let Some(build) = build(root)? {
+            if !build.success {
+                manifest.outcome_code = Some("build_failed".into());
+                let summary = build_failure_summary(&build);
+                manifest.write_set = write_set;
+                let result = failure_result(&manifest, "build_failed");
+                return Ok(FixJobExecution {
+                    manifest,
+                    summary,
+                    patch: String::new(),
+                    publish: false,
+                    result: Some(result),
+                });
             }
-            .to_string(),
-        );
+            notes.push(
+                if build.ran {
+                    "build passed"
+                } else {
+                    "no build to run"
+                }
+                .into(),
+            );
+        }
         patch = repo::staged_patch(root)?;
     }
     manifest.write_set = write_set;
@@ -417,26 +432,45 @@ fn refuse_publish(args: &RunJobArgs) -> Result<(), String> {
 /// Claim this job with the runner's witness, run the attempt and leave the
 /// publish job an artifact, or report why there is nothing to publish.
 pub async fn run(args: &RunJobArgs) -> Result<(u8, String), String> {
+    run_command(args, false).await
+}
+
+pub(super) async fn prepare(args: &RunJobArgs) -> Result<(u8, String), String> {
+    run_command(args, true).await
+}
+
+async fn run_command(args: &RunJobArgs, staged: bool) -> Result<(u8, String), String> {
     // A checkout that cannot be resolved must not cost the job an attempt,
     // so the path is proved before the claim.
     checkout_root(args)?;
+    let command = if staged { "prepare-job" } else { "run-job" };
     let claim_client = ConnectedServiceClient::for_origin(&args.connect_origin, None)?;
     let witness = claim_client
         .github_actions_oidc_token(CiSubmissionAttestation::GithubOidc)
         .await?
-        .ok_or("run-job runs inside GitHub Actions with id-token: write")?;
-    run_with_witness(args, &witness, false).await
+        .ok_or_else(|| format!("{command} runs inside GitHub Actions with id-token: write"))?;
+    run_with_witness_for_stage(args, &witness, false, staged).await
 }
 
 /// Everything from the claim onward, with the witness already in hand.
 /// `allow_http_loopback` is what lets the wire test point both clients at a
 /// local double; the command itself always passes `false`.
+#[cfg(test)]
 pub(crate) async fn run_with_witness(
     args: &RunJobArgs,
     witness: &str,
     allow_http_loopback: bool,
 ) -> Result<(u8, String), String> {
-    let outcome = attempt(args, witness, allow_http_loopback).await;
+    run_with_witness_for_stage(args, witness, allow_http_loopback, false).await
+}
+
+async fn run_with_witness_for_stage(
+    args: &RunJobArgs,
+    witness: &str,
+    allow_http_loopback: bool,
+    staged: bool,
+) -> Result<(u8, String), String> {
+    let outcome = attempt(args, witness, allow_http_loopback, staged).await;
     if matches!(outcome, Err(ConnectStop::AccountInactive { .. })) {
         // The workflow reads `publish` whatever happens, and an inactive
         // account leaves nothing to publish.
@@ -449,8 +483,12 @@ async fn attempt(
     args: &RunJobArgs,
     witness: &str,
     allow_http_loopback: bool,
+    staged: bool,
 ) -> Result<(u8, String), ConnectStop> {
     let root = checkout_root(args)?;
+    if staged {
+        super::staged_build::require_clean_checkout(&root)?;
+    }
     let claim_client =
         ConnectedServiceClient::for_endpoint(&args.connect_origin, None, allow_http_loopback)?;
     let claimed = match claim_client
@@ -490,13 +528,19 @@ async fn attempt(
     };
 
     // Build output streams only to Actions; the service receives closed outcome codes.
-    let execution = {
+    let execution = if staged {
+        execute_fix_job_with_build(&claimed, &root, Some(&key), |_| Ok(None))?
+    } else {
         let mut log = std::io::stdout().lock();
         execute_fix_job(&claimed, &root, Some(&key), &mut log)?
     };
-    write_artifact(&args.artifact_dir, &execution.manifest, &execution.patch)?;
-    if let Some(outputs) = &args.outputs {
-        write_outputs(outputs, execution.publish)?;
+    if staged {
+        super::staged_build::write_prepared(args, &root, &execution)?;
+    } else {
+        write_artifact(&args.artifact_dir, &execution.manifest, &execution.patch)?;
+        if let Some(outputs) = &args.outputs {
+            write_outputs(outputs, execution.publish)?;
+        }
     }
 
     let mut summary = execution.summary.clone();

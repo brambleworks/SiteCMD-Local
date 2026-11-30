@@ -478,3 +478,226 @@ fn stages_a_module_template_patch_with_its_manifest() {
     assert_eq!(execution.manifest.outcome_code, None);
     assert_eq!(execution.manifest.base_sha, head);
 }
+
+#[tokio::test]
+async fn s2_prepare_stages_template_without_running_repository_code() {
+    let (repo, head) = init_test_repo(&[
+        ("vercel.json", "{}\n"),
+        ("package.json", r#"{"scripts":{"build":"touch build-ran"}}"#),
+    ])
+    .unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+
+    let args = prepare_fixture(repo.path(), &head, workspace.path()).await;
+    assert!(!repo.path().join("build-ran").exists());
+    assert!(repo::staged_patch(repo.path())
+        .unwrap()
+        .contains("\"example\":true"));
+    let outputs = std::fs::read_to_string(args.outputs.unwrap()).unwrap();
+    assert!(outputs.starts_with("publish=true\nbuild_sha256="));
+    let descriptor = std::fs::read_to_string(args.artifact_dir.join("build/staged.json")).unwrap();
+    assert!(!descriptor.contains("sitecmd_job_execute"));
+    assert!(!descriptor.contains("fixture-seal"));
+    assert!(!descriptor.contains("example\""));
+    let (manifest, marker) =
+        super::super::artifact::read_artifact(&args.artifact_dir.join("publish")).unwrap();
+    assert_eq!(manifest.base_sha, head);
+    assert_eq!(marker, super::super::artifact::STAGED_TEMPLATE_PLAN);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn s2_staged_jobs_match_run_job_fixtures() {
+    use super::super::{artifact, publish_job, staged_build};
+    use crate::connected_service::test_double::respond_during;
+
+    for (script, wanted_result) in [("true", "passed\n"), ("exit 1", "failed\n")] {
+        let package = serde_json::json!({"scripts":{"build":script}}).to_string();
+        let (prep, head) =
+            init_test_repo(&[("vercel.json", "{}\n"), ("package.json", &package)]).unwrap();
+        let build = clone_fixture(prep.path());
+        let legacy = clone_fixture(prep.path());
+        let publish = clone_fixture(prep.path());
+        let workspace = tempfile::tempdir().unwrap();
+
+        let args = prepare_fixture(prep.path(), &head, workspace.path()).await;
+        let outputs = std::fs::read_to_string(args.outputs.unwrap()).unwrap();
+        let digest = outputs
+            .lines()
+            .find_map(|line| line.strip_prefix("build_sha256="))
+            .unwrap();
+        let results = workspace.path().join("result");
+        let build_args = staged_build::parse(
+            [
+                "job_0123456789abcdef",
+                "--artifact-dir",
+                args.artifact_dir.join("build").to_str().unwrap(),
+                "--path",
+                build.path().to_str().unwrap(),
+                "--staged-sha256",
+                digest,
+                "--result-dir",
+                results.to_str().unwrap(),
+            ]
+            .map(String::from)
+            .into_iter(),
+        )
+        .unwrap();
+        staged_build::run(&build_args, &mut Vec::new()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(results.join("build-result")).unwrap(),
+            wanted_result
+        );
+        assert_eq!(
+            repo::staged_patch(build.path()).unwrap(),
+            repo::staged_patch(prep.path()).unwrap()
+        );
+
+        let legacy = execute_fix_job(
+            &claimed(&head, vec![fixture_finding()]),
+            legacy.path(),
+            None,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let publish_dir = args.artifact_dir.join("publish");
+        if legacy.publish {
+            assert_eq!(
+                artifact::read_artifact(&publish_dir).unwrap(),
+                (legacy.manifest, artifact::STAGED_TEMPLATE_PLAN.into()),
+            );
+            assert!(staged_build::build_passed(&results));
+            continue;
+        }
+
+        let publish_claim = fixture_claim(&head)
+            .replace("\"purpose\":\"execute\"", "\"purpose\":\"publish\"")
+            .replace("sitecmd_job_execute_", "sitecmd_job_publish_");
+        let (outcome, requests) = respond_during(
+            vec![(publish_claim, "200 OK"), (RESULT_RECEIPT.into(), "200 OK")],
+            async |origin| {
+                let args = publish_job::parse(
+                    [
+                        "job_0123456789abcdef",
+                        "--connect-origin",
+                        &origin,
+                        "--artifact-dir",
+                        publish_dir.to_str().unwrap(),
+                        "--build-result-dir",
+                        results.to_str().unwrap(),
+                        "--path",
+                        publish.path().to_str().unwrap(),
+                    ]
+                    .map(String::from)
+                    .into_iter(),
+                )
+                .unwrap();
+                publish_job::run_with_witness(&args, "witness-token", true).await
+            },
+        )
+        .await;
+        assert_eq!(outcome.unwrap().0, 1);
+        let legacy_result = legacy.result.unwrap();
+        assert!(requests[1].contains(&format!(
+            "\"outcome_code\":\"{}\"",
+            legacy_result.outcome_code
+        )));
+        assert!(requests[1].contains(r#""findings":[]"#));
+        assert!(requests[1].contains("authorization: Bearer sitecmd_job_publish_"));
+        assert!(repo::staged_patch(publish.path()).unwrap().is_empty());
+    }
+}
+
+fn fixture_claim(head: &str) -> String {
+    CLAIM
+        .replace("0123456789abcdef0123456789abcdef01234567", head)
+        .replace("security.headers.x_content_type_options", "standin.rule")
+}
+
+async fn prepare_fixture(root: &Path, head: &str, workspace: &Path) -> RunJobArgs {
+    use crate::connected_service::test_double::respond_during;
+    let passphrase = "fixture-seal";
+    let export = crate::connected_export::encrypt_site_connection(
+        "site_run_job",
+        "https://loop.example.com",
+        1,
+        [7_u8; 32],
+        passphrase,
+    )
+    .unwrap();
+    let export_path = workspace.join("export.json");
+    std::fs::write(&export_path, export).unwrap();
+    std::env::set_var("SITECMD_TEST_PREPARE_PASSPHRASE", passphrase);
+    let ((outcome, args), requests) =
+        respond_during(vec![(fixture_claim(head), "200 OK")], async |origin| {
+            let args = RunJobArgs {
+                export: ExportSource::File(export_path),
+                passphrase_env: "SITECMD_TEST_PREPARE_PASSPHRASE".into(),
+                ..job_args(origin, workspace, root)
+            };
+            (
+                run_with_witness_for_stage(&args, "witness-token", true, true).await,
+                args,
+            )
+        })
+        .await;
+    assert_eq!(outcome.unwrap().0, 0);
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].ends_with(r#"{"purpose":"execute"}"#));
+    args
+}
+
+fn clone_fixture(source: &Path) -> tempfile::TempDir {
+    let destination = tempfile::tempdir().unwrap();
+    assert!(std::process::Command::new("git")
+        .arg("clone")
+        .arg("--quiet")
+        .arg(source)
+        .arg(destination.path())
+        .status()
+        .unwrap()
+        .success());
+    destination
+}
+
+#[tokio::test]
+async fn s2_prepared_template_refuses_publication_without_a_build_result() {
+    use super::super::publish_job;
+    use crate::connected_service::test_double::respond_during;
+
+    let (checkout, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let publish_root = clone_fixture(checkout.path());
+    let prepared = prepare_fixture(checkout.path(), &head, workspace.path()).await;
+    let publish_artifact = prepared.artifact_dir.join("publish");
+    let publish_claim = fixture_claim(&head)
+        .replace("\"purpose\":\"execute\"", "\"purpose\":\"publish\"")
+        .replace("sitecmd_job_execute_", "sitecmd_job_publish_");
+    let (outcome, requests) = respond_during(
+        vec![(publish_claim, "200 OK"), (RESULT_RECEIPT.into(), "200 OK")],
+        async |origin| {
+            let args = publish_job::parse(
+                [
+                    "job_0123456789abcdef",
+                    "--connect-origin",
+                    &origin,
+                    "--artifact-dir",
+                    publish_artifact.to_str().unwrap(),
+                    "--path",
+                    publish_root.path().to_str().unwrap(),
+                ]
+                .map(String::from)
+                .into_iter(),
+            )
+            .unwrap();
+            publish_job::run_with_witness(&args, "witness-token", true).await
+        },
+    )
+    .await;
+    assert_eq!(outcome.unwrap().0, 1);
+    assert!(requests[1].contains(r#""outcome_code":"build_failed""#));
+    assert_eq!(
+        std::fs::read_to_string(publish_root.path().join("vercel.json")).unwrap(),
+        "{}\n"
+    );
+}

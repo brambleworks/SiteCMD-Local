@@ -82,8 +82,8 @@ access, and the Web Scan vocabulary.
   worktree changes and still reads a moved submodule commit as dirty. See `checkout_with_a_configured_filter_never_requests_status` and
   `a_clean_checkout_with_a_submodule_stays_clean` in `git_tests.rs`.
 - Fix-job subprocesses receive only `PATH`, `HOME`, and `CI` in their own environment.
-  Workflows must isolate repository code from jobs with credentials or OIDC permissions. Subprocess
-  output shares a fixed byte cap across both streams. See the tests in
+  Staged workflows run install and build in a dedicated contents-read job without secrets or OIDC
+  permissions. Subprocess output shares a fixed byte cap across both streams. See the tests in
   `fix_templates/subprocess.rs`.
 
 ## Testing

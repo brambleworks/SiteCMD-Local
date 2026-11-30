@@ -1,6 +1,5 @@
-//! What crosses from the untrusted fix job to the trusted publish job:
-//! `manifest.json` and a source-free template marker in `patch.diff` inside
-//! `sitecmd-job-<job id>`; the publish job regenerates edits in its checkout.
+//! The publish candidate contains `manifest.json` and a source-free template
+//! marker in `patch.diff`. The publish job regenerates edits in its checkout.
 
 use std::path::Path;
 
@@ -8,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const ARTIFACT_SCHEMA_VERSION: u16 = 2;
 pub const TEMPLATE_PLAN: &str = "sitecmd-template-plan-v2\n";
+pub(super) const STAGED_TEMPLATE_PLAN: &str = "sitecmd-template-plan-with-build-v2\n";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 pub(crate) const MAX_PATCH_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -57,16 +57,21 @@ pub struct Manifest {
 }
 
 pub fn write_artifact(dir: &Path, manifest: &Manifest, patch: &str) -> Result<(), String> {
+    write_candidate(
+        dir,
+        manifest,
+        if patch.is_empty() { "" } else { TEMPLATE_PLAN },
+    )
+}
+
+pub(super) fn write_candidate(dir: &Path, manifest: &Manifest, marker: &str) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     let encoded = serde_json::to_string_pretty(manifest)
         .map_err(|error| format!("manifest could not be encoded: {error}"))?;
     std::fs::write(dir.join("manifest.json"), encoded)
         .map_err(|error| format!("manifest.json could not be written: {error}"))?;
-    std::fs::write(
-        dir.join("patch.diff"),
-        if patch.is_empty() { "" } else { TEMPLATE_PLAN },
-    )
-    .map_err(|error| format!("patch.diff could not be written: {error}"))?;
+    std::fs::write(dir.join("patch.diff"), marker)
+        .map_err(|error| format!("patch.diff could not be written: {error}"))?;
     Ok(())
 }
 

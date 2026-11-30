@@ -62,27 +62,44 @@ pub(super) fn regenerate(
     catalog: &[FixerInfo],
     handed: &mut HandedLines,
 ) -> Result<Vec<Patch>, String> {
-    let mut patches = Vec::new();
-    let mut paths = Vec::new();
-    for finding in &claimed.findings {
-        if !manifest.findings.iter().any(|entry| {
-            entry.check_id == finding.check_id
-                && entry.identity == finding.identity
-                && entry.outcome.as_deref() == Some("applied")
-        }) {
-            continue;
-        }
-        let fixer = catalog
-            .iter()
-            .find(|fixer| fixer.check_id == finding.check_id)
-            .ok_or("no template fixer")?;
-        let target = FixTarget {
+    let targets = claimed
+        .findings
+        .iter()
+        .filter(|finding| {
+            manifest.findings.iter().any(|entry| {
+                entry.check_id == finding.check_id
+                    && entry.identity == finding.identity
+                    && entry.outcome.as_deref() == Some("applied")
+            })
+        })
+        .map(|finding| FixTarget {
             check_id: finding.check_id.clone(),
             identity: finding.identity.clone(),
-        };
-        match plan_with_reads(project, target, fixer, |path, bytes| {
-            handed.record(path, bytes)
-        })? {
+        });
+    plan_targets(
+        project,
+        targets,
+        &manifest.write_set,
+        catalog,
+        |path, bytes| handed.record(path, bytes),
+    )
+}
+
+pub(super) fn plan_targets(
+    project: &ProjectListing,
+    targets: impl Iterator<Item = FixTarget>,
+    write_set: &[String],
+    catalog: &[FixerInfo],
+    mut handed_file: impl FnMut(&sitecmd_protocol::engine_abi::RelPath, &[u8]),
+) -> Result<Vec<Patch>, String> {
+    let mut patches = Vec::new();
+    let mut paths = Vec::new();
+    for target in targets {
+        let fixer = catalog
+            .iter()
+            .find(|fixer| fixer.check_id == target.check_id)
+            .ok_or("no template fixer")?;
+        match plan_with_reads(project, target, fixer, &mut handed_file)? {
             TemplateFix::Patches(entries) => patches.extend(entries),
             TemplateFix::Unavailable(reason) => {
                 return Err(match reason {
@@ -98,11 +115,11 @@ pub(super) fn regenerate(
     }
     paths.sort();
     paths.dedup();
-    let mut expected = manifest.write_set.clone();
+    let mut expected = write_set.to_vec();
     expected.sort();
     expected.dedup();
     if paths.is_empty() || paths != expected {
-        return Err("template plan does not match the publish checkout's write set".into());
+        return Err("template plan does not match the declared write set".into());
     }
     Ok(patches)
 }

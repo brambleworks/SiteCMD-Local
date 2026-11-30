@@ -109,6 +109,7 @@ fn claim_body(base_sha: &str) -> String {
 fn args(origin: String, artifact_dir: &std::path::Path, root: &std::path::Path) -> PublishJobArgs {
     PublishJobArgs {
         artifact_dir: artifact_dir.to_path_buf(),
+        build_result_dir: None,
         connect_origin: origin,
         job_id: "job_0123456789abcdef".into(),
         path: root.to_path_buf(),

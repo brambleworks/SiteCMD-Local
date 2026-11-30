@@ -1,7 +1,7 @@
 //! Build and package-manager subprocesses inherit only PATH, HOME and CI.
 //! The allowlist governs each child's initial environment. Processes running
-//! under the same account share the job's privileges. Workflows must isolate
-//! repository code from jobs with credentials or OIDC permissions.
+//! under the same account can still access job credentials. Run install and
+//! build in a separate job with no secrets or OIDC permissions.
 
 use std::io::{self, ErrorKind, Read};
 use std::path::Path;
