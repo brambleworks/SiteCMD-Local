@@ -13,13 +13,13 @@ test("non-marker artifacts are rejected without invoking a diff reader", () => {
 
 // Bug M4: run and publish can choose different targets and write sets.
 test("run and regeneration use the same template planner", () => {
-  assert.match(read("src/cli/autofix/run_job.rs"), /template_plan::plan_finding/);
+  assert.match(read("src/cli/autofix/prepare_job.rs"), /template_plan::plan_finding/);
   const planner = read("src/cli/autofix/template_plan.rs");
   assert.match(planner.split("fn plan_with_reads")[0], /plan_with_reads\(project, target, fixer,/);
   assert.match(planner.split("fn regenerate")[1], /plan_with_reads\(project, target, fixer,/);
   assert.match(planner, /fixes::request_with_file\(\s*Task::FixPlan/);
   assert.match(read("src/cli/autofix/publish_job.rs"), /template_plan::regenerate/);
-  assert.doesNotMatch(read("src/cli/autofix/run_job.rs"), /fixer\.plan\(/);
+  assert.doesNotMatch(read("src/cli/autofix/prepare_job.rs"), /fixer\.plan\(/);
 });
 
 // Both CLI output and the canary must use the format table owned by the enum.

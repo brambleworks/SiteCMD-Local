@@ -15,6 +15,8 @@ use crate::core::scan_types::Severity;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+const BASELINE_REPORT_LIMIT: u64 = sitecmd_engine_host::MODULE_ANSWER_LIMIT as u64;
+
 const HELP_TEMPLATE: &str = concat!(
     "SiteCMD audit - Run Code Scan against a source checkout\n\n",
     "Usage:\n  sitecmd audit <path> [options]\n\n",
@@ -176,6 +178,10 @@ fn run_with_interrupt_at(
     now_ms: i64,
     interrupt: &super::engine::Interrupt,
 ) -> Result<AuditOutcome, String> {
+    let baseline = match &args.baseline {
+        Some(path) => read_baseline_fingerprints(path)?,
+        None => std::collections::HashSet::new(),
+    };
     let report = audit_with_interrupt_at(
         &args.project_path,
         CodeScanOptions {
@@ -192,10 +198,6 @@ fn run_with_interrupt_at(
         )
     })?;
     let audit = apply_project_suppressions_at(&project_root, report, now_ms)?;
-    let baseline = match &args.baseline {
-        Some(path) => read_baseline_fingerprints(path)?,
-        None => std::collections::HashSet::new(),
-    };
     let display_path = if args.project_path.is_absolute() {
         std::path::Path::new(".")
     } else {
@@ -242,6 +244,22 @@ pub fn write_report(output_path: &std::path::Path, rendered: &str) -> Result<(),
     })
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BaselineReport {
+    fingerprint_version: String,
+    issues: Vec<BaselineFinding>,
+    ignored_findings: Vec<BaselineFinding>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BaselineFinding {
+    fingerprint: String,
+    check_id: String,
+    relative_path: String,
+}
+
 /// Fingerprints from a previous `--format json` report, open or ignored.
 fn read_baseline_fingerprints(
     path: &std::path::Path,
@@ -258,49 +276,46 @@ fn read_baseline_fingerprints(
             crate::core::safe_fs::read_bounded_text_in(
                 &dir,
                 std::path::Path::new(name),
-                crate::constants::MAX_BODY_SIZE,
+                BASELINE_REPORT_LIMIT,
             )
         })
         .map_err(|error| format!("Could not read baseline {}: {error}", path.display()))?;
-    let report: serde_json::Value = serde_json::from_str(&contents).map_err(|error| {
+    let regenerate = || {
+        format!("Baseline {} uses an unsupported fingerprint scheme; regenerate with sitecmd audit . --format json --output {}", path.display(), path.display())
+    };
+    let report: BaselineReport = serde_json::from_str(&contents).map_err(|error| {
+        if error.is_data() {
+            return regenerate();
+        }
         format!(
             "Baseline {} is not a sitecmd audit JSON report: {error}",
             path.display()
         )
     })?;
-    let regenerate = || {
-        format!("Baseline {} uses an unsupported fingerprint scheme; regenerate with sitecmd audit . --format json --output {}", path.display(), path.display())
-    };
-    if report["fingerprintVersion"].as_str() != Some(crate::core::audit::fingerprints::SARIF_KEY) {
+    if report.fingerprint_version != crate::core::audit::fingerprints::SARIF_KEY {
         return Err(regenerate());
     }
     let mut counts = std::collections::HashMap::new();
     let mut fingerprints = std::collections::HashSet::new();
-    for key in ["issues", "ignoredFindings"] {
-        let findings = report[key].as_array().ok_or_else(regenerate)?;
-        for finding in findings {
-            let value = finding["fingerprint"].as_str().ok_or_else(regenerate)?;
-            let digest = value
-                .strip_prefix(crate::core::audit::fingerprints::PREFIX)
-                .ok_or_else(regenerate)?;
-            if digest.len() != 64
-                || !digest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            {
-                return Err(regenerate());
-            }
-            let rule = finding["checkId"].as_str().ok_or_else(regenerate)?;
-            let path = finding["relativePath"]
-                .as_str()
-                .ok_or_else(regenerate)?
-                .replace('\\', "/");
-            let count = counts.entry((rule.to_string(), path.clone())).or_insert(0);
-            *count += 1;
-            fingerprints.insert(crate::core::audit::fingerprints::fingerprint(
-                rule, &path, *count,
-            ));
+    for finding in report.issues.into_iter().chain(report.ignored_findings) {
+        let digest = finding
+            .fingerprint
+            .strip_prefix(crate::core::audit::fingerprints::PREFIX)
+            .ok_or_else(regenerate)?;
+        if digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(regenerate());
         }
+        let path = finding.relative_path.replace('\\', "/");
+        let rule = finding.check_id;
+        let count = counts.entry((rule.clone(), path.clone())).or_insert(0);
+        *count += 1;
+        fingerprints.insert(crate::core::audit::fingerprints::fingerprint(
+            &rule, &path, *count,
+        ));
     }
     Ok(fingerprints)
 }

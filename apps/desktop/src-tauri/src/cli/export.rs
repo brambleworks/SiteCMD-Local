@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use sha2::{Digest, Sha256};
+
 use crate::core::scan_types::ScanResult;
 
 mod artifacts;
@@ -22,10 +24,22 @@ pub(super) use rules_markdown::render_rules_md;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct CachedScan<T> {
-    #[serde(rename = "requestedUrl", skip_serializing_if = "Option::is_none")]
-    pub(super) requested_url: Option<String>,
+    #[serde(rename = "requestedUrlDigest", skip_serializing_if = "Option::is_none")]
+    requested_url_digest: Option<String>,
     #[serde(flatten)]
     pub(super) scan: T,
+}
+
+impl<T> CachedScan<T> {
+    pub(super) fn matches_url(&self, url: &url::Url) -> bool {
+        self.requested_url_digest
+            .as_ref()
+            .is_some_and(|digest| *digest == url_digest(url))
+    }
+}
+
+fn url_digest(url: &url::Url) -> String {
+    hex::encode(Sha256::digest(url.as_str()))
 }
 
 /// Write the complete scan artifact set under `.sitecmd/`.

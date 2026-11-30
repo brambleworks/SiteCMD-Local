@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use crate::core::scan_types::{actionable, CheckResult, ScanResult, ScanType, Severity};
 
-use super::export::export_native_scan;
+use super::export::{export_native_scan, CachedScan};
 use super::hosted;
 use super::lane::{self, Lane, LOCAL_CHECKS_NOTICE};
 
@@ -47,7 +47,7 @@ fn install_hook(strict: bool) -> Result<u8, String> {
     };
 
     let script = format!(
-        "#!/bin/sh\n# SiteCMD pre-push Web Scan check\nif command -v sitecmd >/dev/null 2>&1; then\n  {}\nfi\n",
+        "#!/bin/sh\n# SiteCMD pre-push Web Scan check\nif command -v sitecmd >/dev/null 2>&1 && [ -d .sitecmd ]; then\n  {}\nfi\n",
         check_cmd
     );
 
@@ -76,7 +76,7 @@ fn install_hook(strict: bool) -> Result<u8, String> {
     }
 
     eprintln!("Installed pre-push hook at {}", hook_path.display());
-    eprintln!("Hook will run `{}` before every push.", check_cmd);
+    eprintln!("Hook will run `{check_cmd}` before pushes from repositories with .sitecmd/.");
 
     Ok(0)
 }
@@ -110,7 +110,7 @@ async fn run_check(args: CheckArgs) -> Result<u8, String> {
     if args.strict {
         // Strict compares against the previous export, so it always scans
         // fresh; reusing the <24h cache would diff a scan against itself.
-        let baseline = read_baseline_failing_ids(&sitecmd_dir)?;
+        let baseline = read_baseline_failing_ids(&sitecmd_dir, &target.url)?;
         let requested_url = target.url.clone();
         let scan = run_fresh_scan(target).await?;
         export_native_scan(&sitecmd_dir, &scan, &requested_url);
@@ -205,6 +205,7 @@ fn strict_verdict(scan: &ScanResult, baseline: Option<&HashSet<String>>, thresho
 /// Failing ids from the previous export; an incompatible baseline must be refreshed.
 fn read_baseline_failing_ids(
     sitecmd_dir: &std::path::Path,
+    requested_url: &url::Url,
 ) -> Result<Option<HashSet<String>>, String> {
     let Some(contents) = super::read_last_scan(sitecmd_dir)? else {
         return Ok(None);
@@ -219,11 +220,14 @@ fn read_baseline_failing_ids(
                 .collect(),
         ));
     }
-    let baseline: ScanResult = serde_json::from_str(&contents).map_err(|e| {
+    let baseline: CachedScan<ScanResult> = serde_json::from_str(&contents).map_err(|e| {
         format!("Cannot read last-scan.json baseline: {e}. Run `sitecmd scan` to refresh it.")
     })?;
+    if !baseline.matches_url(requested_url) {
+        return Ok(None);
+    }
     Ok(Some(
-        actionable(&baseline.issues)
+        actionable(&baseline.scan.issues)
             .map(|issue| issue.check_id.clone())
             .collect(),
     ))
@@ -239,11 +243,9 @@ async fn load_or_rescan(
         if serde_json::from_str::<super::hosted::report::Artifact>(&contents).is_ok() {
             return run_fresh_scan(target).await;
         }
-        match serde_json::from_str::<super::export::CachedScan<ScanResult>>(&contents) {
+        match serde_json::from_str::<CachedScan<ScanResult>>(&contents) {
             Ok(cached) => {
-                if is_fresh(&cached.scan.timestamp)
-                    && cached.requested_url.as_deref() == Some(target.url.as_str())
-                {
+                if is_fresh(&cached.scan.timestamp) && cached.matches_url(&target.url) {
                     return Ok(cached.scan);
                 }
                 eprintln!("Scan data is stale or belongs to another URL. Running fresh scan...");
@@ -356,14 +358,16 @@ mod tests {
         assert_eq!(strict_verdict(&scan, Some(&empty), 0), 1);
 
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("last-scan.json"),
-            serde_json::to_vec(&scan).unwrap(),
-        )
-        .unwrap();
+        let requested_url = url::Url::parse(&scan.url).unwrap();
+        super::super::export::export_scan(dir.path(), &scan, &requested_url).unwrap();
         assert_eq!(
-            read_baseline_failing_ids(dir.path()).unwrap(),
+            read_baseline_failing_ids(dir.path(), &requested_url).unwrap(),
             Some(ids(&[detail]))
+        );
+        let other_page = requested_url.join("another-page").unwrap();
+        assert_eq!(
+            read_baseline_failing_ids(dir.path(), &other_page).unwrap(),
+            None
         );
         assert_eq!(strict_verdict(&scan, Some(&ids(&[detail])), 0), 0);
     }
@@ -445,6 +449,17 @@ mod tests {
         assert!(!is_fresh("2099-01-01T00:00:00Z"));
     }
 
+    #[test]
+    fn native_scan_cache_does_not_store_a_redirect_entry_query() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = url::Url::parse("https://example.com/signed?token=cache-fixture").unwrap();
+        super::super::export::export_scan(dir.path(), &scan(90, vec![]), &url).unwrap();
+        let artifact = super::super::read_last_scan(dir.path()).unwrap().unwrap();
+        assert!(!artifact.contains("cache-fixture"));
+        let cached: CachedScan<ScanResult> = serde_json::from_str(&artifact).unwrap();
+        assert!(cached.matches_url(&url));
+    }
+
     #[tokio::test]
     async fn fresh_scan_cache_is_reused_for_the_requested_url_and_same_origin_redirect() {
         let dir = tempfile::tempdir().unwrap();
@@ -455,15 +470,8 @@ mod tests {
             let mut cached = scan(91, vec![]);
             cached.url = format!("{url}{path}");
             cached.timestamp = now_utc().to_rfc3339();
-            std::fs::write(
-                dir.path().join("last-scan.json"),
-                serde_json::to_vec(&super::super::export::CachedScan {
-                    requested_url: Some(url.clone()),
-                    scan: &cached,
-                })
-                .unwrap(),
-            )
-            .unwrap();
+            let requested_url = url::Url::parse(&url).unwrap();
+            super::super::export::export_scan(dir.path(), &cached, &requested_url).unwrap();
 
             let target = lane::Target::resolve(&url, None).await.unwrap();
             let reused = load_or_rescan(dir.path(), target).await.unwrap();
@@ -484,9 +492,8 @@ mod tests {
         let mut cached = scan(100, vec![]);
         cached.url = format!("{origin}/about");
         cached.timestamp = now_utc().to_rfc3339();
-        let mut artifact = serde_json::to_value(&cached).unwrap();
-        artifact["requestedUrl"] = serde_json::json!(cached.url);
-        std::fs::write(dir.path().join("last-scan.json"), artifact.to_string()).unwrap();
+        let cached_url = url::Url::parse(&cached.url).unwrap();
+        super::super::export::export_scan(dir.path(), &cached, &cached_url).unwrap();
         drop(listener);
 
         assert!(load_or_rescan(dir.path(), target).await.is_err());
@@ -496,18 +503,24 @@ mod tests {
     async fn cache_without_a_requested_url_requires_a_scan() {
         let dir = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let target = lane::Target::resolve(&url, None).await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
         let mut cached = scan(100, vec![]);
         cached.url = url.clone();
         cached.timestamp = now_utc().to_rfc3339();
-        std::fs::write(
-            dir.path().join("last-scan.json"),
-            serde_json::to_vec(&cached).unwrap(),
-        )
-        .unwrap();
+        let mut artifact = serde_json::to_value(&cached).unwrap();
         drop(listener);
-        assert!(load_or_rescan(dir.path(), target).await.is_err());
+        for legacy_requested_url in [None, Some(&url)] {
+            if let Some(legacy_requested_url) = legacy_requested_url {
+                artifact["requestedUrl"] = serde_json::json!(legacy_requested_url);
+            }
+            std::fs::write(dir.path().join("last-scan.json"), artifact.to_string()).unwrap();
+            let target = lane::Target::resolve(&url, None).await.unwrap();
+            assert_eq!(
+                read_baseline_failing_ids(dir.path(), &target.url).unwrap(),
+                None
+            );
+            assert!(load_or_rescan(dir.path(), target).await.is_err());
+        }
     }
 
     #[cfg(unix)]
@@ -532,7 +545,8 @@ mod tests {
         let target = dir.path().join("fixture.json");
         std::fs::write(&target, serde_json::to_vec(&scan(90, vec![])).unwrap()).unwrap();
         std::os::unix::fs::symlink(target, dir.path().join("last-scan.json")).unwrap();
-        let error = read_baseline_failing_ids(dir.path()).unwrap_err();
+        let requested_url = url::Url::parse("https://example.com").unwrap();
+        let error = read_baseline_failing_ids(dir.path(), &requested_url).unwrap_err();
         assert!(error.contains("refused unsafe"), "{error}");
     }
 
@@ -547,24 +561,25 @@ mod tests {
                 issue("passing.three", Severity::High, CheckStatus::Pass),
             ],
         );
-        std::fs::write(
-            dir.path().join("last-scan.json"),
-            serde_json::to_string(&baseline).expect("serialize"),
-        )
-        .expect("write");
+        let requested_url = url::Url::parse(&baseline.url).unwrap();
+        super::super::export::export_scan(dir.path(), &baseline, &requested_url).unwrap();
 
-        let got = read_baseline_failing_ids(dir.path())
+        let got = read_baseline_failing_ids(dir.path(), &requested_url)
             .expect("baseline should parse")
             .expect("baseline exists");
         assert_eq!(got, ids(&["failing.one", "warning.two"]));
     }
 
     #[test]
-    fn only_a_missing_baseline_reads_as_none() {
+    fn a_malformed_scan_is_an_error_even_without_a_url_digest() {
         let dir = tempfile::tempdir().expect("tempdir");
-        assert_eq!(read_baseline_failing_ids(dir.path()).unwrap(), None);
+        let requested_url = url::Url::parse("https://example.com").unwrap();
+        assert_eq!(
+            read_baseline_failing_ids(dir.path(), &requested_url).unwrap(),
+            None
+        );
         std::fs::write(dir.path().join("last-scan.json"), "not json").expect("write");
-        let error = read_baseline_failing_ids(dir.path()).unwrap_err();
+        let error = read_baseline_failing_ids(dir.path(), &requested_url).unwrap_err();
         assert!(error.contains("Run `sitecmd scan`"));
     }
 }

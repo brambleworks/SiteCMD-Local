@@ -81,6 +81,7 @@ fn code_scan_with_commit(
         medium_count: 0,
         low_count: 0,
         issues,
+        coverage: Vec::new(),
         skipped_scopes: Default::default(),
     };
     let mut batch = normalize_code_scan_with_provenance(
@@ -881,6 +882,7 @@ fn standin_desktop_submission_counts_distinct_same_line_findings() {
             48,
             Severity::Low,
         )],
+        coverage: Vec::new(),
         skipped_scopes: Default::default(),
     };
     let error = db

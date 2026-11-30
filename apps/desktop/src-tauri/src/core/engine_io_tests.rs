@@ -1,7 +1,7 @@
 use super::*;
 use crate::core::project_listing::list_project;
 use sitecmd_engine_host::wants::{answer, ReadBudget};
-use sitecmd_protocol::engine_abi::{Refusal, Want, WantAnswer};
+use sitecmd_protocol::engine_abi::{AuditFailure, Refusal, Want, WantAnswer};
 use std::fs;
 use tempfile::tempdir;
 
@@ -29,6 +29,54 @@ fn dotenv_reads_stop_at_the_shared_scan_text_budget() {
         result,
         Err(sitecmd_protocol::engine_abi::AuditFailure::TextBudget(20))
     ));
+}
+
+#[test]
+fn dotenv_entry_overhead_counts_against_the_scan_text_budget() {
+    let root = tempdir().unwrap();
+    let content = "A=1\nB=2\nC=3\n";
+    fs::write(root.path().join(".env"), content).unwrap();
+    let listing = list_project(root.path()).unwrap();
+    let budget = content.len() as u64 + 3 * 64;
+    let request = |budget| {
+        crate::core::engine_facts::session_request(
+            &listing,
+            true,
+            0,
+            &|| false,
+            root.path(),
+            budget,
+        )
+    };
+
+    assert!(matches!(
+        request(budget - 1),
+        Err(AuditFailure::TextBudget(_))
+    ));
+    assert_eq!(request(budget).unwrap().remaining_text_bytes, 0);
+}
+
+#[test]
+fn env_templates_are_not_double_charged_by_database_preflight() {
+    let root = tempdir().unwrap();
+    let templates = [".env.example", ".env.sample", ".env.template"];
+    let content = "APP_DEBUG=true\n";
+    for template in templates {
+        fs::write(root.path().join(template), content).unwrap();
+    }
+    let listing = list_project(root.path()).unwrap();
+    let budget = (templates.len() * content.len()) as u64;
+    let inputs = crate::core::engine_facts::session_request(
+        &listing,
+        true,
+        0,
+        &|| false,
+        root.path(),
+        budget,
+    )
+    .unwrap();
+    assert!(inputs.request.host.local_env.is_empty());
+    assert_eq!(inputs.remaining_text_bytes, budget);
 }
 
 #[test]

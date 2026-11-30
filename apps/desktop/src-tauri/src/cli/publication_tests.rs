@@ -188,7 +188,7 @@ fn collect_autofix_outputs(
         brief: Some(brief),
     };
     let dir = tempfile::tempdir().unwrap();
-    artifact::write_artifact(dir.path(), &manifest, "").unwrap();
+    artifact::write_artifact(dir.path(), &manifest, None).unwrap();
     for entry in std::fs::read_dir(dir.path()).unwrap() {
         let entry = entry.unwrap();
         outputs.push((
@@ -196,7 +196,8 @@ fn collect_autofix_outputs(
             std::fs::read_to_string(entry.path()).unwrap(),
         ));
     }
-    artifact::write_artifact(dir.path(), &manifest, source).unwrap();
+    assert!(artifact::write_artifact(dir.path(), &manifest, Some(source)).is_err());
+    artifact::write_artifact(dir.path(), &manifest, Some(&"f".repeat(40))).unwrap();
     outputs.push((
         "patch.diff".into(),
         std::fs::read_to_string(dir.path().join("patch.diff")).unwrap(),

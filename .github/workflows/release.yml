@@ -987,8 +987,8 @@ jobs:
               upload_status=$?
             fi
             case "$upload_error" in
-              "An error occurred (PreconditionFailed) when calling the PutObject operation:"* | \
-              "An error occurred (412) when calling the PutObject operation:"*) ;;
+              *"An error occurred (PreconditionFailed) when calling the PutObject operation:"* | \
+              *"An error occurred (412) when calling the PutObject operation:"*) ;;
               *) printf '%s\n' "$upload_error" >&2; exit "$upload_status" ;;
             esac
 

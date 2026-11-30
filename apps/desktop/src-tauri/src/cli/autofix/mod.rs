@@ -1,5 +1,4 @@
-//! `sitecmd autofix`: the template engine on a checkout (`apply`), and the
-//! two halves of a Connect fix job (`run-job`, `publish-job`).
+//! `sitecmd autofix`: local template fixes and the stages of a Connect fix job.
 
 pub mod apply;
 pub mod artifact;
@@ -8,10 +7,11 @@ pub mod brief_publish;
 pub mod exit_check;
 pub mod github_api;
 pub mod locate;
+mod prepare_job;
 pub mod publish_job;
 pub mod repo;
-pub mod run_job;
 pub mod secrets;
+mod staged_build;
 pub(crate) mod template_plan;
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;
@@ -21,7 +21,8 @@ pub const HELP: &str = concat!(
     "Usage:\n  sitecmd autofix <command> [options]\n\n",
     "Commands:\n",
     "  apply                  Apply every applicable template fix to this checkout\n",
-    "  run-job <JOB_ID>       The fix job's entry point inside GitHub Actions\n",
+    "  prepare-job <JOB_ID>   Claim and stage a fix without running the build\n",
+    "  build-job <JOB_ID>     Recreate the staged tree and run the build without credentials\n",
     "  publish-job <JOB_ID>   The publish job's entry point inside GitHub Actions\n",
     "  locate                 Print a code finding's identity hash for a check\n\n",
     "Options for apply:\n",
@@ -29,22 +30,28 @@ pub const HELP: &str = concat!(
     "  --dry-run              Plan the patches and print them without writing\n",
     "  --path <PATH>          Checkout root (default: working directory)\n",
     "  --help, -h             Show this help\n\n",
-    "Options for run-job:\n",
+    "Options for prepare-job:\n",
     "  --connect-origin <URL>\n",
     "                         The SiteCMD origin that issued this job\n",
     "  --connection-export <PATH>\n",
     "                         The connection export this site was connected with\n",
     "  --connection-export-env <NAME>\n",
     "                         Environment variable holding that export instead\n",
-    "  --artifact-dir <DIR>   Where to write manifest.json and patch.diff\n",
-    "  --outputs <FILE>       Where to write publish=true or publish=false\n",
+    "  --artifact-dir <DIR>   Where to write the job artifacts\n",
+    "  --outputs <FILE>       Where to write publish and the staged digest, if present\n",
     "  --passphrase-env <NAME>\n",
     "                         Variable holding its passphrase (default: SITECMD_CONNECTION_PASSPHRASE)\n",
     "  --path <PATH>          Checkout root (default: working directory)\n\n",
+    "Options for build-job:\n",
+    "  --artifact-dir <DIR>   Directory containing staged.json from prepare-job\n",
+    "  --staged-sha256 <HEX>  Digest from the prepare-job outputs file\n",
+    "  --result-dir <DIR>     Where to write the local build result file\n",
+    "  --path <PATH>          Clean base checkout (default: working directory)\n\n",
     "Options for publish-job:\n",
     "  --connect-origin <URL>\n",
     "                         The SiteCMD origin that issued this job\n",
     "  --artifact-dir <DIR>   Where the fix job left manifest.json and patch.diff\n",
+    "  --build-result <STATUS> Build verdict for a staged template\n",
     "  --connection-export-env <NAME>\n",
     "                         Variable holding the export for issue briefs (default: SITECMD_CONNECTION_EXPORT)\n",
     "  --passphrase-env <NAME>\n",
@@ -67,16 +74,17 @@ pub const HELP: &str = concat!(
     "  sitecmd autofix apply --dry-run\n",
     "  sitecmd autofix apply --only security.headers.x_content_type_options\n",
     "  sitecmd autofix locate --connection-export ./connection.json --check open-redirect\n",
-    "  sitecmd autofix run-job job_0123456789abcdef --connect-origin https://connect.sitecmd.com --connection-export-env SITECMD_CONNECTION_EXPORT --artifact-dir \"$RUNNER_TEMP/sitecmd-job\"\n",
+    "  sitecmd autofix prepare-job job_0123456789abcdef --connect-origin https://connect.sitecmd.com --connection-export-env SITECMD_CONNECTION_EXPORT --artifact-dir \"$RUNNER_TEMP/sitecmd-job\"\n",
     "  sitecmd autofix publish-job job_0123456789abcdef --connect-origin https://connect.sitecmd.com --artifact-dir \"$RUNNER_TEMP/sitecmd-job\"\n",
 );
 
 #[derive(Debug)]
 pub enum AutofixCommand {
     Apply(apply::ApplyArgs),
+    BuildJob(staged_build::BuildJobArgs),
     Locate(locate::LocateArgs),
+    PrepareJob(prepare_job::PrepareJobArgs),
     PublishJob(publish_job::PublishJobArgs),
-    RunJob(run_job::RunJobArgs),
 }
 
 pub fn help_requested(args: &[String]) -> bool {
@@ -106,10 +114,13 @@ pub fn parse_args(args: Vec<String>) -> Result<AutofixCommand, String> {
     match args.next().as_deref() {
         Some("apply") => apply::parse(args).map(AutofixCommand::Apply),
         Some("locate") => locate::parse(args).map(AutofixCommand::Locate),
-        Some("run-job") => run_job::parse(args).map(AutofixCommand::RunJob),
+        Some("prepare-job") => prepare_job::parse(args).map(AutofixCommand::PrepareJob),
+        Some("build-job") => staged_build::parse(args).map(AutofixCommand::BuildJob),
         Some("publish-job") => publish_job::parse(args).map(AutofixCommand::PublishJob),
         Some(other) => Err(format!("Unknown autofix command: {other}")),
-        None => Err("autofix needs a command: apply, run-job, publish-job or locate".into()),
+        None => Err(
+            "autofix needs a command: apply, locate, prepare-job, build-job, or publish-job".into(),
+        ),
     }
 }
 
@@ -130,10 +141,15 @@ pub async fn run(command: AutofixCommand) -> Result<u8, String> {
             println!("{out}");
             Ok(code)
         }
-        AutofixCommand::RunJob(args) => {
-            let (code, out) = run_job::run(&args).await?;
+        AutofixCommand::PrepareJob(args) => {
+            let (code, out) = prepare_job::run(&args).await?;
             println!("{out}");
             Ok(code)
+        }
+        AutofixCommand::BuildJob(args) => {
+            staged_build::refuse_credentials()?;
+            staged_build::run(&args, &mut std::io::stdout().lock())?;
+            Ok(0)
         }
     }
 }
@@ -196,10 +212,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_run_job() {
+    fn parses_prepare_job() {
         let parsed = parse_args(
             [
-                "run-job",
+                "prepare-job",
                 "job_0123456789abcdef",
                 "--connect-origin",
                 "https://connect.sitecmd.com",
@@ -215,7 +231,7 @@ mod tests {
         )
         .unwrap();
         match parsed {
-            AutofixCommand::RunJob(args) => {
+            AutofixCommand::PrepareJob(args) => {
                 assert_eq!(args.job_id, "job_0123456789abcdef");
                 assert_eq!(args.connect_origin, "https://connect.sitecmd.com");
                 assert_eq!(args.artifact_dir, std::path::PathBuf::from("/tmp/a"));
@@ -223,9 +239,11 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        assert!(parse_args(["run-job", "nope"].map(String::from).to_vec())
-            .unwrap_err()
-            .contains("job id"));
+        assert!(
+            parse_args(["prepare-job", "nope"].map(String::from).to_vec())
+                .unwrap_err()
+                .contains("job id")
+        );
     }
 
     #[test]

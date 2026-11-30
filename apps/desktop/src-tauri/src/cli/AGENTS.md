@@ -14,9 +14,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - `audit.rs`, `audit_suppressions.rs`, `audit_interrupt.rs`: `sitecmd audit`, its report formats,
   baselines, the suppressions in the project's .sitecmd/config.json, and SIGINT handling.
 - `rules.rs`: `sitecmd rules`. `engine.rs`: `sitecmd engine info`.
-- `autofix/`: `sitecmd autofix apply`, and `run-job` and `publish-job`, the two halves of a fix job
-  inside GitHub Actions. `autofix/github_api.rs` calls api.github.com; `autofix/exit_check.rs`
-  checks the text sent to GitHub against the file answers.
+- `autofix/`: `sitecmd autofix apply` and the `prepare-job`, `build-job`, and `publish-job` stages
+  used by GitHub Actions. `autofix/staged_build.rs`
+  defines the staged tree and result formats. `autofix/github_api.rs` calls api.github.com;
+  `autofix/exit_check.rs` checks the text sent to GitHub against the file answers.
 - `login.rs`, `login/`, `credential_store.rs`, `credential_store/`: `sitecmd login` and `logout`,
   and per-origin token storage in the keyring or a private file.
 - `connect.rs`, `connect_repo.rs`, `connect_seal.rs`: `sitecmd connect`, which writes a site's
@@ -42,10 +43,15 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   engine module evaluates it. Anything else takes the hosted lane, which needs a signed-in token
   and reads or requests a scan through the connected service. A full local scan outside JSON
   mode writes the .sitecmd artifacts.
-- **Audit.** `audit.rs` calls `crate::core::audit`, applies suppressions and baselines, renders
-  the chosen format, and reports whether `--fail-on` was crossed. Baselines use bounded reads.
-  Baseline reads and atomic report writes follow parent directory links and refuse a symbolic link
-  at the file name.
+- **Audit.** `audit.rs` validates an optional baseline before `crate::core::audit`, applies
+  suppressions, renders the chosen format, and reports whether `--fail-on` was crossed. Baseline
+  reads use the engine answer size limit. Baseline reads and absolute report paths may follow
+  parent directory links. Relative report paths stay below the working directory and refuse
+  linked parents. Both baseline reads and report writes refuse a linked file name.
+- **Check.** Installed pre-push hooks run when the work-tree root has a .sitecmd directory. Strict
+  local checks start a new baseline when a native artifact has no matching URL digest.
+- **Watch.** Hosted polling tracks waiting and running scans. An unfinished scan holds the
+  pagination cutoff for up to 24 hours from its request time.
 - **Connected and gate.** Connected submissions use the local store in `../db/`. `--dry-run`
   prints the exact serialized submission without sending it. `gate` sends a candidate built
   from the checkout audit and provenance in memory to grade against the site's baseline.
@@ -63,8 +69,9 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `artifact_writer_refuses_a_linked_config_directory` and
   `artifact_writer_replaces_the_link_without_changing_its_target` in `export/artifacts.rs`
   check linked writes.
-- Local checks reuse fresh caches for the normalized requested URL, including scans that were
-  redirected. The tests
+- Local checks reuse fresh caches keyed by the SHA-256 digest of the normalized requested URL,
+  including scans that were redirected. Caches with the old plaintext `requestedUrl` field
+  need a fresh scan. The tests
   `fresh_scan_cache_is_reused_for_the_requested_url_and_same_origin_redirect`,
   `cache_for_a_different_page_on_the_same_origin_requires_a_scan`, and
   `cache_without_a_requested_url_requires_a_scan` in `check.rs` pin the cache contract.
@@ -75,6 +82,12 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - Autofix reports structured outcomes to Connect and keeps diagnostics in the caller's logs:
   `artifact_rejection_sends_structured_result_without_manifest_diagnostics` in
   `autofix/publish_job_tests.rs`.
+- Prepare claims the job and writes a source-free description of the staged Git tree. Build
+  verifies its SHA-256 from the prepare job output, reconstructs it from a clean base checkout,
+  and verifies the Git tree ID before install or build. Only that runner runs repository code.
+  Publish consumes the build job output as data and verifies the regenerated Git tree against
+  the prepared candidate before committing or requesting an installation token. See the staged
+  job tests in `autofix/prepare_job_tests.rs` and `../../crates/cli/tests/autofix_stages.rs`.
 - Code Scan outputs omit source excerpts and code lines:
   `/tools/scripts/lib/guardrail-code-scan-security-rules.mjs`.
 - Autofix uses only the public engine host and protocol APIs:

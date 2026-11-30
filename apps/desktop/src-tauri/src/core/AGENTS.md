@@ -45,15 +45,18 @@ access, and the Web Scan vocabulary.
 1. `list_project` walks the root, skipping the directories in the engine host's
    `walker_pruning`, and charges every visited entry against the traversal budget before applying scope, byte, and depth limits.
 2. `engine_facts::session_request` builds the `SessionBegin` request and the file offers. With
-   `--inspect-local-databases` it charges dotenv reads against the shared text budget before
-   parsing them and offers local database targets. Framework probes share a separate entry limit
-   for directories omitted by the walker. Reaching the probe limit stops the scan with an
-   incomplete coverage error.
+   `--inspect-local-databases` it charges dotenv bytes and 64 bytes per retained key against the
+   shared text budget and offers local database targets. The engine reads example env files
+   through its own file requests. Framework probes share a separate entry limit for directories
+   omitted by the walker. Reaching the probe limit stops the scan with an incomplete coverage
+   error.
 3. `audit/audit_session.rs` begins an `Audit` task and loops: each want is answered through
    `ProjectIo`, and `AnalyzeFiles` wants go to the module's per-file workers, until `Done`.
+   An oversized single-file worker answer returns a scan error with the file's coverage entry.
 4. `audit/session_host/report.rs` checks the report against the module's rule inventory and builds the
-   `CodeScanReport`. Formats and published projections carry the rule, file, and line, never
-   source text.
+   `CodeScanReport`, resolving coverage refusals to project-relative paths. JSON lists affected
+   paths and refusal reasons, and the other report formats summarize the reasons. Formats and
+   published projections carry the rule, file, and line, never source text.
 
 ## Invariants
 
@@ -73,6 +76,9 @@ access, and the Web Scan vocabulary.
   refused: the tests in `database_targets.rs` and `engine_io_tests.rs`.
 - SQLite resolves scoped paths through the opened project directory after refusing network and
   device prefixes. Regression tests live in `database_targets.rs`.
+- Path-kind probes resolve links through the opened project directory. The
+  `path_classification_refuses_absolute_symlink_targets` test in `project_listing_tests.rs`
+  pins this boundary.
 - An unavailable Git index is a host refusal for both path and file-offer tracking requests.
   See `git_index_read_failure_does_not_answer_untracked` in `engine_io_tests.rs`.
 - Checkout identity reads only HEAD. Provenance skips `git status` for a checkout that configures a
@@ -81,8 +87,8 @@ access, and the Web Scan vocabulary.
   worktree changes and still reads a moved submodule commit as dirty. See `checkout_with_a_configured_filter_never_requests_status` and
   `a_clean_checkout_with_a_submodule_stays_clean` in `git_tests.rs`.
 - Fix-job subprocesses receive only `PATH`, `HOME`, and `CI` in their own environment.
-  Workflows must isolate repository code from jobs with credentials or OIDC permissions. Subprocess
-  output shares a fixed byte cap across both streams. See the tests in
+  Staged workflows run install and build in a dedicated contents-read job without secrets or OIDC
+  permissions. Subprocess output shares a fixed byte cap across both streams. See the tests in
   `fix_templates/subprocess.rs`.
 
 ## Testing

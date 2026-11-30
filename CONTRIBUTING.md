@@ -19,9 +19,20 @@ Two things are deliberately elsewhere and are not accepted here:
 
 ## Repo layout
 
-- `apps/desktop/src-tauri/` - Rust workspace for the CLI.
-- `docs/` - maintained engineering, product, QA, and operations documentation.
-- `tools/` - repository tooling, guardrails, and release scripts.
+The root contains CI, shared tooling, and repository documentation.
+
+```txt
+apps/
+  desktop/src-tauri/ Rust workspace for the CLI
+.github/actions/
+  setup-sitecmd/      GitHub Action: verify and install an exact CLI release
+  sitecmd-gate/       GitHub Action: fail a PR on findings new against the
+                      connected baseline
+docs/                 Current engineering, product, QA, and operations docs
+packaging/npm/        The @sitecmd/cli npm package and its per-platform binaries
+tools/                Repository tooling and guardrail scripts
+install.sh            The installer sitecmd.com/install.sh serves
+```
 
 The marketing and documentation site, the public scanner page, and the delivery workers live outside this repository.
 
@@ -29,7 +40,33 @@ The marketing and documentation site, the public scanner page, and the delivery 
 
 Start with [the engine boundary](docs/engineering/engine-boundary.md), which follows one audit from the file walk through the engine module's answers to the report.
 
-Install the prerequisites in [README.md](README.md#prerequisites), then run:
+### Prerequisites
+
+Toolchain versions are pinned in files rather than repeated here. External
+utilities link to their installation instructions:
+
+- Rust, on the toolchain `apps/desktop/src-tauri/rust-toolchain.toml` pins.
+  rustup applies it automatically to any cargo work under that directory;
+  local dev, `verify:push`, and the release build all read the same pin.
+- Rust 1.95.0, installed with `rustup toolchain install 1.95.0`, for the MSRV
+  checks mirrored by `verify:push` and CI.
+- Node.js, on the version `.nvmrc` pins. CI workflows read the same file via
+  `node-version-file`.
+- pnpm, on the version the `packageManager` field in `package.json` pins
+  (`corepack enable` makes that automatic).
+- The [Gitleaks CLI](https://github.com/gitleaks/gitleaks#installing), required
+  for local verification and publication-history secret scans.
+- [cargo-audit](https://github.com/rustsec/rustsec/tree/master/cargo-audit),
+  [cargo-deny](https://embarkstudios.github.io/cargo-deny/cli/index.html), and
+  [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/),
+  required by the dependency and Rust test tiers in `verify:push`.
+- [actionlint](https://github.com/rhysd/actionlint), installed with
+  `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12`, for the
+  workflow syntax tier in `verify:push`.
+
+### Install and run
+
+From the repository root:
 
 - `pnpm install` - install workspace dependencies and hooks.
 
@@ -79,7 +116,8 @@ cargo test --locked --workspace
 - Repository tooling: ESLint, Vitest, and Knip.
 - Rust: cargo fmt, clippy `-D warnings`, cargo test. Coverage snapshots are available on demand.
 - Repository guardrails: `pnpm guardrails:repo`, which is where most conventions in this file are actually enforced.
-- Releases: the release workflow is not in this repository. It publishes signed CLI archives to releases.sitecmd.com, GitHub Releases, and npm; see [Releasing the CLI](docs/operations/releasing.md).
+- Releases: `.github/workflows/release.yml` publishes signed CLI archives to releases.sitecmd.com, GitHub Releases, and npm; see [Releasing the CLI](docs/operations/releasing.md).
+- This repository's CI does not run Code Scan on its own source. The merge queue smoke tests run `sitecmd audit` on a small fixture with the stand-in engine module.
 
 ## Architecture rules (the ones that bite if forgotten)
 

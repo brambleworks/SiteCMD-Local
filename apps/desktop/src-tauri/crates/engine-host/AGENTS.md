@@ -41,11 +41,18 @@ synthetic module with the same ABI that tests and CI use in place of the real on
 2. `load` checks the embedded `.wasm` against the build digest, deserializes the precompiled
    module, refuses any import, and reads `engine_info`. A module whose `abi_version` differs from
    `ENGINE_ABI_VERSION` fails with `EngineError::AbiMismatch`.
-3. A session sends a `SessionBegin` task. The module answers with `Step::Wants` or `Step::Done`.
+3. A session sends a `SessionBegin` task. The module answers with wants, audit report pages,
+   or a done result.
    The caller answers each want, usually through `wants::answer` with its own `HostIo`, and calls
-   `resume` until `Done`.
+   `resume` until `Done`. `ModuleSession` drains audit report pages internally, checking their
+   framed size, order and final counts before returning a complete `Done::Audit`. The sequence has
+   a 1 GiB framed byte budget and a 60-second deadline from the first page. The host also accepts
+   the single audit answer produced by the pinned module.
 4. `AnalyzeFiles` wants run through `ModuleSession::analyze_files`, which spreads the files over
    up to eight worker instances chosen by `SITECMD_ENGINE_WORKERS` or the available parallelism.
+   A worker frees an oversized answer and retries the batch in two halves on the same instance.
+   If a single file still exceeds the 64 MiB answer limit, the scan fails with that file's
+   incomplete-coverage entry.
 5. Every store allows one memory up to `MODULE_MEMORY_LIMIT`, one table up to
    `MODULE_TABLE_ELEMENT_LIMIT`, and one instance. Answers larger than `MODULE_ANSWER_LIMIT` are
    refused before parsing. An `Interrupt`, a cancellation callback, or a deadline stops the guest.

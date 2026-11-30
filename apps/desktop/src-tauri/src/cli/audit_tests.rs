@@ -21,7 +21,7 @@ fn audit_output_refuses_a_linked_destination() {
 
 #[cfg(unix)]
 #[test]
-fn audit_output_creates_directories_below_a_linked_parent() {
+fn absolute_audit_output_creates_directories_below_a_linked_parent() {
     let project = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let root = project.path().canonicalize().unwrap();
@@ -30,6 +30,25 @@ fn audit_output_creates_directories_below_a_linked_parent() {
     write_report(&root.join("reports/nested/results.sarif"), "report").unwrap();
     assert_eq!(
         std::fs::read_to_string(outside.path().join("nested/results.sarif")).unwrap(),
+        "report"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn relative_audit_output_refuses_a_linked_parent() {
+    let cwd = std::env::current_dir().unwrap();
+    let project = tempfile::tempdir_in(&cwd).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), project.path().join("reports")).unwrap();
+    let relative = project.path().strip_prefix(cwd).unwrap();
+
+    let error = write_report(&relative.join("reports/nested/results.sarif"), "report").unwrap_err();
+    assert!(error.contains("symbolic link"), "{error}");
+    assert!(!outside.path().join("nested").exists());
+    write_report(&relative.join("safe/nested/results.sarif"), "report").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(project.path().join("safe/nested/results.sarif")).unwrap(),
         "report"
     );
 }
@@ -77,6 +96,50 @@ fn empty_baseline() -> String {
         "ignoredFindings": [],
     })
     .to_string()
+}
+
+#[test]
+fn audit_baseline_accepts_json_reports_larger_than_the_http_body_limit() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("baseline.json");
+    let finding = serde_json::json!({
+        "fingerprint": format!("{}{}", crate::core::audit::fingerprints::PREFIX, "0".repeat(64)),
+        "checkId": "fixture.finding",
+        "relativePath": "src/app.js",
+        "description": "x".repeat(2048),
+    });
+    let count = 5_000;
+    let report = serde_json::json!({
+        "fingerprintVersion": crate::core::audit::fingerprints::SARIF_KEY,
+        "issues": vec![finding.clone(); count / 2],
+        "ignoredFindings": vec![finding; count / 2],
+    });
+    let contents = serde_json::to_string_pretty(&report).unwrap();
+    assert!(contents.len() as u64 > crate::constants::MAX_BODY_SIZE);
+    std::fs::write(&path, contents).unwrap();
+
+    assert_eq!(read_baseline_fingerprints(&path).unwrap().len(), count);
+}
+
+#[test]
+fn invalid_audit_baseline_fails_before_scanning_the_checkout() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("baseline.json");
+    std::fs::write(&path, "not JSON").unwrap();
+    let args = AuditArgs {
+        project_path: dir.path().join("absent"),
+        format: CodeScanReportFormat::Json,
+        fail_on: None,
+        output: None,
+        baseline: Some(path),
+        inspect_local_databases: false,
+    };
+
+    let error = run_audit(&args).unwrap_err();
+    assert!(
+        error.contains("is not a sitecmd audit JSON report"),
+        "{error}"
+    );
 }
 
 #[cfg(unix)]
@@ -450,4 +513,64 @@ fn standin_sarif_keeps_suppressed_results() {
         results[0]["suppressions"][0]["justification"],
         "Configured suppression."
     );
+}
+
+#[test]
+fn incomplete_engine_coverage_appears_in_cli_json() {
+    let project = report_project();
+    let lines: Vec<_> = (1..=12).collect();
+    std::fs::write(
+        project.path().join("src/fixture-findings.txt"),
+        "fixture finding\n".repeat(lines.len()),
+    )
+    .unwrap();
+    let path = "src/unreadable.txt";
+    std::fs::File::create(project.path().join(path))
+        .unwrap()
+        .set_len(sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES + 1)
+        .unwrap();
+    let mut args = AuditArgs {
+        project_path: project.path().to_path_buf(),
+        format: CodeScanReportFormat::Json,
+        fail_on: None,
+        output: None,
+        inspect_local_databases: false,
+        baseline: None,
+    };
+    let outcome = run_audit(&args).expect("audit completes with a file refusal");
+    let report: serde_json::Value = serde_json::from_str(&outcome.rendered).unwrap();
+    assert_eq!(
+        report["coverage"],
+        serde_json::json!([{"relativePath": path, "reason": "too_large"}])
+    );
+    assert_eq!(report["issueCount"], lines.len());
+    assert_eq!(
+        report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|issue| issue["line"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        lines
+    );
+
+    for &(format, name) in CodeScanReportFormat::ALL {
+        if format == CodeScanReportFormat::Json {
+            continue;
+        }
+        args.format = format;
+        let output = run_audit(&args).unwrap().rendered;
+        let note =
+            "Code Scan coverage incomplete. Affected inputs (1): file exceeds the size limit (1).";
+        match format {
+            CodeScanReportFormat::Sarif => {
+                let sarif: serde_json::Value = serde_json::from_str(&output).unwrap();
+                let warning = &sarif["runs"][0]["invocations"][0]["toolExecutionNotifications"][0];
+                assert_eq!(warning["level"], "warning");
+                assert_eq!(warning["message"]["text"], note);
+            }
+            CodeScanReportFormat::Github => assert!(output.contains(&format!("::warning::{note}"))),
+            _ => assert!(output.contains(note), "{name}"),
+        }
+    }
 }

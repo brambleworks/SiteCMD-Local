@@ -30,9 +30,15 @@ public repository history.
 - Code Scan flags local Firestore and Cloud Storage rules that grant public or root-wide signed-in access, and files whose test-mode grants have all expired.
 - Code Scan flags local Realtime Database rules, including files with comments, that grant public writes, root-wide public or signed-in access, and child denials that can't revoke an unconditional ancestor grant.
 - Code Scan JSON reports can include optional `skippedScopes.ruleBlocksSkipped` and `skippedScopes.ruleSamples` fields; other formats show an incomplete analysis note for recorded skipped rules constructs.
+- Code Scan JSON reports can include a `coverage` array of affected paths and
+  refusal reasons. Other formats show an incomplete coverage warning with counts
+  by reason.
 - The engine's evaluation response can carry a closed reason beside each verdict, such as why a security.txt check failed.
 
 ### Changed
+
+- Autofix uses `prepare-job`, `build-job`, and `publish-job` on separate
+  runners. Template publication verifies the Git tree checked by the build.
 
 - Public-site scans require sign-in. `sitecmd scan` uses the hosted scanner
   for public sites in your SiteCMD account. Hosted scans create `.sitecmd/`

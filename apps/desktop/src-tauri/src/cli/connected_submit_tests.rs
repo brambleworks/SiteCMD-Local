@@ -917,6 +917,7 @@ fn module_audit(rule: &str, lines: &[u32], claimed_count: usize) -> (AuditReport
                 verify_hint: None,
             })
             .collect(),
+        coverage: Vec::new(),
         skipped_scopes: Default::default(),
     };
     let wire = AuditReport {

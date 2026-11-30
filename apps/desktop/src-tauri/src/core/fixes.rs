@@ -48,6 +48,7 @@ pub(crate) fn request_with_file(
     match step {
         Step::Done { done } => Ok(done),
         Step::Wants { .. } => Err("The engine requested another file for a fix.".into()),
+        Step::AuditPage { .. } => Err("The engine returned an audit page for a fix.".into()),
     }
 }
 

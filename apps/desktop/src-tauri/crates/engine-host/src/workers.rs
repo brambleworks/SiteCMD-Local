@@ -1,7 +1,9 @@
 use std::{env, ffi::OsStr, thread};
 
+use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
 use sitecmd_protocol::engine_abi::{
     AnalyzeFilesRequest, BodyRef, FileAnalysisContext, FileAnalysisInput, FileAnalysisResult,
+    Refusal,
 };
 
 use crate::session::Guest;
@@ -62,39 +64,71 @@ impl Batch {
         context: &FileAnalysisContext,
         mut guest: Guest,
     ) -> Result<Vec<(usize, FileAnalysisResult)>, EngineError> {
-        let mut region = Vec::with_capacity(self.bytes);
-        let mut files = Vec::with_capacity(self.files.len());
-        let mut indices = Vec::with_capacity(self.files.len());
-        for (index, file) in self.files {
-            let body = BodyRef {
-                at: u32::try_from(region.len())
-                    .map_err(|_| EngineError::malformed("invalid file analysis offset"))?,
-                len: u32::try_from(file.bytes.len())
-                    .map_err(|_| EngineError::malformed("invalid file analysis length"))?,
-            };
-            region.extend_from_slice(&file.bytes);
-            files.push(FileAnalysisInput {
-                path: file.path,
-                body,
-            });
-            indices.push(index);
-        }
-        let request = AnalyzeFilesRequest {
-            files,
-            context: context.clone(),
-        };
-        let results: Vec<FileAnalysisResult> =
-            guest.request("engine_analyze_files", &request, &region)?;
-        if results.len() != request.files.len()
-            || results
-                .iter()
-                .zip(&request.files)
-                .any(|(result, input)| result.path != input.path)
-        {
-            return Err(EngineError::malformed("invalid file analysis answer order"));
-        }
-        Ok(indices.into_iter().zip(results).collect())
+        let mut results = Vec::with_capacity(self.files.len());
+        analyze_with_retry(&self.files, context, &mut guest, &mut results)?;
+        Ok(results)
     }
+}
+
+fn analyze_with_retry(
+    files: &[(usize, AnalysisFile)],
+    context: &FileAnalysisContext,
+    guest: &mut Guest,
+    results: &mut Vec<(usize, FileAnalysisResult)>,
+) -> Result<(), EngineError> {
+    match request_analysis(files, context, guest) {
+        Ok(batch) => results.extend(files.iter().map(|(index, _)| *index).zip(batch)),
+        Err(EngineError::AnswerTooLarge) => {
+            if let [(_, file)] = files {
+                return Err(EngineError::FileAnalysisTooLarge(CodeScanCoverageEntry {
+                    relative_path: file.path.clone(),
+                    reason: Refusal::TooLarge,
+                }));
+            }
+            let (first, second) = files.split_at(files.len() / 2);
+            analyze_with_retry(first, context, guest, results)?;
+            analyze_with_retry(second, context, guest, results)?;
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(())
+}
+
+fn request_analysis(
+    files: &[(usize, AnalysisFile)],
+    context: &FileAnalysisContext,
+    guest: &mut Guest,
+) -> Result<Vec<FileAnalysisResult>, EngineError> {
+    let mut region = Vec::with_capacity(files.iter().map(|(_, file)| file.bytes.len()).sum());
+    let mut inputs = Vec::with_capacity(files.len());
+    for (_, file) in files {
+        let body = BodyRef {
+            at: u32::try_from(region.len())
+                .map_err(|_| EngineError::malformed("invalid file analysis offset"))?,
+            len: u32::try_from(file.bytes.len())
+                .map_err(|_| EngineError::malformed("invalid file analysis length"))?,
+        };
+        region.extend_from_slice(&file.bytes);
+        inputs.push(FileAnalysisInput {
+            path: file.path.clone(),
+            body,
+        });
+    }
+    let request = AnalyzeFilesRequest {
+        files: inputs,
+        context: context.clone(),
+    };
+    let results: Vec<FileAnalysisResult> =
+        guest.request("engine_analyze_files", &request, &region)?;
+    if results.len() != request.files.len()
+        || results
+            .iter()
+            .zip(&request.files)
+            .any(|(result, input)| result.path != input.path)
+    {
+        return Err(EngineError::malformed("invalid file analysis answer order"));
+    }
+    Ok(results)
 }
 
 fn in_listing_order<T>(mut indexed: Vec<(usize, T)>) -> Vec<T> {

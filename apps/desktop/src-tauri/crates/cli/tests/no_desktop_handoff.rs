@@ -142,7 +142,7 @@ fn check_reports_only_actionable_criticals_from_the_cached_scan() {
         config.join("last-scan.json"),
         r#"{
             "url": "http://127.0.0.1/",
-            "requestedUrl": "http://127.0.0.1/",
+            "requestedUrlDigest": "d5541dbe8037a6433e94e9804ab331995630fa2a1794ba3b374d5e2429693891",
             "mode": "live",
             "scanType": "health",
             "overallScore": 55,

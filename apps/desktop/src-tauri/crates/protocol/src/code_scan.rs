@@ -1,5 +1,6 @@
 //! Code Scan report and cancellation types shared by the module and host.
 
+use crate::engine_abi::Refusal;
 use crate::skipped_scopes::CodeScanSkippedScopes;
 use crate::vocab::{IssueConfidence, Severity};
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,15 @@ pub struct CodeScanReport {
     pub issues: Vec<CodeIssue>,
     #[serde(default)]
     pub skipped_scopes: CodeScanSkippedScopes,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coverage: Vec<CodeScanCoverageEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeScanCoverageEntry {
+    pub relative_path: String,
+    pub reason: Refusal,
 }
 
 /// Error surfaced by `run_code_scan_internal` and its callers.
@@ -56,6 +66,8 @@ pub enum CodeScanError {
     Cancelled,
     /// Engine or infrastructure failure, sanitized before wrapping.
     Failed(String),
+    /// A worker could not return all findings for this file.
+    FileAnalysisTooLarge(CodeScanCoverageEntry),
 }
 
 impl std::fmt::Display for CodeScanError {
@@ -63,14 +75,18 @@ impl std::fmt::Display for CodeScanError {
         match self {
             Self::Cancelled => f.write_str("Code scan cancelled."),
             Self::Failed(message) => f.write_str(message),
+            Self::FileAnalysisTooLarge(entry) => write!(
+                f,
+                "Code Scan stopped with incomplete coverage for {:?}. The file analysis answer exceeds the module answer limit.",
+                entry.relative_path
+            ),
         }
     }
 }
 
 impl std::error::Error for CodeScanError {}
 
-/// Engine helpers report plain messages; `?` lifts them into the failure arm
-/// so cancellation stays the only other outcome.
+/// Lift plain engine messages into the general failure arm.
 impl From<String> for CodeScanError {
     fn from(message: String) -> Self {
         Self::Failed(message)
@@ -91,6 +107,9 @@ impl From<CodeScanError> for crate::engine_abi::AuditFailure {
         match error {
             CodeScanError::Cancelled => Self::Cancelled,
             CodeScanError::Failed(message) => Self::AnalysisFailed(message),
+            error @ CodeScanError::FileAnalysisTooLarge(_) => {
+                Self::AnalysisFailed(error.to_string())
+            }
         }
     }
 }

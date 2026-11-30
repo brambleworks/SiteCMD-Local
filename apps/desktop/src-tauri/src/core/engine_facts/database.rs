@@ -11,6 +11,8 @@ use sitecmd_protocol::engine_abi::{
 use std::collections::HashMap;
 use std::path::Path;
 
+const ENV_KEY_OVERHEAD_BYTES: u64 = 64;
+
 #[derive(Default)]
 pub(super) struct Databases {
     pub(super) targets: HashMap<String, Target>,
@@ -42,6 +44,7 @@ impl Databases {
             if !relative
                 .file_name()
                 .is_some_and(|name| name.to_string_lossy().starts_with(".env"))
+                || is_example_env_file(key.as_str())
             {
                 continue;
             }
@@ -61,11 +64,15 @@ impl Databases {
             };
             let retained_bytes = content.len() as u64;
             let snapshot = parse_env_file(path, key.as_str().into(), content);
-            if !is_example_env_file(key.as_str()) {
-                databases
-                    .env
-                    .push(env_fact(key, retained_bytes, snapshot.as_ref()));
+            if let Some(file) = &snapshot {
+                databases.text_bytes += file.keys.len() as u64 * ENV_KEY_OVERHEAD_BYTES;
+                if databases.text_bytes > text_budget {
+                    return Err(AuditFailure::TextBudget(text_budget));
+                }
             }
+            databases
+                .env
+                .push(env_fact(key, retained_bytes, snapshot.as_ref()));
             env.extend(snapshot);
         }
         databases.remote =

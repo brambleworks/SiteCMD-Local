@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use super::SessionReport;
 use crate::core::project_listing::ProjectListing;
 use sitecmd_engine_host::redact_evidence;
-use sitecmd_protocol::code_scan::{CodeIssue, CodeScanReport};
+use sitecmd_protocol::code_scan::{CodeIssue, CodeScanCoverageEntry, CodeScanReport};
 use sitecmd_protocol::engine_abi::{AuditFailure, AuditIssue, EngineInfo, FileLocation};
 use sitecmd_protocol::identity::code_producer_rule_id;
 use sitecmd_protocol::skipped_scopes::CodeScanSkippedScopes;
@@ -63,6 +63,16 @@ pub(in crate::core) fn native_report(
                     return Err(AuditFailure::AnalysisFailed(INCONSISTENT_CODE_RULE.into()));
                 }
                 native_issue(issue, relative.replace('\\', "/"), absolute)
+            })
+            .collect::<Result<_, AuditFailure>>()?,
+        coverage: report
+            .coverage
+            .into_iter()
+            .map(|entry| {
+                Ok(CodeScanCoverageEntry {
+                    relative_path: relative_path(&entry.path)?.replace('\\', "/"),
+                    reason: entry.reason,
+                })
             })
             .collect::<Result<_, AuditFailure>>()?,
         skipped_scopes: CodeScanSkippedScopes::from_module(report.skipped_scopes, |location| {

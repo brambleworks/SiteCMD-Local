@@ -23,6 +23,7 @@ fn rich_code_issue() -> CodeIssue {
 
 fn one_issue_report() -> CodeScanReport {
     CodeScanReport {
+        coverage: Vec::new(),
         skipped_scopes: Default::default(),
         checked_at: "2026-07-14T12:00:00Z".into(),
         framework: Some("test".into()),
