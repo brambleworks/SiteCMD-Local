@@ -2409,7 +2409,9 @@ specified:
   available to signed-in people and full personal tokens with `read`;
   site-limited tokens are refused. Cursors are
   opaque tokens minted from `alert_sequence`; no cursor returns the
-  newest page. Content rules in the delivery spec.
+  newest page. Content rules in the delivery spec. Each alert's `issues`
+  lists the check ID and finding cause of each issue that raised it, for
+  linking to that issue; it isn't part of mail, webhooks or the alert view.
 
 Connect stores route profiles in `site_route_profiles` and exports them as
 `route_profile` records. Site deletion cascades to those profiles and the
