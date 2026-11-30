@@ -1,8 +1,8 @@
 import { stripComments, stripNonCode } from "./guardrail-source-text.mjs";
 
 const WORKSPACE = "apps/desktop/src-tauri";
-const TEST_FUNCTION =
-  /#\[\s*(?:tokio::)?test\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn\s+(\w+)\s*\([^)]*\)\s*(?:->\s*[^{;]+?)?\{/g;
+const TEST_ATTRIBUTE = /#\[\s*(?:tokio::)?test\b/g;
+const FUNCTION_NAME = /\bfn\s+(\w+)/g;
 const FIXTURE_LITERAL =
   /\bstandin\.rule\b|Synthetic module guidance|\bfixture-(?:findings|evidence)\.txt\b|\b(?:spin|grow|trap)\.txt\b|"(?:version: )?standin"/;
 const FIXTURE_HELPER = /\bstandin_\w+\s*\(/;
@@ -24,10 +24,15 @@ export function standinTestFailures(read, listFiles) {
       if (!FIXTURE_LITERAL.test(source) && !FIXTURE_HELPER.test(source)) continue;
       const code = stripNonCode(source, file);
       const text = stripComments(source, file);
-      for (const test of code.matchAll(TEST_FUNCTION)) {
+      for (const attribute of code.matchAll(TEST_ATTRIBUTE)) {
+        FUNCTION_NAME.lastIndex = attribute.index;
+        const test = FUNCTION_NAME.exec(code);
+        if (!test) continue;
         const name = test[1];
         if (name.startsWith("standin_")) continue;
-        const start = test.index + test[0].length;
+        const open = code.indexOf("{", test.index + test[0].length);
+        if (open === -1) continue;
+        const start = open + 1;
         const end = bodyEnd(code, start);
         if (
           FIXTURE_LITERAL.test(text.slice(start, end)) ||
