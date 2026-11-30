@@ -8,12 +8,12 @@ Use `docs/` only for information that should be treated as current project truth
 
 - `engineering/` - architecture, tooling, naming conventions, and the connected-service implementation specifications (protocol and state, alert delivery, maintained surfaces). The business strategy records those specifications fulfill (the publication decision, the connected-service architecture, the commercial terms, and the paid intelligence architecture) are maintained privately outside this repository and are named here in plain text only.
 - `operations/` - release and launch-smoke runbooks
-- `product/` - the scanner accuracy log
+- `product/` - the Code Scan reference and the scanner accuracy log
 - `qa/` - how to run the native workspace tests
 
 ## High-Signal Entry Points
 
-- [Code Scan audit and rules](../README.md#code-scan-audit) (local CLI usage and rule inventory fields)
+- [Code Scan reference](product/code-scan.md) (audit examples, rule inventory fields, suppressions and grading)
 - [Connected service implementation specifications](engineering/connected-service/connected-protocol-spec.md) (protocol and state, alert delivery, and maintained surfaces)
 - [Maintained-surface matrix](engineering/connected-service/maintained-surfaces.md)
 - [Native workspace tests](qa/native-tests.md)
