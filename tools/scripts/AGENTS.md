@@ -66,6 +66,9 @@ so a pull request cannot weaken the guard that judges it.
 - A rule lands with a test that fails on a planted regression, in a `repo-guardrail-*.test.mjs`
   or `guardrail-*.test.mjs` suite, which `pnpm guardrails:repo:test` runs (convention, not
   checked).
+- Release preflight uses the `release-real` filter and a full stand-in replay. Rust tests that
+  reference stand-in fixture identifiers or call `standin_` helpers use that test-name prefix:
+  `lib/guardrail-nextest-profile-rules.mjs` and `lib/guardrail-standin-test-rules.mjs`.
 - These scripts stay within their line budgets: `lib/guardrail-script-budgets.mjs`. Budgets only
   go down; a raise needs a `[budget-raised: <reason> (#123)]` line in the commit message, naming
   a tracked issue or pull request (`check-budget-ratchet.mjs`).

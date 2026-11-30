@@ -129,7 +129,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_an_artifact_with_a_tampered_write_set() {
+    fn standin_rejects_an_artifact_with_a_tampered_write_set() {
         // A supplied write set can authorize changes outside the module patch.
         let (root, base_sha) =
             crate::cli::autofix::repo::init_test_repo(&[("vercel.json", "{}\n")]).unwrap();

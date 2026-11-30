@@ -12,3 +12,11 @@ failure-output = "immediate-final"
 fail-fast = false
 status-level = "all"
 final-status-level = "fail"
+
+[profile.release-real]
+default-filter = 'not test(/(^|::)standin_/)'
+retries = 1
+failure-output = "immediate-final"
+fail-fast = false
+status-level = "all"
+final-status-level = "fail"

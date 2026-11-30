@@ -296,7 +296,7 @@ jobs:
 
       - name: Rust tests
         working-directory: apps/desktop/src-tauri
-        run: cargo nextest run --locked --no-fail-fast --workspace --profile ci
+        run: cargo nextest run --locked --no-fail-fast --workspace --profile release-real
 
       - name: Rust doctests
         working-directory: apps/desktop/src-tauri

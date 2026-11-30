@@ -258,7 +258,7 @@ fn quote_escapes(source: &str, body: &str) -> bool {
 }
 
 #[test]
-fn permits_verified_issue_metadata_but_refuses_a_source_quote() {
+fn standin_permits_verified_issue_metadata_but_refuses_a_source_quote() {
     // A fixed issue can be blocked by checked-in references, or admit a quote beside them.
     use sitecmd_protocol::engine_abi::{BriefTarget, BriefTargetLocation, Done, Task};
     let path = "src/app/routes/fixture-findings.txt";

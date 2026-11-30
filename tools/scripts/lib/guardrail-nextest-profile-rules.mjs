@@ -2,12 +2,15 @@ import { commandWords } from "./ci-step-pins.mjs";
 import {
   readJobs,
   runCommand,
+  scalar,
   workflowFields,
   workflowJobSteps,
 } from "./guardrail-workflow-yaml.mjs";
-import { tomlText, tomlTokens } from "./toml-fields.mjs";
+import { tomlFields, tomlText, tomlTokens } from "./toml-fields.mjs";
 
 const CONFIG = "apps/desktop/src-tauri/.config/nextest.toml";
+const RELEASE_FILTER = "not test(/(^|::)standin_/)";
+const RELEASE_TEST_COMMAND = "cargo nextest run --locked --no-fail-fast --workspace --profile";
 
 function requestedProfiles(steps) {
   const profiles = new Set();
@@ -29,14 +32,16 @@ function requestedProfiles(steps) {
   return profiles;
 }
 
-function configuredProfiles(read) {
-  let source;
+function readConfig(read) {
   try {
-    source = read(CONFIG);
+    return read(CONFIG);
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
-    return new Set();
+    return "";
   }
+}
+
+function configuredProfiles(source) {
   const tokens = [...tomlTokens(source)]
     .map(([token]) => token)
     .filter((token) => !token.startsWith("#"));
@@ -54,7 +59,7 @@ function configuredProfiles(read) {
 export function nextestProfileFailures(read, workflow, steps) {
   const requested = requestedProfiles([...steps.values()].flat());
   if (requested.size === 0) return [];
-  const configured = configuredProfiles(read);
+  const configured = configuredProfiles(readConfig(read));
   return [...requested]
     .filter((profile) => !configured.has(profile))
     .map(
@@ -64,9 +69,37 @@ export function nextestProfileFailures(read, workflow, steps) {
 }
 
 export function releaseNextestProfileFailures(read, source) {
-  return nextestProfileFailures(
-    read,
-    "release.yml",
-    workflowJobSteps(readJobs(workflowFields(source))),
+  const steps = workflowJobSteps(readJobs(workflowFields(source)));
+  const failures = nextestProfileFailures(read, "release.yml", steps);
+  const preflight = steps.get("preflight") ?? [];
+  for (const [name, profile] of [
+    ["Rust tests", "release-real"],
+    ["Replay workspace tests with the stand-in", "ci"],
+  ]) {
+    const step = preflight.find((step) => scalar(step.get("name")) === name);
+    if (
+      !step ||
+      step.has("if") ||
+      scalar(step.get("working-directory")) !== "apps/desktop/src-tauri" ||
+      runCommand(step) !== `${RELEASE_TEST_COMMAND} ${profile}`
+    ) {
+      failures.push(
+        `release.yml preflight step "${name}" must run the workspace with nextest profile ${profile}.`,
+      );
+    }
+  }
+  const filters = new Map(
+    tomlFields(readConfig(read))
+      .filter(
+        ({ path }) => path.length === 3 && path[0] === "profile" && path[2] === "default-filter",
+      )
+      .map(({ path, value }) => [path[1], value]),
   );
+  if (filters.get("release-real") !== RELEASE_FILTER) {
+    failures.push(`${CONFIG} must filter standin_ tests in profile release-real.`);
+  }
+  if ([filters.get("ci"), filters.get("default")].some((value) => value && value !== "all()")) {
+    failures.push(`${CONFIG} must keep the stand-in replay unfiltered.`);
+  }
+  return failures;
 }

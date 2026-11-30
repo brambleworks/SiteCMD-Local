@@ -31,6 +31,7 @@ import { connectedServicePayloadFailures } from "./lib/guardrail-sync-payload-ru
 import { commentQualityFailures } from "./lib/guardrail-comment-quality-rules.mjs";
 import { coreLayeringFailures } from "./lib/guardrail-core-layering-rules.mjs";
 import { emptyTestBodyFailures } from "./lib/guardrail-empty-test-body-rules.mjs";
+import { standinTestFailures } from "./lib/guardrail-standin-test-rules.mjs";
 import { publicRustMemberRoots, versionSyncFailures } from "./lib/guardrail-version-sync-rules.mjs";
 import {
   scanRunProjectionFailures,
@@ -179,6 +180,7 @@ export function repoGuardrailFailures({ root, read, exists, listFiles }) {
   failures.push(...rustlsCryptoProviderFailures(read, listFiles));
   failures.push(...coreLayeringFailures(read, listFiles));
   failures.push(...emptyTestBodyFailures(read, listFiles));
+  failures.push(...standinTestFailures(read, listFiles));
 
   failures.push(...inlineDurationFailures(read, exists, listFiles));
 

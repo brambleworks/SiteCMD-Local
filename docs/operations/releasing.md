@@ -129,15 +129,30 @@ including prerelease versions, as a production publish.
 Confirm that `pnpm engine:fetch` can download the module pinned by `engine.lock`
 without credentials. For the first CLI release after the split, follow
 [Bump the pinned engine](#bump-the-pinned-engine) once the module is public.
-After bumping the pin, run the workspace tests locally with the fetched module
-and `cargo-nextest` installed. This matches preflight's first test pass. The
-required public `CI` workflow tests against the stand-in.
+After bumping the pin, run the `release-real` workspace profile locally with the
+fetched module and `cargo-nextest` installed. This matches preflight's first
+pass, which runs the embedded module's host and ABI checks and excludes
+`standin_` tests that require synthetic module responses.
 
 ```bash
 pnpm engine:fetch
 (
   unset SITECMD_ENGINE_WASM SITECMD_ENGINE_UNPINNED
   cd apps/desktop/src-tauri
+  cargo nextest run --locked --no-fail-fast --workspace --profile release-real
+)
+```
+
+To reproduce preflight's second pass, build the stand-in from the repository
+root and run the full workspace with the `ci` profile. The required public
+`CI` workflow also runs the full stand-in suite.
+
+```bash
+node tools/scripts/build-standin.mjs
+(
+  cd apps/desktop/src-tauri
+  export SITECMD_ENGINE_WASM="$PWD/target/standin/sitecmd_engine_standin.wasm"
+  export SITECMD_ENGINE_UNPINNED=1
   cargo nextest run --locked --no-fail-fast --workspace --profile ci
 )
 ```
@@ -273,8 +288,8 @@ later tags until the run finishes. [GitHub Actions concurrency](https://docs.git
    `release-tag-trust` without a reviewer.
 2. **Preflight** uses `pnpm engine:fetch` to download and verify the module pinned
    in `engine.lock`. It runs dependency audits, repository guardrails, legal artifact
-   checks, Rust tests, clippy, and formatting. It runs workspace tests with
-   the pinned module and replays them with the stand-in. In parallel, approve
+   checks, Rust tests, clippy, and formatting. It runs the `release-real` test
+   profile with the pinned module and the full workspace with the stand-in. In parallel, approve
    `release-updater-signing` for the updater-key probe and `release-publish` for
    the Worker OIDC probe. Platform builds wait for both probes to pass.
 3. **Candidate preparation** verifies the source version and binds the source

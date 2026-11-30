@@ -946,7 +946,7 @@ fn module_audit(rule: &str, lines: &[u32], claimed_count: usize) -> (AuditReport
 }
 
 #[test]
-fn submission_ignores_a_module_count() {
+fn standin_submission_ignores_a_module_count() {
     // A covert channel from module to network
     let observations = module_observations("standin.rule", &[2, 8], 999).unwrap();
     assert_eq!(observations.len(), 1);
@@ -1007,7 +1007,7 @@ fn standin_submission_uses_the_canonical_check_for_the_rule() {
 }
 
 #[test]
-fn submission_counts_a_repeated_finding_once() {
+fn standin_submission_counts_a_repeated_finding_once() {
     // A covert channel from module to network
     let observations = module_observations("standin.rule", &[2, 2, 2], 3).unwrap();
     assert_eq!(observations.len(), 1);
@@ -1015,7 +1015,7 @@ fn submission_counts_a_repeated_finding_once() {
 }
 
 #[test]
-fn submission_counts_distinct_same_line_findings() {
+fn standin_submission_counts_distinct_same_line_findings() {
     // Merging distinct same-line findings undercounts what the service grades.
     let (mut wire, mut audit) = module_audit("standin.rule", &[1, 1, 1], 3);
     for ((wire, native), dependency) in wire

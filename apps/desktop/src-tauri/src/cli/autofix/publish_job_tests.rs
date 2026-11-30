@@ -207,7 +207,7 @@ fn changed_paths_names_every_edited_and_added_file() {
 }
 
 #[test]
-fn the_write_set_comes_from_the_binary_and_never_admits_workflows() {
+fn standin_the_write_set_comes_from_the_binary_and_never_admits_workflows() {
     // An artifact can expand the module write set or permit a workflow edit.
     let (repo, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
     let allowed = allowed_write_set(
@@ -661,7 +661,7 @@ fn fixture_tree(root: &std::path::Path) -> String {
 }
 
 #[tokio::test]
-async fn an_inactive_account_opens_nothing_and_exits_zero() {
+async fn standin_an_inactive_account_opens_nothing_and_exits_zero() {
     // An inactive publish claim can touch the checkout or request another endpoint.
     let (repo_dir, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
     let workspace = tempfile::tempdir().unwrap();
@@ -721,7 +721,7 @@ async fn a_suspended_subscription_still_fails_the_publish_claim() {
 }
 
 #[tokio::test]
-async fn a_publish_token_refused_as_inactive_pushes_nothing_and_exits_zero() {
+async fn standin_a_publish_token_refused_as_inactive_pushes_nothing_and_exits_zero() {
     // A refused publish token can still cause a push or submit a result.
     let (repo_dir, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
     let workspace = tempfile::tempdir().unwrap();
@@ -840,7 +840,7 @@ async fn missing_export_rejects_the_brief_without_requesting_an_issue_token() {
 }
 
 #[tokio::test]
-async fn an_issue_token_refused_as_inactive_opens_no_issue_and_exits_zero() {
+async fn standin_an_issue_token_refused_as_inactive_opens_no_issue_and_exits_zero() {
     let (repo_dir, workspace, artifact_dir, claim) = brief_publish_fixture();
     let passphrase = "fixture passphrase";
     let connection = crate::connected_export::encrypt_site_connection(
@@ -924,7 +924,7 @@ async fn a_result_refused_as_inactive_keeps_the_jobs_own_summary() {
 }
 
 #[test]
-fn names_the_branch_and_pull_request_from_a_module_template() {
+fn standin_names_the_branch_and_pull_request_from_a_module_template() {
     // Publishing can use fallback text even when the module supplies template metadata.
     let job = fixture_claimed(&"0".repeat(40));
     let catalog = template_plan::catalog().unwrap();
@@ -936,7 +936,7 @@ fn names_the_branch_and_pull_request_from_a_module_template() {
 }
 
 #[test]
-fn commits_a_regenerated_module_patch_as_the_claimed_bot() {
+fn standin_commits_a_regenerated_module_patch_as_the_claimed_bot() {
     // Publishing can commit artifact content or use the checkout owner as the author.
     let (repo_dir, head) =
         init_test_repo(&[("vercel.json", "{\n  \"cleanUrls\": true\n}\n")]).unwrap();
@@ -980,7 +980,7 @@ fn commits_a_regenerated_module_patch_as_the_claimed_bot() {
 }
 
 #[tokio::test]
-async fn rejects_the_wrong_regenerated_tree_before_requesting_a_publish_token() {
+async fn standin_rejects_the_wrong_regenerated_tree_before_requesting_a_publish_token() {
     let (root, head) = init_test_repo(&[("vercel.json", "{}\n")]).unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let artifact = workspace.path().join("candidate");

@@ -64,7 +64,9 @@ When the version input is omitted, the installer uses the version in the CLI cra
 The gate builds its scan candidate in memory.
 
 Release preflight and platform builds fetch the module pinned by `/engine.lock` with
-`pnpm engine:fetch`. The build checks `--version` without signing credentials. The separate
+`pnpm engine:fetch`. Preflight runs nextest's `release-real` profile with the pinned module,
+excluding `standin_` tests. It then runs the full workspace with the stand-in and the `ci`
+profile. The build checks `--version` without signing credentials. The separate
 platform signing job verifies the artifact digest and signs and packages the binaries without
 executing them. One workflow concurrency group serializes releases across all tags. The tag
 verification environment runs without review, and the four signing and publishing environments
@@ -95,6 +97,8 @@ publishing.
 - Windows release verification requires trusted embedded Authenticode and matches the signer
   subject and Public Trust profile EKU before execution:
   `/tools/scripts/lib/guardrail-release-pipeline-rules.mjs`.
+- The release preflight test steps use the pinned-module filter and the full stand-in replay:
+  `/tools/scripts/lib/guardrail-nextest-profile-rules.mjs`.
 - `CODEOWNERS` covers every release, dependency, network, and privacy boundary:
   `/tools/scripts/lib/guardrail-codeowners-rules.mjs`.
 - The installers stay valid shell and pass their tests: `pnpm installer:check`.

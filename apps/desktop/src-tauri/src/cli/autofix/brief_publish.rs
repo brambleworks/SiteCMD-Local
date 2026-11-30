@@ -358,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn brief_refuses_a_different_file_for_the_claimed_identity() {
+    fn standin_brief_refuses_a_different_file_for_the_claimed_identity() {
         let (repo, mut brief, _) = fixture();
         let other = "app/api/other/fixture-findings.txt";
         std::fs::create_dir_all(repo.path().join("app/api/other")).unwrap();
@@ -405,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_a_brief_the_checkout_confirms_and_renders_the_issue() {
+    fn standin_accepts_a_brief_the_checkout_confirms_and_renders_the_issue() {
         // A rendered issue can disclose the source line or point to the wrong location.
         let (repo, brief, head) = fixture();
         let mut handed = HandedLines::default();
@@ -469,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_rule_that_the_checkout_does_not_report() {
+    fn standin_rejects_a_rule_that_the_checkout_does_not_report() {
         // A brief can refer to a rule absent from the fresh audit.
         let (repo, mut brief, _) = fixture();
         brief.findings[0].check_id = "code_scan.unknown-fixture-rule".into();
@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_legacy_source_fields_and_a_finding_removed_from_the_checkout() {
+    fn standin_rejects_legacy_source_fields_and_a_finding_removed_from_the_checkout() {
         // A stale brief can carry old findings or untrusted source fields.
         let (repo, brief, _) = fixture();
         let mut legacy = serde_json::to_value(&brief).unwrap();
@@ -505,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_path_outside_the_tree_and_a_line_the_audit_did_not_report() {
+    fn standin_rejects_a_path_outside_the_tree_and_a_line_the_audit_did_not_report() {
         // A brief can point outside the checkout or at an unverified line.
         let (repo, mut brief, _) = fixture();
         brief.findings[0].locations[0].path = "../etc/passwd".into();
@@ -551,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn verifies_each_location_in_a_synthetic_repeat_finding() {
+    fn standin_verifies_each_location_in_a_synthetic_repeat_finding() {
         // A shared finding identity can leave only the first location verified.
         let source = "First fixture finding\nSecond fixture finding\n";
         let (repo, _) = init_test_repo(&[

@@ -76,7 +76,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `cache_for_a_different_page_on_the_same_origin_requires_a_scan`, and
   `cache_without_a_requested_url_requires_a_scan` in `check.rs` pin the cache contract.
 - Autofix brief publication checks the audited location against the project fingerprint key:
-  `brief_refuses_a_different_file_for_the_claimed_identity` in `autofix/brief_publish.rs` and
+  `standin_brief_refuses_a_different_file_for_the_claimed_identity` in `autofix/brief_publish.rs` and
   `missing_export_rejects_the_brief_without_requesting_an_issue_token` in
   `autofix/publish_job_tests.rs`.
 - Autofix reports structured outcomes to Connect and keeps diagnostics in the caller's logs:

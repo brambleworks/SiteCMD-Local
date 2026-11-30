@@ -110,7 +110,7 @@ mod tests {
     use super::*;
     use sitecmd_protocol::sync::ProjectFingerprintKey;
 
-    fn fixture_repo() -> tempfile::TempDir {
+    fn standin_fixture_repo() -> tempfile::TempDir {
         let temp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(temp.path().join("app/api/signin")).unwrap();
         std::fs::write(
@@ -128,9 +128,9 @@ mod tests {
     }
 
     #[test]
-    fn matches_a_job_finding_by_its_keyed_location_hash() {
+    fn standin_matches_a_job_finding_by_its_keyed_location_hash() {
         // A finding can match the wrong key or copy a source line into its artifact.
-        let temp = fixture_repo();
+        let temp = standin_fixture_repo();
         let key = ProjectFingerprintKey::from_bytes([7_u8; 32]);
         let identity = key.location_hash("standin.rule", "app/api/signin/fixture-findings.txt");
         let matches = locate_findings(
@@ -163,9 +163,9 @@ mod tests {
     }
 
     #[test]
-    fn lists_a_module_finding_with_its_keyed_identity() {
+    fn standin_lists_a_module_finding_with_its_keyed_identity() {
         // Locate can omit the keyed identity needed to request a finding.
-        let temp = fixture_repo();
+        let temp = standin_fixture_repo();
         let key = ProjectFingerprintKey::from_bytes([7_u8; 32]);
         let rows = identities(temp.path(), &key).unwrap();
         assert!(rows.iter().any(

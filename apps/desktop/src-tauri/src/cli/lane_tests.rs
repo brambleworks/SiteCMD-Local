@@ -330,7 +330,7 @@ async fn an_off_machine_redirect_at_the_hop_limit_is_refused() {
 }
 
 #[tokio::test]
-async fn local_fetch_uses_the_configured_deadline_above_the_client_default() {
+async fn standin_local_fetch_uses_the_configured_deadline_above_the_client_default() {
     // Bug: A local page that takes over 30 seconds fails even with a longer scan timeout.
     assert_local_fetch_deadline(|result| {
         assert_eq!(result.mode, "predeploy");
@@ -353,14 +353,17 @@ async fn hosted_dns_timeout_uses_hosted_copy() {
 }
 
 #[tokio::test]
-async fn local_scan_needs_no_sign_in() {
+async fn standin_local_scan_needs_no_sign_in() {
     // Bug: Scanning on loopback initializes a connected-service client or checks for a sign-in.
-    assert_local_scan_needs_no_sign_in("cli::lane::tests::local_scan_needs_no_sign_in", |result| {
-        assert_eq!(result.mode, "predeploy");
-        assert_eq!(result.issues.len(), 1);
-        assert_eq!(result.issues[0].check_id, "standin.rule");
-        assert_eq!(result.overall_score, 100);
-    })
+    assert_local_scan_needs_no_sign_in(
+        "cli::lane::tests::standin_local_scan_needs_no_sign_in",
+        |result| {
+            assert_eq!(result.mode, "predeploy");
+            assert_eq!(result.issues.len(), 1);
+            assert_eq!(result.issues[0].check_id, "standin.rule");
+            assert_eq!(result.overall_score, 100);
+        },
+    )
     .await;
 }
 
@@ -409,7 +412,7 @@ fn local_category_above_100_is_an_invalid_score() {
 }
 
 #[test]
-fn local_fix_points_must_match_actionable_findings_and_fit_score_headroom() {
+fn standin_local_fix_points_must_match_actionable_findings_and_fit_score_headroom() {
     // Bug: Extra point entries or gains exceeding 100 points can reach scan artifacts.
     let request = LocalSiteRequest {
         requested_url: "http://localhost/index.html".into(),

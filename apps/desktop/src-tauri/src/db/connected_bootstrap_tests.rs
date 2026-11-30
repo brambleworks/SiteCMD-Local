@@ -526,7 +526,7 @@ fn an_environment_is_required() {
 }
 
 #[test]
-fn connected_code_basis_comes_from_the_persisted_scan_checkout() {
+fn standin_connected_code_basis_comes_from_the_persisted_scan_checkout() {
     let (db, project_id) = seeded();
     let scope_key = format!("project:{project_id}");
     code_scan(
@@ -578,7 +578,7 @@ fn connected_code_basis_comes_from_the_persisted_scan_checkout() {
 }
 
 #[test]
-fn a_non_git_code_scan_still_emits_presence_with_an_explicit_unknown_basis() {
+fn standin_a_non_git_code_scan_still_emits_presence_with_an_explicit_unknown_basis() {
     let (db, project_id) = seeded();
     let scope_key = format!("project:{project_id}");
     code_scan_with_commit(

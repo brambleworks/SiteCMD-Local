@@ -14,6 +14,7 @@ import { codeOwnerSafetyFailures } from "./lib/guardrail-codeowners-rules.mjs";
 import { documentationSafetyFailures } from "./lib/guardrail-doc-rules.mjs";
 import { emDashFailures } from "./lib/guardrail-em-dash-rules.mjs";
 import { emptyTestBodyFailures } from "./lib/guardrail-empty-test-body-rules.mjs";
+import { standinTestFailures } from "./lib/guardrail-standin-test-rules.mjs";
 import { publicationRecordFailures } from "./lib/guardrail-publication-record-rules.mjs";
 import { privateStorageSafetyFailures } from "./lib/guardrail-private-storage-rules.mjs";
 import { releaseArtifactSafetyFailures } from "./lib/guardrail-release-rules.mjs";
@@ -155,6 +156,7 @@ const RULE_ARGUMENTS = new Map([
   [documentationSafetyFailures, (io) => [io.read, io.exists, io.listFiles]],
   [emDashFailures, (io) => [io.read, io.exists, io.listFiles]],
   [emptyTestBodyFailures, (io) => [io.read, io.listFiles]],
+  [standinTestFailures, (io) => [io.read, io.listFiles]],
   [publicationRecordFailures, (io) => [io.read, io.exists, io.listFiles]],
   [privateStorageSafetyFailures, (io) => [io.read]],
   [releaseArtifactSafetyFailures, (io) => [io.read, io.exists, io.listFiles]],
@@ -210,6 +212,7 @@ export const rules = Object.freeze({
   documentationSafetyFailures,
   emDashFailures,
   emptyTestBodyFailures,
+  standinTestFailures,
   guardrailScriptLineBudgets,
   orderedBefore,
   overlayIo,

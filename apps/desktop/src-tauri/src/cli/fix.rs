@@ -350,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn prints_fix_text_for_a_synthetic_local_finding() {
+    fn standin_prints_fix_text_for_a_synthetic_local_finding() {
         // The local fix command can discard the module's text or send the wrong finding context.
         let scan = super::FixScan::parse(r#"{
             "url":"http://localhost:8080/","mode":"predeploy","scanType":"health",
