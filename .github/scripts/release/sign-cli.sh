@@ -23,6 +23,8 @@ if [[ "$TARGET" == darwin-* ]]; then
   security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KC"
   security import "$CERT" -k "$KC" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KC" >/dev/null
+  # codesign finds an identity only in a keychain on the search list.
+  security list-keychains -d user -s "$KC"
   rm -f "$CERT"
   codesign --force --options runtime --timestamp --keychain "$KC" \
     --sign "$APPLE_SIGNING_IDENTITY" "$DIST/sitecmd"

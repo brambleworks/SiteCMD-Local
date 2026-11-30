@@ -97,6 +97,8 @@ publishing.
 - Windows release verification requires trusted embedded Authenticode and matches the signer
   subject and Public Trust profile EKU before execution:
   `/tools/scripts/lib/guardrail-release-pipeline-rules.mjs`.
+- The macOS signer puts its temporary keychain on the user search list before `codesign`, which
+  finds a signing identity only there: `/tools/scripts/release-workflow-scripts.test.mjs`.
 - The release preflight test steps use the pinned-module filter and the full stand-in replay:
   `/tools/scripts/lib/guardrail-nextest-profile-rules.mjs`.
 - `CODEOWNERS` covers every release, dependency, network, and privacy boundary:

@@ -35,6 +35,19 @@ describe("release workflow scripts", () => {
     expect(read(`${SCRIPT_DIR}/sign-cli.sh`)).not.toMatch(/--version|cargo build/);
   });
 
+  // Bug: v2.1.0's macOS signing failed with "no identity found". codesign
+  // finds an identity only in a keychain on the search list, and #92 dropped
+  // the list-keychains line the v2.0.0 scripts ran.
+  it("puts the signing keychain on the search list before codesign looks for the identity", () => {
+    const script = read(`${SCRIPT_DIR}/sign-cli.sh`);
+    const listed = script.indexOf('security list-keychains -d user -s "$KC"');
+    const imported = script.indexOf('security import "$CERT" -k "$KC"');
+    const signed = script.indexOf("codesign --force");
+    expect(imported).toBeGreaterThan(-1);
+    expect(listed).toBeGreaterThan(imported);
+    expect(signed).toBeGreaterThan(listed);
+  });
+
   it("matches the Azure probe after leaf renewal by using the same signer identity check in both jobs", () => {
     const workflow = read(".github/workflows/release.yml");
     const probe = workflow
