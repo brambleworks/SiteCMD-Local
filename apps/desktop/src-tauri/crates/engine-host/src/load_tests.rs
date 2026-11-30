@@ -13,6 +13,7 @@ pub(crate) struct Fixture<'a> {
     pub(crate) extra_info_field: bool,
     pub(crate) declarations: &'a str,
     pub(crate) worker: &'a str,
+    pub(crate) free: &'a str,
     pub(crate) alloc: u32,
     pub(crate) begin: &'a str,
     pub(crate) local: &'a str,
@@ -25,6 +26,7 @@ impl Default for Fixture<'_> {
             extra_info_field: false,
             declarations: "",
             worker: "unreachable",
+            free: "",
             alloc: 1024,
             begin: "i32.const 512",
             local: "unreachable",
@@ -57,6 +59,7 @@ impl Fixture<'_> {
         let Self {
             declarations,
             worker,
+            free,
             alloc,
             begin,
             local,
@@ -73,7 +76,7 @@ impl Fixture<'_> {
                 (func (export "engine_info") (result i32) i32.const 16)
                 (func (export "engine_analyze_files") (param i32 i32) (result i32) {worker})
                 (func (export "engine_alloc") (param i32) (result i32) i32.const {alloc})
-                (func (export "engine_free") (param i32 i32))
+                (func (export "engine_free") (param i32 i32) {free})
                 (func (export "session_begin") (param i32 i32) (result i32) {begin})
                 (func (export "session_continue") (param i32 i32) (result i32) i32.const 512)
                 (func (export "local_site_evaluate") (param i32 i32) (result i32) {local})

@@ -328,7 +328,7 @@ fn audit_page(mut pages: AuditReportPages) -> *const u8 {
             }
             frame
         }
-        Err(code) => error(code),
+        Err(failure) => done(Done::AuditFailed(failure)),
     }
 }
 

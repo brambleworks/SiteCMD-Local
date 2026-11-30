@@ -52,6 +52,7 @@ access, and the Web Scan vocabulary.
    error.
 3. `audit/audit_session.rs` begins an `Audit` task and loops: each want is answered through
    `ProjectIo`, and `AnalyzeFiles` wants go to the module's per-file workers, until `Done`.
+   An oversized single-file worker answer returns a scan error with the file's coverage entry.
 4. `audit/session_host/report.rs` checks the report against the module's rule inventory and builds the
    `CodeScanReport`, resolving coverage refusals to project-relative paths. JSON lists affected
    paths and refusal reasons, and the other report formats summarize the reasons. Formats and

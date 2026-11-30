@@ -6,6 +6,7 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
+use sitecmd_protocol::code_scan::{CodeScanCoverageEntry, CodeScanError};
 use sitecmd_protocol::engine_abi::{EngineInfo, LocalSiteAnswer, LocalSiteRequest};
 use wasmtime::{Engine as WasmtimeEngine, Module};
 
@@ -16,6 +17,7 @@ use crate::workers::worker_count;
 pub const MODULE_MEMORY_LIMIT: usize = 1 << 30;
 pub const MODULE_TABLE_ELEMENT_LIMIT: usize = 1 << 16;
 pub const LOCAL_SITE_DEADLINE: Duration = Duration::from_secs(30);
+pub(crate) const AUDIT_PAGING_DEADLINE: Duration = Duration::from_secs(60);
 
 // A single clock advances all stores without sharing their cancellation state.
 const EPOCH_INTERVAL: Duration = Duration::from_millis(25);
@@ -32,6 +34,8 @@ pub enum EngineError {
     Interrupted,
     TimedOut,
     InvalidWorkerCount,
+    AnswerTooLarge,
+    FileAnalysisTooLarge(CodeScanCoverageEntry),
     Malformed(String),
 }
 
@@ -57,6 +61,10 @@ impl fmt::Display for EngineError {
             Self::TimedOut => f.write_str("Engine execution timed out"),
             Self::InvalidWorkerCount => {
                 f.write_str("SITECMD_ENGINE_WORKERS must be a whole number.")
+            }
+            Self::AnswerTooLarge => f.write_str("Engine answer exceeds the module answer limit"),
+            Self::FileAnalysisTooLarge(entry) => {
+                fmt::Display::fmt(&CodeScanError::FileAnalysisTooLarge(entry.clone()), f)
             }
             Self::Malformed(reason) => write!(f, "Invalid engine module or message: {reason}"),
         }

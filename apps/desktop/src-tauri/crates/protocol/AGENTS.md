@@ -44,8 +44,8 @@ This is a library. Callers use `engine_abi::{encode_request, decode_answer}` and
 The host and the module exchange framed JSON messages defined in `src/engine_abi/`. A request
 carries a task; the module replies with a `Step` of wants, an audit report page, or a `Done` result.
 Each audit page is at most 32 MiB including its frame prefix. An empty continuation pulls the next
-page. The last page carries report metadata and final counts. The module reports
-its `abi_version` in `engine_info`, and the host refuses any version but `ENGINE_ABI_VERSION`.
+page. The last page carries report metadata and final counts. An item or metadata too large for
+a page ends the audit with a size diagnostic. The module reports its `abi_version` in `engine_info`, and the host refuses any version but `ENGINE_ABI_VERSION`.
 
 Connected submissions are built from `src/sync/` types. Wire identifiers validate on
 construction and on deserialization, so an invalid value cannot be built or decoded. Code

@@ -4,7 +4,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -17,7 +17,9 @@ use wasmtime::{
     Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline,
 };
 
-use crate::load::{EngineError, MODULE_MEMORY_LIMIT, MODULE_TABLE_ELEMENT_LIMIT};
+use crate::load::{
+    EngineError, AUDIT_PAGING_DEADLINE, MODULE_MEMORY_LIMIT, MODULE_TABLE_ELEMENT_LIMIT,
+};
 use crate::workers::{self, AnalysisFile};
 
 /// Maximum JSON answer size in bytes, checked before parsing.
@@ -289,21 +291,47 @@ impl Guest {
         export: &str,
         request: &T,
         region: &[u8],
-    ) -> Result<Step, EngineError> {
+        remaining_bytes: Option<usize>,
+    ) -> Result<(Step, usize), EngineError> {
         self.request_with_parser(export, request, region, |json| {
+            let frame_bytes = json.len() + 4;
+            if remaining_bytes.is_some_and(|bytes| frame_bytes > bytes) {
+                return Err(EngineError::malformed(
+                    "audit report exceeds the total page byte limit",
+                ));
+            }
             let step = parse_answer(json)?;
-            if matches!(step, Step::AuditPage { .. })
-                && json.len() > MAX_AUDIT_REPORT_FRAME_BYTES - 4
+            if matches!(step, Step::AuditPage { .. }) && frame_bytes > MAX_AUDIT_REPORT_FRAME_BYTES
             {
                 return Err(EngineError::malformed(
                     "audit report page exceeds the frame limit",
                 ));
             }
-            Ok(step)
+            Ok((step, frame_bytes))
         })
     }
 
-    fn assemble_audit(&mut self, mut page: AuditPage) -> Result<Step, EngineError> {
+    fn assemble_audit(
+        &mut self,
+        page: AuditPage,
+        frame_bytes: usize,
+        limits: PageLimits,
+    ) -> Result<Step, EngineError> {
+        let previous = self.store.data().deadline;
+        let deadline = Instant::now() + limits.timeout;
+        self.store.data_mut().deadline =
+            Some(previous.map_or(deadline, |existing| existing.min(deadline)));
+        let result = self.read_audit_pages(page, frame_bytes, limits.bytes);
+        self.store.data_mut().deadline = previous;
+        result
+    }
+
+    fn read_audit_pages(
+        &mut self,
+        mut page: AuditPage,
+        mut frame_bytes: usize,
+        mut remaining_bytes: usize,
+    ) -> Result<Step, EngineError> {
         let mut issues = Vec::new();
         let mut coverage = Vec::new();
         let mut expected = 0;
@@ -311,6 +339,10 @@ impl Guest {
             answers: Vec::new(),
         };
         loop {
+            self.store.data().check()?;
+            remaining_bytes = remaining_bytes.checked_sub(frame_bytes).ok_or_else(|| {
+                EngineError::malformed("audit report exceeds the total page byte limit")
+            })?;
             if page.index != expected {
                 return Err(EngineError::Malformed(format!(
                     "expected audit report page {expected}, received {}",
@@ -349,20 +381,26 @@ impl Guest {
                 }
             }
             expected += 1;
-            let step =
-                self.step("session_continue", &request, &[])
-                    .map_err(|error| match error {
-                        EngineError::Interrupted | EngineError::TimedOut => error,
-                        _ => EngineError::Malformed(format!(
-                            "could not read audit report page {expected}: {error}"
-                        )),
-                    })?;
-            let Step::AuditPage { audit_page } = step else {
-                return Err(EngineError::malformed(
-                    "audit report pages ended without a final page",
-                ));
-            };
-            page = audit_page;
+            let (step, bytes) = self
+                .step("session_continue", &request, &[], Some(remaining_bytes))
+                .map_err(|error| match error {
+                    EngineError::Interrupted | EngineError::TimedOut => error,
+                    _ => EngineError::Malformed(format!(
+                        "could not read audit report page {expected}: {error}"
+                    )),
+                })?;
+            match step {
+                Step::AuditPage { audit_page } => page = audit_page,
+                Step::Done {
+                    done: Done::AuditFailed(_),
+                } => return Ok(step),
+                _ => {
+                    return Err(EngineError::malformed(
+                        "audit report pages ended without a final page",
+                    ))
+                }
+            }
+            frame_bytes = bytes;
         }
     }
 
@@ -384,23 +422,22 @@ impl Guest {
             let len = json_len
                 .checked_add(4)
                 .ok_or_else(|| EngineError::malformed("invalid answer length"))?;
-            if json_len as usize > MODULE_ANSWER_LIMIT {
-                return Err(EngineError::malformed(
-                    "answer exceeds the module answer limit",
-                ));
-            }
             let frame = tail
                 .get(..len as usize)
                 .ok_or_else(|| EngineError::malformed("answer exceeds engine memory"))?;
-            let json =
-                decode_answer(frame).map_err(|_| EngineError::malformed("invalid answer frame"))?;
-            let answer = if let Ok(error) = serde_json::from_slice::<ErrorAnswer>(json) {
-                Err(EngineError::Malformed(format!(
-                    "engine returned {:?}",
-                    error.error
-                )))
+            let answer = if json_len as usize > MODULE_ANSWER_LIMIT {
+                Err(EngineError::AnswerTooLarge)
             } else {
-                parse(json)
+                let json = decode_answer(frame)
+                    .map_err(|_| EngineError::malformed("invalid answer frame"))?;
+                if let Ok(error) = serde_json::from_slice::<ErrorAnswer>(json) {
+                    Err(EngineError::Malformed(format!(
+                        "engine returned {:?}",
+                        error.error
+                    )))
+                } else {
+                    parse(json)
+                }
             };
             (len, answer)
         };
@@ -430,10 +467,17 @@ fn signal_loop_entry(mut store: wasmtime::StoreContextMut<'_, Execution>) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PageLimits {
+    bytes: usize,
+    timeout: Duration,
+}
+
 pub struct ModuleSession {
     guest: Option<Guest>,
     module: Module,
     worker_count: usize,
+    page_limits: PageLimits,
 }
 
 impl fmt::Debug for ModuleSession {
@@ -451,6 +495,10 @@ impl ModuleSession {
             guest: Some(guest),
             module,
             worker_count,
+            page_limits: PageLimits {
+                bytes: MODULE_MEMORY_LIMIT,
+                timeout: AUDIT_PAGING_DEADLINE,
+            },
         }
     }
 
@@ -553,8 +601,11 @@ impl ModuleSession {
             .guest
             .take()
             .ok_or_else(|| EngineError::malformed("engine session is closed"))?;
-        let step = match guest.step(export, request, region)? {
-            Step::AuditPage { audit_page } => guest.assemble_audit(audit_page)?,
+        let (step, frame_bytes) = guest.step(export, request, region, None)?;
+        let step = match step {
+            Step::AuditPage { audit_page } => {
+                guest.assemble_audit(audit_page, frame_bytes, self.page_limits)?
+            }
             step => step,
         };
         self.guest = Some(guest);

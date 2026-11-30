@@ -75,9 +75,7 @@ fn an_answer_one_byte_over_the_limit_is_refused_before_parsing() {
     // Bug: an answer larger than the limit is parsed and multiplies host memory.
     assert_eq!(
         answer_with_json_len(MODULE_ANSWER_LIMIT + 1),
-        Err(EngineError::malformed(
-            "answer exceeds the module answer limit"
-        ))
+        Err(EngineError::AnswerTooLarge)
     );
 }
 
@@ -198,7 +196,7 @@ fn multi_page_audit_assembles_the_same_issues_in_order_as_a_single_answer() {
 #[test]
 fn audit_page_over_its_frame_size_is_refused() {
     let frame = page(0, serde_json::json!({"issues": [issue(1)]}));
-    let error = report_session(&[frame], Some(32 << 20))
+    let error = report_session(&[frame], Some(MAX_AUDIT_REPORT_FRAME_BYTES - 3))
         .begin(&crate::load_tests::audit())
         .unwrap_err();
     assert!(
@@ -249,4 +247,105 @@ fn truncated_repeated_and_out_of_order_audit_pages_fail_the_scan() {
             .unwrap_err();
         assert!(error.to_string().contains(message), "{error}");
     }
+}
+
+#[test]
+fn an_audit_page_of_exactly_the_frame_limit_is_accepted() {
+    let frames = [
+        page(0, serde_json::json!({"issues": [issue(1)]})),
+        page(1, end(report(1, vec![]), 0)),
+    ];
+    let mut session = report_session(&frames, Some(MAX_AUDIT_REPORT_FRAME_BYTES - 4));
+    assert!(matches!(
+        session.begin(&crate::load_tests::audit()),
+        Ok(Step::Done { done: Done::Audit(report) }) if report.issues.len() == 1
+    ));
+}
+
+#[test]
+fn issues_after_coverage_fail_the_audit() {
+    let frames = [
+        page(
+            0,
+            serde_json::json!({"coverage": [{"path": "a", "reason": "unavailable"}]}),
+        ),
+        page(1, serde_json::json!({"issues": [issue(1)]})),
+        page(2, end(report(1, vec![]), 1)),
+    ];
+    assert_eq!(
+        report_session(&frames, None).begin(&crate::load_tests::audit()),
+        Err(EngineError::malformed(
+            "unexpected audit report page contents"
+        ))
+    );
+}
+
+#[test]
+fn empty_issues_or_coverage_pages_fail_the_audit() {
+    for data in [
+        serde_json::json!({"issues": []}),
+        serde_json::json!({"coverage": []}),
+    ] {
+        let frames = [page(0, data), page(1, end(report(0, vec![]), 0))];
+        assert_eq!(
+            report_session(&frames, None).begin(&crate::load_tests::audit()),
+            Err(EngineError::malformed(
+                "unexpected audit report page contents"
+            ))
+        );
+    }
+}
+
+#[test]
+fn audit_pages_cannot_exceed_the_total_report_budget() {
+    let frames = [
+        page(0, serde_json::json!({"issues": [issue(1)]})),
+        page(1, serde_json::json!({"issues": [issue(2)]})),
+        page(2, end(report(2, vec![]), 0)),
+    ];
+    let bytes = frames[..2]
+        .iter()
+        .map(|page| serde_json::to_vec(page).unwrap().len() + 4)
+        .sum::<usize>()
+        - 1;
+    let mut session = report_session(&frames, None);
+    session.page_limits.bytes = bytes;
+    let error = session.begin(&crate::load_tests::audit()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("audit report exceeds the total page byte limit"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_expired_page_sequence_fails_before_reading_more_pages() {
+    let frames = [
+        page(0, serde_json::json!({"issues": [issue(1)]})),
+        page(1, end(report(1, vec![]), 0)),
+    ];
+    let mut session = report_session(&frames, None);
+    session.page_limits.timeout = Duration::ZERO;
+    assert_eq!(
+        session.begin(&crate::load_tests::audit()),
+        Err(EngineError::TimedOut)
+    );
+}
+
+#[test]
+fn a_paging_failure_preserves_its_diagnostic_and_discards_prior_issues() {
+    let message = "The audit report item exceeds the page frame limit.";
+    let frames = [
+        page(0, serde_json::json!({"issues": [issue(1)]})),
+        serde_json::json!({"done": {"audit_failed": {"analysis_failed": message}}}),
+    ];
+    assert_eq!(
+        report_session(&frames, None).begin(&crate::load_tests::audit()),
+        Ok(Step::Done {
+            done: Done::AuditFailed(sitecmd_protocol::engine_abi::AuditFailure::AnalysisFailed(
+                message.into()
+            )),
+        })
+    );
 }

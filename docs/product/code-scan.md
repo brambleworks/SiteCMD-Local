@@ -23,7 +23,7 @@ the baseline before scanning the checkout.
 ## Incomplete coverage
 
 When Code Scan can't read part of the project, for example a file over its
-size budget or a git command it refused, the report says so. JSON output
+size limit or a Git index lookup that failed, the report says so. JSON output
 includes a `coverage` array with each affected project-relative path and the
 reason. The other formats show a warning with counts by reason.
 

@@ -148,6 +148,24 @@ pub(super) fn drive_session(
 pub(super) fn engine_error(error: EngineError) -> CodeScanError {
     match error {
         EngineError::Interrupted => CodeScanError::Cancelled,
+        EngineError::FileAnalysisTooLarge(entry) => CodeScanError::FileAnalysisTooLarge(entry),
         error => CodeScanError::Failed(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sitecmd_protocol::{code_scan::CodeScanCoverageEntry, engine_abi::Refusal};
+
+    #[test]
+    fn a_fatal_worker_answer_preserves_incomplete_coverage_in_the_scan_error() {
+        let entry = CodeScanCoverageEntry {
+            relative_path: "src/large.ts".into(),
+            reason: Refusal::TooLarge,
+        };
+        let error = engine_error(EngineError::FileAnalysisTooLarge(entry.clone()));
+        assert!(error.to_string().contains("incomplete coverage"));
+        assert!(matches!(error, CodeScanError::FileAnalysisTooLarge(actual) if actual == entry));
     }
 }

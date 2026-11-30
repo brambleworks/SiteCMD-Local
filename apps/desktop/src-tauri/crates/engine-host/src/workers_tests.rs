@@ -138,6 +138,133 @@ fn a_worker_trap_fails_the_audit() {
     assert!(!interrupt.is_triggered());
 }
 
+// The worker uses one byte per file and refuses to continue until an oversized answer is freed.
+fn size_limited_worker() -> Engine {
+    let results = ["z.ts", "a.ts", "bad.ts"].map(|path| FileAnalysisResult {
+        path: path.into(),
+        issues: Vec::new(),
+        summary: Default::default(),
+    });
+    let sizes = [
+        wat_answer(&serde_json::to_vec(&results[..2]).unwrap()),
+        wat_answer(&serde_json::to_vec(&results[..1]).unwrap()),
+        wat_answer(&serde_json::to_vec(&results[1..2]).unwrap()),
+        wat_answer(&serde_json::to_vec(&results[2..]).unwrap()),
+    ];
+    let [combined, first, second, single] = sizes;
+    let limit = crate::MODULE_ANSWER_LIMIT;
+    let answer_at = 8192;
+    let pages = (answer_at + limit + 5).div_ceil(64 * 1024) - 1;
+    Fixture {
+        declarations: &format!(
+            r#"(global $outstanding (mut i32) (i32.const 0))
+               (data (i32.const 2048) "{first}")
+               (data (i32.const 3072) "{second}")
+               (data (i32.const 4096) "{combined}")
+               (data (i32.const 6144) "{single}")"#,
+        ),
+        worker: &format!(
+            r#"(local $body i32)
+               (local $last i32)
+               (local $answer_len i32)
+               (if (global.get $outstanding) (then unreachable))
+               (local.set $body (i32.add (local.get 0) (i32.add (i32.const 4) (i32.load (local.get 0)))))
+               (local.set $last (i32.sub (i32.add (local.get 0) (local.get 1)) (i32.const 1)))
+               (if (i32.or (i32.ne (local.get $body) (local.get $last))
+                           (i32.eq (i32.load8_u (local.get $body)) (i32.const 120)))
+                 (then
+                   (if (i32.eq (memory.size) (i32.const 1))
+                     (then (drop (memory.grow (i32.const {pages})))))
+                   (global.set $outstanding (i32.const 1))
+                   (if (i32.eq (local.get $body) (local.get $last))
+                     (then
+                       (local.set $answer_len (i32.const {single_len}))
+                       (memory.copy (i32.const {answer_at}) (i32.const 6144) (local.get $answer_len)))
+                     (else
+                       (local.set $answer_len (i32.const {combined_len}))
+                       (memory.copy (i32.const {answer_at}) (i32.const 4096) (local.get $answer_len))))
+                   (memory.fill (i32.add (i32.const {answer_at}) (local.get $answer_len))
+                                (i32.const 32)
+                                (i32.sub (i32.const {frame_len}) (local.get $answer_len)))
+                   (i32.store (i32.const {answer_at}) (i32.const {limit_plus_one}))
+                   (return (i32.const {answer_at}))))
+               (if (result i32) (i32.eq (i32.load8_u (local.get $body)) (i32.const 122))
+                 (then (i32.const 2048))
+                 (else (i32.const 3072)))"#,
+            single_len = single.len() / 3,
+            combined_len = combined.len() / 3,
+            frame_len = limit + 5,
+            limit_plus_one = limit + 1,
+        ),
+        free: &format!(
+            "(if (i32.eq (local.get 0) (i32.const {answer_at}))
+               (then (global.set $outstanding (i32.const 0))))"
+        ),
+        ..Fixture::default()
+    }
+    .load()
+}
+
+fn analyze_fixture(
+    session: &mut ModuleSession,
+    names: &[&str],
+) -> Result<Vec<FileAnalysisResult>, EngineError> {
+    let files: Vec<_> = names
+        .iter()
+        .map(|path| FileAnalysisSource {
+            path: (*path).into(),
+            location: FileLocation::Listed(RelPath::parse(path).unwrap()),
+        })
+        .collect();
+    session.set_worker_count(1);
+    session.analyze_files(&files, &FileAnalysisContext::default(), |location| {
+        let FileLocation::Listed(path) = location else {
+            unreachable!()
+        };
+        Some(vec![if path.as_str() == "bad.ts" {
+            b'x'
+        } else {
+            path.as_str().as_bytes()[0]
+        }])
+    })
+}
+
+#[test]
+fn a_single_worker_splits_an_oversized_batch_and_keeps_file_order() {
+    let mut session = size_limited_worker().session(&Interrupt::new()).unwrap();
+    let results = analyze_fixture(&mut session, &["z.ts", "a.ts"]).unwrap();
+    assert_eq!(
+        results
+            .into_iter()
+            .map(|result| result.path)
+            .collect::<Vec<_>>(),
+        ["z.ts", "a.ts"]
+    );
+}
+
+#[test]
+fn one_oversized_file_answer_fails_with_its_incomplete_coverage_path() {
+    let mut session = size_limited_worker().session(&Interrupt::new()).unwrap();
+    let error = analyze_fixture(&mut session, &["bad.ts"]).unwrap_err();
+    assert_eq!(
+        error,
+        EngineError::FileAnalysisTooLarge(CodeScanCoverageEntry {
+            relative_path: "bad.ts".into(),
+            reason: Refusal::TooLarge,
+        })
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("bad.ts") && message.contains("analysis answer"),
+        "{message}"
+    );
+    assert!(message.contains("incomplete coverage"), "{message}");
+    assert_eq!(
+        session.begin(&crate::load_tests::audit()),
+        Err(EngineError::malformed("engine session is closed"))
+    );
+}
+
 #[test]
 fn interrupt_stops_every_worker() {
     // Bug: Epoch interruption can stop the session while worker stores keep running.
