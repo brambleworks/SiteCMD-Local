@@ -205,9 +205,7 @@ SiteCMD Engine Module License
 1. What it covers. The compiled SiteCMD engine module (local-engine.wasm)
    that ships inside SiteCMD CLI releases and on SiteCMD's releases host,
    in every version SiteCMD publishes under this license. It doesn't cover
-   the SiteCMD CLI's source, which is under the Apache License 2.0, or any
-   engine version SiteCMD published under the Apache License 2.0, which
-   stays under that license.
+   the SiteCMD CLI's source, which is under the Apache License 2.0.
 
 2. What you may do. Use the module free of charge to run SiteCMD's checks
    through the SiteCMD CLI or a build of the CLI's source; copy it as part of
