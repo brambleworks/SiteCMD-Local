@@ -163,5 +163,14 @@ export function releaseArtifactSafetyFailures(
     "release.yml must bake SITECMD_CONNECTED_ENDPOINT (https://connect.sitecmd.com) into the shipped CLI so connected commands can reach the service.",
   );
 
+  const unreleased = (read("CHANGELOG.md").split("## [Unreleased]\n")[1] ?? "").split("\n## ")[0];
+  check(
+    unreleased
+      .split("\n### ")
+      .slice(1)
+      .every((section) => !/\n\n(?=- )/.test(section.slice(section.indexOf("\n- ") + 1).trim())),
+    "CHANGELOG.md's Unreleased entries must be one tight list per heading; a blank line between entries makes a loose list the engine's release checks refuse.",
+  );
+
   return failures;
 }
