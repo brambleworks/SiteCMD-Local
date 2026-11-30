@@ -58,7 +58,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd autofix --help",
     args: ["autofix", "--help"],
-    sha256: "931abfa89f23d6f092b5f90dff2e32f707eddf965fdce13259afc68218e987ad",
+    sha256: "69168fe31a82000a2a241648d9a86dc1670bd4474c7c3a0d1369971f235ce13d",
   },
   {
     label: "sitecmd scan --help",
