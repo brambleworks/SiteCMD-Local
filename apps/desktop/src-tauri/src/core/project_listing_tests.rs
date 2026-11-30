@@ -11,6 +11,24 @@ fn paths(listing: &ProjectListing) -> Vec<&str> {
         .collect()
 }
 
+#[cfg(unix)]
+#[test]
+fn path_classification_refuses_absolute_symlink_targets() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    fs::write(root.join("target.txt"), "fixture").unwrap();
+    let absolute = root.join("CLAUDE.md");
+    let relative = root.join("AGENTS.md");
+    symlink(root.join("target.txt"), &absolute).unwrap();
+    symlink("target.txt", &relative).unwrap();
+    let listing = list_project(&root).unwrap();
+
+    assert_eq!(listing.kind(&absolute), Some(AuditPathKind::Symlink));
+    assert_eq!(listing.kind(&relative), Some(AuditPathKind::File));
+}
+
 #[test]
 fn host_file_order_prefers_the_project_root_then_lexical_paths() {
     let root = tempdir().unwrap();

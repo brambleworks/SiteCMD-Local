@@ -88,11 +88,7 @@ pub(super) fn open_project_subdir(root: &Dir, relative: &Path) -> io::Result<Dir
     parent.as_ref().unwrap_or(root).open_dir_nofollow(name)
 }
 
-pub(super) fn project_path_type(
-    root: &Dir,
-    canonical_root: &Path,
-    relative: &Path,
-) -> io::Result<AuditPathKind> {
+pub(super) fn project_path_type(root: &Dir, relative: &Path) -> io::Result<AuditPathKind> {
     let depth = match project_path(root, relative)? {
         ProjectPath::Entry(parent, name) => {
             let kind = metadata_kind(&parent.as_ref().unwrap_or(root).symlink_metadata(name)?);
@@ -103,15 +99,10 @@ pub(super) fn project_path_type(
         }
         ProjectPath::Symlink(depth) => depth,
     };
-    linked_path_type(root, canonical_root, relative, depth)
+    linked_path_type(root, relative, depth)
 }
 
-fn linked_path_type(
-    root: &Dir,
-    canonical_root: &Path,
-    relative: &Path,
-    depth: usize,
-) -> io::Result<AuditPathKind> {
+fn linked_path_type(root: &Dir, relative: &Path, depth: usize) -> io::Result<AuditPathKind> {
     let mut components = relative.components();
     let mut path: PathBuf = components.by_ref().take(depth).collect();
     let mut components = components.peekable();
@@ -119,19 +110,14 @@ fn linked_path_type(
     loop {
         if kind == AuditPathKind::Symlink {
             // Check the link target before looking up any remaining component.
-            let target = canonical_root.join(&path).canonicalize();
-            let Some(target) = target
-                .as_ref()
-                .ok()
-                .and_then(|target| target.strip_prefix(canonical_root).ok())
-            else {
+            let Ok(target) = root.canonicalize(&path) else {
                 return Ok(if components.peek().is_some() {
                     AuditPathKind::Unknown
                 } else {
                     AuditPathKind::Symlink
                 });
             };
-            path = target.to_owned();
+            path = target;
             kind = if path.as_os_str().is_empty() {
                 AuditPathKind::Directory
             } else {

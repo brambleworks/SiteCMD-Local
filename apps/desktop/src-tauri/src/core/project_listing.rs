@@ -106,7 +106,7 @@ impl ProjectListing {
     }
 
     pub(super) fn probe_path(&self, path: &RelPath) -> Option<AuditPathKind> {
-        project_path_type(&self.dir, &self.root, Path::new(path.as_str())).ok()
+        project_path_type(&self.dir, Path::new(path.as_str())).ok()
     }
 
     pub(super) fn audit_skipped_scopes(&self) -> SkippedScopes {
@@ -191,7 +191,7 @@ impl OmittedPaths for ProjectListing {
     fn kind(&self, path: &Path) -> Option<AuditPathKind> {
         let relative = path.strip_prefix(&self.root).ok()?;
         self.is_omitted(path)
-            .then(|| project_path_type(&self.dir, &self.root, relative).ok())
+            .then(|| project_path_type(&self.dir, relative).ok())
             .flatten()
     }
 

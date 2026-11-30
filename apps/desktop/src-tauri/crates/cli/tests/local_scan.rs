@@ -106,6 +106,57 @@ fn check_install_uses_the_configured_hook_directory() {
 
 #[cfg(unix)]
 #[test]
+fn shared_pre_push_hook_skips_repositories_without_sitecmd() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let config = isolated_git_config(root);
+    let hooks = root.join("shared-hooks");
+    std::fs::write(
+        &config,
+        format!("[core]\n\thooksPath = {}\n", hooks.display()),
+    )
+    .unwrap();
+    let configured = root.join("configured");
+    let unrelated = root.join("unrelated");
+    for repository in [&configured, &unrelated] {
+        std::fs::create_dir(repository).unwrap();
+        assert!(isolated_git(Command::new("git"), &config)
+            .args(["init", "-q"])
+            .current_dir(repository)
+            .status()
+            .unwrap()
+            .success());
+    }
+    std::fs::create_dir(configured.join(".sitecmd")).unwrap();
+    let binary = root.join("sitecmd");
+    std::fs::write(
+        &binary,
+        "#!/bin/sh\n[ \"$*\" = 'check --strict' ] || exit 99\nexit 42\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let output = isolated_git(cli(&configured), &config)
+        .args(["check", "--install", "--strict"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    let run_hook = |repository| {
+        Command::new(hooks.join("pre-push"))
+            .current_dir(repository)
+            .env("PATH", root)
+            .status()
+            .unwrap()
+            .code()
+    };
+    assert_eq!(run_hook(&configured), Some(42));
+    assert_eq!(run_hook(&unrelated), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
 fn check_install_works_with_git_without_path_format_support() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -243,6 +294,37 @@ fn strict_check_uses_and_preserves_a_hosted_artifact() {
 
 fn is_actionable(issue: &Value) -> bool {
     matches!(issue["status"].as_str(), Some("fail" | "warn"))
+}
+
+#[test]
+fn strict_check_starts_a_baseline_after_scanning_a_different_page() {
+    let previous = with_local_page(serve_fixture, |url, directory| {
+        let config = directory.join(".sitecmd");
+        std::fs::create_dir(&config).unwrap();
+        let scan = cli(directory)
+            .args(["scan", "--url", &format!("{url}previous")])
+            .output()
+            .unwrap();
+        assert!(scan.status.success(), "{scan:?}");
+        std::fs::read(config.join("last-scan.json")).unwrap()
+    });
+
+    let output = with_local_page(serve_finding_fixture, |url, directory| {
+        let config = directory.join(".sitecmd");
+        std::fs::create_dir(&config).unwrap();
+        std::fs::write(config.join("last-scan.json"), &previous).unwrap();
+        std::fs::write(
+            config.join("config.json"),
+            format!(r#"{{"version":1,"url":"{url}","name":"Local site"}}"#),
+        )
+        .unwrap();
+        cli(directory).args(["check", "--strict"]).output().unwrap()
+    });
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("No previous scan"));
 }
 
 #[test]

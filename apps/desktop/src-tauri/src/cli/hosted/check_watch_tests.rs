@@ -447,6 +447,43 @@ async fn watch_stops_paging_before_history_older_than_the_oldest_pending_scan() 
 }
 
 #[tokio::test]
+async fn watch_stops_paging_for_an_unfinished_scan_older_than_one_day() {
+    let now = jiff::Timestamp::now();
+    let mut finished = scan("hs_new", "applied", Some(FINISHED));
+    finished["requested_at"] = json!(now.to_string());
+    let mut stale = scan("hs_stale", "unfinished", None);
+    let stale_at = now
+        .checked_sub(jiff::SignedDuration::from_hours(25))
+        .unwrap();
+    stale["requested_at"] = json!(stale_at.to_string());
+    let (origin, requests) = respond_in_sequence_with_headers(vec![
+        dated(site_page()),
+        page(json!([finished.clone(), stale.clone()]), None),
+        page(
+            json!([finished, stale]),
+            Some(&format!("{stale_at} hs_stale")),
+        ),
+        reply(json!({"code": "unverified_site"}), "403 Forbidden"),
+    ])
+    .await;
+    let result = super::super::watch::run_with(
+        &client(&origin),
+        &Url::parse(TARGET).unwrap(),
+        Duration::from_secs(7),
+        &FakeClock::default(),
+        Vec::new(),
+    )
+    .await;
+
+    assert_eq!(result, Err(HostedError::UnverifiedSite));
+    let requests = requests.await.unwrap();
+    assert_eq!(requests.len(), 4);
+    assert!(requests
+        .iter()
+        .all(|request| !request_line(request).contains("?cursor=")));
+}
+
+#[tokio::test]
 async fn watch_retries_transient_failures_with_retry_after() {
     // Bug: A temporary lookup or poll refusal stops watch or retries too soon.
     let limited = (

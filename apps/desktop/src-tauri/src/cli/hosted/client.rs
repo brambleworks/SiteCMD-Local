@@ -13,6 +13,8 @@ use super::{HostedError, HostedError::RequestFailed};
 use crate::connected_service::{ConnectedServiceClient, ConnectedServiceError, NO_BODY};
 use crate::core::scan_types::Severity;
 
+const UNFINISHED_WATCH_HORIZON: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
+
 #[derive(Deserialize)]
 struct Page<T, C = Identifier> {
     items: Vec<T>,
@@ -237,6 +239,7 @@ pub(super) async fn watch_poll(
     observe_date: &mut impl FnMut(Option<jiff::Timestamp>),
     cutoff: Option<jiff::Timestamp>,
 ) -> Result<ScanPoll, ReadError> {
+    let now = jiff::Timestamp::now();
     let mut finished = Vec::new();
     let mut newest = None;
     let mut oldest_pending = None;
@@ -251,10 +254,10 @@ pub(super) async fn watch_poll(
                 return Some(());
             }
             newest = Some(newest.map_or(requested_at, |at: jiff::Timestamp| at.max(requested_at)));
-            if matches!(
-                scan.state,
-                ScanState::Waiting | ScanState::Running | ScanState::Unfinished
-            ) {
+            if matches!(scan.state, ScanState::Waiting | ScanState::Running)
+                || (scan.state == ScanState::Unfinished
+                    && now.duration_since(requested_at) <= UNFINISHED_WATCH_HORIZON)
+            {
                 oldest_pending = Some(
                     oldest_pending.map_or(requested_at, |at: jiff::Timestamp| at.min(requested_at)),
                 );

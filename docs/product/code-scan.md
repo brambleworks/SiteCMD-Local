@@ -13,6 +13,13 @@ sitecmd audit . --format github --fail-on high
 sitecmd audit . --inspect-local-databases
 ```
 
+Relative `--output` paths are resolved beneath the working directory and fail if
+a parent is a symbolic link. Use an absolute path to write outside the working
+directory. Report paths must name a regular file or a new file.
+
+`--baseline` accepts a previous JSON audit report up to 64 MiB. The CLI validates
+the baseline before scanning the checkout.
+
 ## Incomplete coverage
 
 When Code Scan can't read part of the project, for example a file over its

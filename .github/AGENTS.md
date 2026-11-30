@@ -73,9 +73,10 @@ checks the signed archive and embedded pin before publication. The Windows verif
 the embedded Authenticode signer's subject and durable Azure profile EKU to the probe.
 [Azure certificate profile EKU](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management#certificate-profile-eku)
 
-The checkout-free publisher creates R2 objects conditionally and verifies the digest when an
-object already exists. It advances the release manifest with GitHub OIDC and creates the
-GitHub Release. The `publish-npm` job uses npm trusted publishing.
+The checkout-free publisher creates R2 objects conditionally. On an AWS CLI `PreconditionFailed`
+or `412` error it downloads the existing object and verifies its digest. It advances the release
+manifest with GitHub OIDC and creates the GitHub Release. The `publish-npm` job uses npm trusted
+publishing.
 
 ## Invariants
 

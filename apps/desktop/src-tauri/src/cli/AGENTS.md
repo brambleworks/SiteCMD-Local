@@ -43,10 +43,15 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   engine module evaluates it. Anything else takes the hosted lane, which needs a signed-in token
   and reads or requests a scan through the connected service. A full local scan outside JSON
   mode writes the .sitecmd artifacts.
-- **Audit.** `audit.rs` calls `crate::core::audit`, applies suppressions and baselines, renders
-  the chosen format, and reports whether `--fail-on` was crossed. Baselines use bounded reads.
-  Baseline reads and atomic report writes follow parent directory links and refuse a symbolic link
-  at the file name.
+- **Audit.** `audit.rs` validates an optional baseline before `crate::core::audit`, applies
+  suppressions, renders the chosen format, and reports whether `--fail-on` was crossed. Baseline
+  reads use the engine answer size limit. Baseline reads and absolute report paths may follow
+  parent directory links. Relative report paths stay below the working directory and refuse
+  linked parents. Both baseline reads and report writes refuse a linked file name.
+- **Check.** Installed pre-push hooks run when the work-tree root has a .sitecmd directory. Strict
+  local checks start a new baseline when a native artifact has no matching URL digest.
+- **Watch.** Hosted polling tracks waiting and running scans. An unfinished scan holds the
+  pagination cutoff for up to 24 hours from its request time.
 - **Connected and gate.** Connected submissions use the local store in `../db/`. `--dry-run`
   prints the exact serialized submission without sending it. `gate` sends a candidate built
   from the checkout audit and provenance in memory to grade against the site's baseline.
@@ -64,8 +69,9 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `artifact_writer_refuses_a_linked_config_directory` and
   `artifact_writer_replaces_the_link_without_changing_its_target` in `export/artifacts.rs`
   check linked writes.
-- Local checks reuse fresh caches for the normalized requested URL, including scans that were
-  redirected. The tests
+- Local checks reuse fresh caches keyed by the SHA-256 digest of the normalized requested URL,
+  including scans that were redirected. Caches with the old plaintext `requestedUrl` field
+  need a fresh scan. The tests
   `fresh_scan_cache_is_reused_for_the_requested_url_and_same_origin_redirect`,
   `cache_for_a_different_page_on_the_same_origin_requires_a_scan`, and
   `cache_without_a_requested_url_requires_a_scan` in `check.rs` pin the cache contract.

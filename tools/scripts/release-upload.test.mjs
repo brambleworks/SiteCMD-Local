@@ -16,10 +16,11 @@ import {
 const workflow = workflowFields(realRead(".github/workflows/release.yml"));
 const upload = workflowJobSteps(readJobs(workflow))
   .get("publish-release")
-  .find(
+  ?.find(
     (step) =>
       scalar(step.get("name")) === "Upload immutable release objects without executing them",
   );
+if (!upload) throw new Error("Release workflow is missing the immutable upload step.");
 const bytes = "verified archive contents";
 
 const aws = String.raw`#!/usr/bin/env bash
@@ -56,7 +57,7 @@ case "$1 $2" in
       echo 'Could not connect to the endpoint URL' >&2
       exit 254
     elif [[ -f "$REMOTE" ]]; then
-      echo 'An error occurred (PreconditionFailed) when calling the PutObject operation: Object exists' >&2
+      printf '%s' "$UPLOAD_ERROR" >&2
       exit 254
     fi
     cp "$body" "$REMOTE"
@@ -65,11 +66,26 @@ case "$1 $2" in
 esac
 `;
 
+const preconditionFailed =
+  "\nAn error occurred (PreconditionFailed) when calling the PutObject operation: At least one of the pre-conditions you specified did not hold.\n";
+const enhancedErrors = new Map([
+  [
+    "matching enhanced PreconditionFailed",
+    "\naws: [ERROR]: An error occurred (PreconditionFailed) when calling the PutObject operation: At least one of the pre-conditions you specified did not hold.\n",
+  ],
+  [
+    "matching enhanced numeric 412",
+    "\naws: [ERROR]: An error occurred (412) when calling the PutObject operation: Precondition Failed\n",
+  ],
+]);
+
 it.each([
   ["absent", null, 0, "put\n"],
   ["matching", bytes, 0, "put\nget\n"],
   ["different", "existing release bytes", 1, "put\nget\n"],
   ["transport", "existing release bytes", 254, "put\n"],
+  ["matching enhanced PreconditionFailed", bytes, 0, "put\nget\n"],
+  ["matching enhanced numeric 412", bytes, 0, "put\nget\n"],
 ])("publishes the %s release object without overwriting it", (scenario, initial, status, calls) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sitecmd-release-upload-"));
   try {
@@ -95,6 +111,7 @@ it.each([
         REMOTE: remote,
         CALLS: callLog,
         SCENARIO: scenario,
+        UPLOAD_ERROR: enhancedErrors.get(scenario) ?? preconditionFailed,
       },
       timeout: 10_000,
     });
