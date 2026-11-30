@@ -2994,7 +2994,7 @@ checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
 
 [[package]]
 name = "sitecmd-cli"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "env_logger",
  "serde_json",
@@ -3045,7 +3045,7 @@ dependencies = [
 
 [[package]]
 name = "sitecmd-runtime"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "aho-corasick",
  "apple-native-keyring-store",
