@@ -1,8 +1,9 @@
 use super::{
     code_issue_category, CodeIssue, CodeScanReport, CodeScanReportFormat, CodeScanReportView,
 };
-use sitecmd_protocol::engine_abi::EngineInfo;
+use sitecmd_protocol::engine_abi::{EngineInfo, Refusal};
 use sitecmd_protocol::vocab::Severity;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 pub fn format_report(
@@ -32,19 +33,11 @@ pub fn format_report(
             format_report_sarif(report, rules, env!("CARGO_PKG_VERSION"))
         }
     }?;
-    if report.skipped_scopes.rule_blocks_skipped.unwrap_or(0) == 0 {
+    let notes = coverage_notes(report);
+    if notes.is_empty() {
         return Ok(output);
     }
-    let note = format!(
-        "Rules analysis incomplete. Skipped rules constructs: {}.\n{}",
-        report.skipped_scopes.rule_blocks_skipped.unwrap_or(0),
-        report
-            .skipped_scopes
-            .rule_samples
-            .as_deref()
-            .unwrap_or_default()
-            .join("\n")
-    );
+    let note = notes.join("\n");
     match format {
         CodeScanReportFormat::Json => Ok(output),
         CodeScanReportFormat::Sarif => {
@@ -63,6 +56,49 @@ pub fn format_report(
         )),
         _ => Ok(format!("{output}\n{note}\n")),
     }
+}
+
+fn coverage_notes(report: &CodeScanReport) -> Vec<String> {
+    let mut notes = Vec::new();
+    if !report.coverage.is_empty() {
+        let mut counts = BTreeMap::new();
+        for entry in &report.coverage {
+            let reason = match entry.reason {
+                Refusal::NotListed => "file is outside the audit listing",
+                Refusal::TooLarge => "file exceeds the size limit",
+                Refusal::NotText => "file is not text",
+                Refusal::BudgetSpent => "read budget exhausted",
+                Refusal::AlreadyAnswered => "input was already requested",
+                Refusal::Unavailable => "required input was unavailable",
+            };
+            *counts.entry(reason).or_insert(0) += 1;
+        }
+        let reasons = counts
+            .into_iter()
+            .map(|(reason, count)| format!("{reason} ({count})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        notes.push(format!(
+            "Code Scan coverage incomplete. Affected inputs ({}): {reasons}.",
+            report.coverage.len()
+        ));
+    }
+    if let Some(count) = report
+        .skipped_scopes
+        .rule_blocks_skipped
+        .filter(|&count| count > 0)
+    {
+        notes.push(format!(
+            "Rules analysis incomplete. Skipped rules constructs: {count}.\n{}",
+            report
+                .skipped_scopes
+                .rule_samples
+                .as_deref()
+                .unwrap_or_default()
+                .join("\n")
+        ));
+    }
+    notes
 }
 
 fn sarif_level(severity: Severity) -> &'static str {
@@ -506,6 +542,7 @@ mod tests {
             medium_count: 0,
             low_count: 0,
             issues: Vec::new(),
+            coverage: Vec::new(),
             skipped_scopes: CodeScanSkippedScopes {
                 rule_blocks_skipped: skipped,
                 rule_samples: skipped.map(|_| vec![SAMPLE.into()]),

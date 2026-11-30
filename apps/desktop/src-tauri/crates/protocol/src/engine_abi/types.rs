@@ -578,6 +578,7 @@ pub struct SessionContinue {
 #[serde(untagged, deny_unknown_fields)]
 pub enum Step {
     Wants { wants: Vec<Want> },
+    AuditPage { audit_page: super::AuditPage },
     Done { done: Done },
 }
 

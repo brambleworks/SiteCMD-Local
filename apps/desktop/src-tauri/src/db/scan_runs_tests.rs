@@ -104,6 +104,7 @@ fn code_persistence_keeps_distinct_findings_at_the_same_location() {
         medium_count: 0,
         low_count: 2,
         issues: vec![issue("first-package"), issue("second-package")],
+        coverage: Vec::new(),
         skipped_scopes: Default::default(),
     };
     let scope = format!("project:{project_id}");

@@ -436,6 +436,7 @@ mod tests {
             medium_count: 0,
             low_count: 0,
             issues,
+            coverage: Vec::new(),
             skipped_scopes: CodeScanSkippedScopes::default(),
         }
     }

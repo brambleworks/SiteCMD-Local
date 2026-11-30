@@ -41,9 +41,12 @@ synthetic module with the same ABI that tests and CI use in place of the real on
 2. `load` checks the embedded `.wasm` against the build digest, deserializes the precompiled
    module, refuses any import, and reads `engine_info`. A module whose `abi_version` differs from
    `ENGINE_ABI_VERSION` fails with `EngineError::AbiMismatch`.
-3. A session sends a `SessionBegin` task. The module answers with `Step::Wants` or `Step::Done`.
+3. A session sends a `SessionBegin` task. The module answers with wants, audit report pages,
+   or a done result.
    The caller answers each want, usually through `wants::answer` with its own `HostIo`, and calls
-   `resume` until `Done`.
+   `resume` until `Done`. `ModuleSession` drains audit report pages internally, checking their
+   framed size, order and final counts before returning a complete `Done::Audit`. It also accepts the
+   single audit answer produced by the pinned module.
 4. `AnalyzeFiles` wants run through `ModuleSession::analyze_files`, which spreads the files over
    up to eight worker instances chosen by `SITECMD_ENGINE_WORKERS` or the available parallelism.
 5. Every store allows one memory up to `MODULE_MEMORY_LIMIT`, one table up to

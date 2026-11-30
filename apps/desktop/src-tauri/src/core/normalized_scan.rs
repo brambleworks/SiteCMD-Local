@@ -303,6 +303,7 @@ mod tests {
             medium_count: 0,
             low_count: 0,
             issues: vec![issue("src/a.ts", 10), issue("src/b.ts", 20)],
+            coverage: Vec::new(),
             skipped_scopes: CodeScanSkippedScopes::default(),
         };
 

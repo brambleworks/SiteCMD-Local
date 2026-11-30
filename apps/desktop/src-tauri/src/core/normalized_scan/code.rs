@@ -189,6 +189,7 @@ mod tests {
             medium_count: 0,
             low_count: 0,
             issues: vec![],
+            coverage: Vec::new(),
             skipped_scopes: Default::default(),
         };
         let batch = normalize_code_scan_with_inventory(

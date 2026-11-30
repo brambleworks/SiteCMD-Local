@@ -8,7 +8,7 @@ use std::cell::RefCell;
 
 use sitecmd_protocol::code_domain::CodeScanDomain;
 use sitecmd_protocol::engine_abi::{
-    guest::{alloc, answer, error, raw_answer, request, take},
+    guest::{alloc, answer, error, raw_answer, request, take, AuditReportPages},
     AnalyzeFilesRequest, Brief, CodeRuleInfo, Done, EngineInfo, ErrorCode, FixPlan, FixTextTarget,
     FixUnavailable, FixerInfo, LocalSiteAnswer, LocalSiteRequest, Patch, RelPath, SessionBegin,
     SessionContinue, Step, Task, Want, WantAnswer, ENGINE_ABI_VERSION,
@@ -27,6 +27,7 @@ const FIX_TEXT: &str = "Synthetic module guidance";
 
 enum Session {
     Audit(audit::PendingAudit),
+    AuditPages(AuditReportPages),
     Quote,
     Patch(RelPath),
 }
@@ -165,8 +166,18 @@ pub unsafe extern "C" fn session_begin(ptr: *mut u8, len: u32) -> *const u8 {
 pub unsafe extern "C" fn session_continue(ptr: *mut u8, len: u32) -> *const u8 {
     // SAFETY: The caller transfers the original request buffer.
     let frame = unsafe { take(ptr, len) };
+    let decoded = request::<SessionContinue>(&frame);
     let pending = SESSION.take();
-    let result = request::<SessionContinue>(&frame).and_then(|(input, region)| match pending {
+    if let Some(Session::AuditPages(pages)) = pending {
+        return match decoded {
+            Ok((input, region)) if input.answers.is_empty() && region.is_empty() => {
+                audit_page(pages)
+            }
+            Ok(_) => error(ErrorCode::InvalidRequest),
+            Err(code) => error(code),
+        };
+    }
+    let result = decoded.and_then(|(input, region)| match pending {
         Some(Session::Audit(pending)) => pending.finish(input.answers, region),
         Some(Session::Quote) => match input.answers.as_slice() {
             [WantAnswer::File { body }] => {
@@ -198,7 +209,7 @@ pub unsafe extern "C" fn session_continue(ptr: *mut u8, len: u32) -> *const u8 {
             }
             _ => Err(ErrorCode::InvalidRequest),
         },
-        None => Err(ErrorCode::InvalidRequest),
+        _ => Err(ErrorCode::InvalidRequest),
     });
     finish(result)
 }
@@ -298,7 +309,25 @@ pub unsafe extern "C" fn local_site_evaluate(ptr: *mut u8, len: u32) -> *const u
 
 fn finish(result: Result<Done, ErrorCode>) -> *const u8 {
     match result {
+        Ok(Done::Audit(report)) => {
+            let limit = option_env!("SITECMD_STANDIN_AUDIT_PAGE_ITEMS")
+                .and_then(|limit| limit.parse().ok())
+                .unwrap_or(usize::MAX);
+            audit_page(AuditReportPages::new(report).with_item_limit(limit))
+        }
         Ok(value) => done(value),
+        Err(code) => error(code),
+    }
+}
+
+fn audit_page(mut pages: AuditReportPages) -> *const u8 {
+    match pages.next_frame() {
+        Ok(frame) => {
+            if !pages.is_finished() {
+                SESSION.replace(Some(Session::AuditPages(pages)));
+            }
+            frame
+        }
         Err(code) => error(code),
     }
 }

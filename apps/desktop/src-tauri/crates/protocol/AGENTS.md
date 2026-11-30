@@ -42,7 +42,9 @@ This is a library. Callers use `engine_abi::{encode_request, decode_answer}` and
 ## How it works
 
 The host and the module exchange framed JSON messages defined in `src/engine_abi/`. A request
-carries a task; the module replies with a `Step` of wants or a `Done` result. The module reports
+carries a task; the module replies with a `Step` of wants, an audit report page, or a `Done` result.
+Each audit page is at most 32 MiB including its frame prefix. An empty continuation pulls the next
+page. The last page carries report metadata and final counts. The module reports
 its `abi_version` in `engine_info`, and the host refuses any version but `ENGINE_ABI_VERSION`.
 
 Connected submissions are built from `src/sync/` types. Wire identifiers validate on

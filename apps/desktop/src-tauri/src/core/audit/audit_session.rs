@@ -140,7 +140,7 @@ pub(super) fn drive_session(
             Step::Done {
                 done: Done::AuditFailed(error),
             } => return Err(scan_error(error)),
-            Step::Done { .. } => return Err(scan_error(AuditFailure::InvalidInput)),
+            _ => return Err(scan_error(AuditFailure::InvalidInput)),
         }
     }
 }

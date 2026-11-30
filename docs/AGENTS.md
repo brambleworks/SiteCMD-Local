@@ -25,8 +25,9 @@ and accepted decisions only.
 - `operations/releasing.md` and `operations/launch-smoke.md`: release environment setup,
   approval stops and artifact deadlines, isolated signing, and smoke runbooks.
   `operations/publication-checklist.md` is the historical record of the public cutover.
-- `product/code-scan.md`: the Code Scan reference: audit examples, how secrets are graded, the
-  rule listing's fields, the embedded engine command, and suppressions and fingerprints.
+- `product/code-scan.md`: the Code Scan reference: audit examples, incomplete coverage, how
+  secrets are graded, the rule listing's fields, the embedded engine command, and suppressions
+  and fingerprints.
 - `product/scanner-accuracy-log.md`: scanner accuracy notes.
 - `qa/native-tests.md`: how to run the Rust workspace tests.
 

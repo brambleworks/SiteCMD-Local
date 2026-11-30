@@ -9,9 +9,9 @@ use std::{
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sitecmd_protocol::engine_abi::{
-    decode_answer, encode_request, EngineInfo, ErrorAnswer, FileAnalysisContext,
-    FileAnalysisResult, FileAnalysisSource, FileLocation, SessionBegin, SessionContinue, Step,
-    WantAnswer, ENGINE_ABI_VERSION,
+    decode_answer, encode_request, AuditPage, AuditPageData, Done, EngineInfo, ErrorAnswer,
+    FileAnalysisContext, FileAnalysisResult, FileAnalysisSource, FileLocation, SessionBegin,
+    SessionContinue, Step, WantAnswer, ENGINE_ABI_VERSION, MAX_AUDIT_REPORT_FRAME_BYTES,
 };
 use wasmtime::{
     Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline,
@@ -238,6 +238,16 @@ impl Guest {
         request: &T,
         region: &[u8],
     ) -> Result<R, EngineError> {
+        self.request_with_parser(export, request, region, parse_answer)
+    }
+
+    fn request_with_parser<T: Serialize, R>(
+        &mut self,
+        export: &str,
+        request: &T,
+        region: &[u8],
+        parse: impl FnOnce(&[u8]) -> Result<R, EngineError>,
+    ) -> Result<R, EngineError> {
         self.store.data().check()?;
         let json = serde_json::to_vec(request)
             .map_err(|_| EngineError::malformed("could not encode the engine request"))?;
@@ -271,7 +281,89 @@ impl Guest {
         let answer = call
             .call(&mut self.store, (pointer, len))
             .map_err(|error| self.store.data().trap(error))?;
-        self.answer(answer, parse_answer)
+        self.answer(answer, parse)
+    }
+
+    fn step<T: Serialize>(
+        &mut self,
+        export: &str,
+        request: &T,
+        region: &[u8],
+    ) -> Result<Step, EngineError> {
+        self.request_with_parser(export, request, region, |json| {
+            let step = parse_answer(json)?;
+            if matches!(step, Step::AuditPage { .. })
+                && json.len() > MAX_AUDIT_REPORT_FRAME_BYTES - 4
+            {
+                return Err(EngineError::malformed(
+                    "audit report page exceeds the frame limit",
+                ));
+            }
+            Ok(step)
+        })
+    }
+
+    fn assemble_audit(&mut self, mut page: AuditPage) -> Result<Step, EngineError> {
+        let mut issues = Vec::new();
+        let mut coverage = Vec::new();
+        let mut expected = 0;
+        let request = SessionContinue {
+            answers: Vec::new(),
+        };
+        loop {
+            if page.index != expected {
+                return Err(EngineError::Malformed(format!(
+                    "expected audit report page {expected}, received {}",
+                    page.index
+                )));
+            }
+            match page.data {
+                AuditPageData::Issues(items) if !items.is_empty() && coverage.is_empty() => {
+                    issues.extend(items);
+                }
+                AuditPageData::Coverage(items) if !items.is_empty() => coverage.extend(items),
+                AuditPageData::End {
+                    mut report,
+                    coverage_count,
+                } => {
+                    if !report.issues.is_empty() || issues.len() != report.issue_count {
+                        return Err(EngineError::malformed(
+                            "audit report issue count does not match its pages",
+                        ));
+                    }
+                    if !report.coverage.is_empty() || coverage.len() != coverage_count {
+                        return Err(EngineError::malformed(
+                            "audit report coverage count does not match its pages",
+                        ));
+                    }
+                    report.issues = issues;
+                    report.coverage = coverage;
+                    return Ok(Step::Done {
+                        done: Done::Audit(report),
+                    });
+                }
+                _ => {
+                    return Err(EngineError::malformed(
+                        "unexpected audit report page contents",
+                    ))
+                }
+            }
+            expected += 1;
+            let step =
+                self.step("session_continue", &request, &[])
+                    .map_err(|error| match error {
+                        EngineError::Interrupted | EngineError::TimedOut => error,
+                        _ => EngineError::Malformed(format!(
+                            "could not read audit report page {expected}: {error}"
+                        )),
+                    })?;
+            let Step::AuditPage { audit_page } = step else {
+                return Err(EngineError::malformed(
+                    "audit report pages ended without a final page",
+                ));
+            };
+            page = audit_page;
+        }
     }
 
     fn answer<R>(
@@ -461,9 +553,12 @@ impl ModuleSession {
             .guest
             .take()
             .ok_or_else(|| EngineError::malformed("engine session is closed"))?;
-        let answer = guest.request(export, request, region)?;
+        let step = match guest.step(export, request, region)? {
+            Step::AuditPage { audit_page } => guest.assemble_audit(audit_page)?,
+            step => step,
+        };
         self.guest = Some(guest);
-        Ok(answer)
+        Ok(step)
     }
 }
 

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
 use sitecmd_protocol::engine_abi::EngineInfo;
 use sitecmd_protocol::skipped_scopes::CodeScanSkippedScopes;
 use sitecmd_protocol::vocab::{IssueConfidence, Severity};
@@ -76,6 +77,8 @@ pub(crate) struct CodeScanReportView {
     pub issues: Vec<CodeIssueView>,
     #[serde(default)]
     pub skipped_scopes: CodeScanSkippedScopes,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coverage: Vec<CodeScanCoverageEntry>,
 }
 
 impl CodeScanReportView {
@@ -94,6 +97,7 @@ impl CodeScanReportView {
                 .map(|issue| CodeIssueView::new(issue, rules))
                 .collect::<Result<_, _>>()?,
             skipped_scopes: report.skipped_scopes.clone(),
+            coverage: report.coverage.clone(),
         })
     }
 }
@@ -186,6 +190,7 @@ mod tests {
             }
         }
         CodeScanReport {
+            coverage: Vec::new(),
             skipped_scopes: Default::default(),
             checked_at: "2026-06-02T00:00:00Z".to_string(),
             framework: None,

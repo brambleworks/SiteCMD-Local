@@ -1,5 +1,6 @@
 //! Code Scan report and cancellation types shared by the module and host.
 
+use crate::engine_abi::Refusal;
 use crate::skipped_scopes::CodeScanSkippedScopes;
 use crate::vocab::{IssueConfidence, Severity};
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,15 @@ pub struct CodeScanReport {
     pub issues: Vec<CodeIssue>,
     #[serde(default)]
     pub skipped_scopes: CodeScanSkippedScopes,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coverage: Vec<CodeScanCoverageEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeScanCoverageEntry {
+    pub relative_path: String,
+    pub reason: Refusal,
 }
 
 /// Error surfaced by `run_code_scan_internal` and its callers.

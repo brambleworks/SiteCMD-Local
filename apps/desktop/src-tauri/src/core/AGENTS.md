@@ -52,8 +52,9 @@ access, and the Web Scan vocabulary.
 3. `audit/audit_session.rs` begins an `Audit` task and loops: each want is answered through
    `ProjectIo`, and `AnalyzeFiles` wants go to the module's per-file workers, until `Done`.
 4. `audit/session_host/report.rs` checks the report against the module's rule inventory and builds the
-   `CodeScanReport`. Formats and published projections carry the rule, file, and line, never
-   source text.
+   `CodeScanReport`, resolving coverage refusals to project-relative paths. JSON lists affected
+   paths and refusal reasons, and the other report formats summarize the reasons. Formats and
+   published projections carry the rule, file, and line, never source text.
 
 ## Invariants
 

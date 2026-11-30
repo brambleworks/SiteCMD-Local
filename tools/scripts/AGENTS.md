@@ -31,7 +31,7 @@ vitest suites. Maintainers and CI run them; nothing here ships in the CLI.
 - `prepare-public-history.mjs`: the backup-first helper for the public history rewrite.
 - `fetch-engine.mjs`, `verify-engine-pin.mjs`, `build-standin.mjs`, `lib/build-wasm-artifact.mjs`,
   `lib/wasm-build-settings.mjs`: fetch and pin the engine module, verify a binary's embedded pin,
-  and build the stand-in module.
+  and build the stand-in module with a small item count per report page for test coverage.
 - `verify-push.mjs` and `verify-push-lib.mjs`: optional local verification in tiers.
 - `sitecmd.mjs`: the checkout wrapper behind `pnpm sitecmd`. `cli-smoke.mjs`: the CLI smoke test.
 - `release.mjs`, `tag-release.mjs`, `check-release-bump.mjs`, `check-changelog-notes.mjs`,

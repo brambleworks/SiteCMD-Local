@@ -14,6 +14,29 @@ pub use frame::{
 };
 pub use types::*;
 
+/// Maximum framed size of one audit report page, including its length prefix.
+pub const MAX_AUDIT_REPORT_FRAME_BYTES: usize = 32 << 20;
+
+/// A zero-based page of a finished audit, pulled by an empty continuation.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditPage {
+    pub index: usize,
+    pub data: AuditPageData,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum AuditPageData {
+    Issues(Vec<AuditIssue>),
+    Coverage(Vec<AuditFileRefusal>),
+    /// Report metadata and final counts, with empty issue and coverage vectors.
+    End {
+        report: AuditReport,
+        coverage_count: usize,
+    },
+}
+
 /// Version 2 carries product categories and optional Code Scan rules skip coverage.
 pub const ENGINE_ABI_VERSION: u32 = 2;
 
@@ -102,11 +125,12 @@ mod tests {
     }
 
     #[test]
-    fn step_uses_only_the_wants_or_done_key() {
+    fn step_accepts_exactly_one_response_key() {
         // An added discriminator or ambiguous fields can break session response decoding.
         let wants = serde_json::json!({"wants": []});
         let done = serde_json::json!({"done": {"fix_plan": {"patches": []}}});
-        for wire in [wants, done] {
+        let page = serde_json::json!({"audit_page": {"index": 0, "data": {"coverage": []}}});
+        for wire in [wants, done, page] {
             let step: Step = serde_json::from_value(wire.clone()).unwrap();
             assert_eq!(serde_json::to_value(step).unwrap(), wire);
         }

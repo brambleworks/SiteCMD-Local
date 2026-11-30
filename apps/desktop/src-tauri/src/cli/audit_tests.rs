@@ -451,3 +451,63 @@ fn standin_sarif_keeps_suppressed_results() {
         "Configured suppression."
     );
 }
+
+#[test]
+fn incomplete_engine_coverage_appears_in_cli_json() {
+    let project = report_project();
+    let lines: Vec<_> = (1..=12).collect();
+    std::fs::write(
+        project.path().join("src/fixture-findings.txt"),
+        "fixture finding\n".repeat(lines.len()),
+    )
+    .unwrap();
+    let path = "src/unreadable.txt";
+    std::fs::File::create(project.path().join(path))
+        .unwrap()
+        .set_len(sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES + 1)
+        .unwrap();
+    let mut args = AuditArgs {
+        project_path: project.path().to_path_buf(),
+        format: CodeScanReportFormat::Json,
+        fail_on: None,
+        output: None,
+        inspect_local_databases: false,
+        baseline: None,
+    };
+    let outcome = run_audit(&args).expect("audit completes with a file refusal");
+    let report: serde_json::Value = serde_json::from_str(&outcome.rendered).unwrap();
+    assert_eq!(
+        report["coverage"],
+        serde_json::json!([{"relativePath": path, "reason": "too_large"}])
+    );
+    assert_eq!(report["issueCount"], lines.len());
+    assert_eq!(
+        report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|issue| issue["line"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        lines
+    );
+
+    for &(format, name) in CodeScanReportFormat::ALL {
+        if format == CodeScanReportFormat::Json {
+            continue;
+        }
+        args.format = format;
+        let output = run_audit(&args).unwrap().rendered;
+        let note =
+            "Code Scan coverage incomplete. Affected inputs (1): file exceeds the size limit (1).";
+        match format {
+            CodeScanReportFormat::Sarif => {
+                let sarif: serde_json::Value = serde_json::from_str(&output).unwrap();
+                let warning = &sarif["runs"][0]["invocations"][0]["toolExecutionNotifications"][0];
+                assert_eq!(warning["level"], "warning");
+                assert_eq!(warning["message"]["text"], note);
+            }
+            CodeScanReportFormat::Github => assert!(output.contains(&format!("::warning::{note}"))),
+            _ => assert!(output.contains(note), "{name}"),
+        }
+    }
+}
