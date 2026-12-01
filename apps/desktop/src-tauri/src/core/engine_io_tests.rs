@@ -349,6 +349,204 @@ fn database_offer_from_an_ignored_env_file_is_answered() {
 }
 
 #[test]
+#[ignore = "requires SITECMD_POSTGRES_TEST_URL pointing at a localhost Postgres maintenance database"]
+fn postgres_live_classifies_only_builtin_text_lower() {
+    crate::core::postgres_test_support::with_live_postgres_test_db("index_lower", |temp, _, client| {
+        client.batch_execute(
+            "CREATE SCHEMA fixture_index;
+             CREATE FUNCTION fixture_index.lower(text) RETURNS text LANGUAGE SQL IMMUTABLE RETURN $1;
+             CREATE TABLE lower_target (email VARCHAR(255), active_span daterange);
+             CREATE INDEX builtin_text ON lower_target(pg_catalog.lower(email));
+             CREATE INDEX builtin_range ON lower_target(pg_catalog.lower(active_span));
+             CREATE INDEX custom_function ON lower_target(fixture_index.lower(email::text));",
+        ).unwrap();
+        let snapshot = requested_database_snapshot(temp.path(), true);
+        let keys: Vec<_> = snapshot.indexes.iter()
+            .filter(|index| index.table == "lower_target")
+            .flat_map(|index| &index.expression_keys)
+            .collect();
+        use sitecmd_protocol::engine_abi::SchemaIndexExpression::{LowerColumn, Other};
+        assert_eq!(keys, [
+            &Other { position: 0 },
+            &LowerColumn { position: 0, column: "email".into() },
+            &Other { position: 0 },
+        ]);
+    }).unwrap();
+}
+
+#[test]
+#[ignore = "requires SITECMD_POSTGRES_TEST_URL pointing at a localhost Postgres maintenance database"]
+fn postgres_live_preserves_expression_and_partial_index_facts() {
+    crate::core::postgres_test_support::with_live_postgres_test_db(
+        "index_facts",
+        |temp, _, client| {
+            client
+                .batch_execute(
+                    "CREATE TABLE users (tenant_id INTEGER, email VARCHAR(255), active BOOLEAN);
+                 CREATE UNIQUE INDEX users_email ON users(lower(email)) INCLUDE (tenant_id);
+                 CREATE UNIQUE INDEX users_active_email ON users(email) WHERE active;
+                 CREATE UNIQUE INDEX users_mixed ON users(tenant_id, (email || 'fixture-literal'));
+                 CREATE INDEX users_active ON users(active);",
+                )
+                .unwrap();
+            let wire =
+                serde_json::to_value(requested_database_snapshot(temp.path(), true)).unwrap();
+            let indexes = wire["indexes"].as_array().unwrap();
+
+            assert!(indexes.contains(&serde_json::json!({
+                "table": "users", "columns": [], "unique": true,
+                "expression_keys": [{ "kind": "lower_column", "position": 0, "column": "email" }]
+            })));
+            assert!(indexes.contains(&serde_json::json!({
+                "table": "users", "columns": ["email"], "unique": true, "partial": true
+            })));
+            assert!(indexes.contains(&serde_json::json!({
+                "table": "users", "columns": ["tenant_id"], "unique": true,
+                "expression_keys": [{ "kind": "other", "position": 1 }]
+            })));
+            assert!(!wire.to_string().contains("fixture-literal"));
+
+            let legacy =
+                serde_json::to_value(requested_database_snapshot(temp.path(), false)).unwrap();
+            let legacy_indexes: Vec<_> = legacy["indexes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|index| index["table"] == "users")
+                .collect();
+            assert_eq!(
+                legacy_indexes,
+                [
+                    &serde_json::json!({ "table": "users", "columns": ["active"], "unique": false }),
+                    &serde_json::json!({ "table": "users", "columns": ["tenant_id"], "unique": false }),
+                ]
+            );
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn sqlite_inventories_configured_drizzle_history() {
+    let temp = tempdir().unwrap();
+    fs::write(temp.path().join(".env"), "DATABASE_URL=sqlite:local.db\n").unwrap();
+    let conn = rusqlite::Connection::open(temp.path().join("local.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE users (id INTEGER);
+         CREATE TABLE \"migration-history\" (id INTEGER);
+         INSERT INTO \"migration-history\" VALUES (1), (2);
+         CREATE TABLE __drizzle_migrations (id INTEGER);
+         INSERT INTO __drizzle_migrations VALUES (1);",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("drizzle.config.ts"),
+        "export default defineConfig({
+            // migrations: { table: 'comment' },
+            dbCredentials: { migrations: { table: 'nested' } },
+            'migrations': { table: 'migration-history' },
+        });",
+    )
+    .unwrap();
+
+    let snapshot = requested_database_snapshot(temp.path(), false);
+    assert_eq!(snapshot.migration_names.drizzle_count, Some(2));
+    assert_eq!(snapshot.tables, ["users"]);
+
+    fs::remove_file(temp.path().join("drizzle.config.ts")).unwrap();
+    let snapshot = requested_database_snapshot(temp.path(), false);
+    assert_eq!(snapshot.migration_names.drizzle_count, Some(1));
+}
+
+#[test]
+#[ignore = "requires SITECMD_POSTGRES_TEST_URL pointing at a localhost Postgres maintenance database"]
+fn postgres_live_inventories_configured_drizzle_history() {
+    crate::core::postgres_test_support::with_live_postgres_test_db("drizzle_history", |temp, _, client| {
+        client.batch_execute(
+            "CREATE SCHEMA \"MigrationSchema\";
+             CREATE TABLE \"MigrationSchema\".\"MigrationHistory\" (id INTEGER);
+             INSERT INTO \"MigrationSchema\".\"MigrationHistory\" VALUES (1), (2);
+             CREATE TABLE public.\"MigrationHistory\" (id INTEGER);
+             INSERT INTO public.\"MigrationHistory\" VALUES (1);
+             CREATE TABLE public.__drizzle_migrations (id INTEGER);",
+        ).unwrap();
+        fs::write(
+            temp.path().join("drizzle.config.mjs"),
+            "export default { migrations: { table: 'MigrationHistory', schema: 'MigrationSchema' } };",
+        ).unwrap();
+
+        let snapshot = requested_database_snapshot(temp.path(), false);
+        assert_eq!(snapshot.migration_names.drizzle_count, Some(2));
+        assert!(snapshot.tables.iter().any(|name| name == "MigrationHistory"));
+        assert_eq!(snapshot.tables.iter().filter(|name| *name == "MigrationHistory").count(), 1);
+    }).unwrap();
+}
+
+fn requested_database_snapshot(
+    root: &std::path::Path,
+    index_facts: bool,
+) -> sitecmd_protocol::engine_abi::SchemaSnapshot {
+    let listing = list_project(root).unwrap();
+    let inputs = crate::core::engine_facts::session_request(
+        &listing,
+        true,
+        0,
+        &|| false,
+        listing.root(),
+        1024,
+    )
+    .unwrap();
+    let [offer] = inputs.request.options.databases.as_slice() else {
+        panic!("expected a single database offer");
+    };
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases);
+    let target = offer.id.clone();
+    let want = if index_facts {
+        Want::DatabaseSchemaWithIndexFacts { target }
+    } else {
+        Want::DatabaseSchema { target }
+    };
+    let (WantAnswer::DatabaseSchema { snapshot }, _) =
+        answer(&inputs.request, &mut ReadBudget::new(0, 0), &io, &want).into_parts()
+    else {
+        panic!("expected a database schema snapshot");
+    };
+    snapshot
+}
+
+#[test]
+fn remote_mysql_targets_produce_only_redacted_audit_facts() {
+    let root = tempdir().unwrap();
+    fs::write(
+        root.path().join(".env.local"),
+        "DATABASE_URL='mysql://fixture-user:fixture%40password@catalog.example:3306/private-db?secret=fixture-query'\n\
+         REPLICA_MYSQL_URL=mysql2://fixture-user@192.0.2.10/replica-db\n",
+    )
+    .unwrap();
+    let listing = list_project(root.path()).unwrap();
+    let inputs = crate::core::engine_facts::session_request(
+        &listing,
+        true,
+        0,
+        &|| false,
+        listing.root(),
+        1024,
+    )
+    .unwrap();
+
+    assert!(inputs.request.options.databases.is_empty());
+    let wire = serde_json::to_value(&inputs.request).unwrap();
+    assert_eq!(
+        wire["host"]["remote_database"],
+        serde_json::json!({
+            "path": ".env.local",
+            "summary": ".env.local defines DATABASE_URL -> mysql remote host; .env.local defines REPLICA_MYSQL_URL -> mysql remote host",
+        })
+    );
+    assert!(!wire.to_string().contains("fixture"));
+}
+
+#[test]
 fn database_ids_follow_discovery_order_across_engines() {
     // Grouping offers by engine can renumber targets found earlier in the dotenv file.
     use sitecmd_protocol::engine_abi::DatabaseEngine;

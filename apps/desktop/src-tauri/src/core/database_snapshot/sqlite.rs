@@ -1,6 +1,9 @@
+use crate::core::database_snapshot::drizzle::{DrizzleMigrations, DEFAULT_TABLE};
 use crate::core::database_snapshot::schema::{schema, Table};
 use rusqlite::Connection;
-use sitecmd_protocol::engine_abi::{SchemaSnapshot, SchemaSource};
+use sitecmd_protocol::engine_abi::{
+    SchemaIndex, SchemaIndexExpression, SchemaSnapshot, SchemaSource,
+};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub(in crate::core) fn inspect_local_sqlite_file(
     root: &Path,
     path: &Path,
+    drizzle: &DrizzleMigrations,
 ) -> Option<SchemaSnapshot> {
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -40,22 +44,26 @@ pub(in crate::core) fn inspect_local_sqlite_file(
     } else {
         HashSet::new()
     };
-    let has_drizzle_migrations_table = table_names
+    let applied_drizzle_migration_count = if let Some(table_name) = table_names
         .iter()
-        .any(|table_name| table_name.eq_ignore_ascii_case("__drizzle_migrations"));
-    let applied_drizzle_migration_count = if has_drizzle_migrations_table {
+        .find(|name| name.eq_ignore_ascii_case(drizzle.table()))
+    {
         let mut stmt = conn
-            .prepare("SELECT COUNT(*) FROM __drizzle_migrations")
+            .prepare(&format!(
+                "SELECT COUNT(*) FROM {}",
+                quote_sqlite_identifier(table_name)
+            ))
             .ok()?;
-        stmt.query_row([], |row| row.get::<_, i64>(0)).ok()?.max(0) as usize
+        Some(stmt.query_row([], |row| row.get::<_, i64>(0)).ok()?.max(0) as usize)
     } else {
-        0
+        None
     };
 
     let mut tables = Vec::new();
     for table_name in table_names {
         if table_name.eq_ignore_ascii_case("_prisma_migrations")
-            || table_name.eq_ignore_ascii_case("__drizzle_migrations")
+            || table_name.eq_ignore_ascii_case(DEFAULT_TABLE)
+            || table_name.eq_ignore_ascii_case(drizzle.table())
         {
             continue;
         }
@@ -89,35 +97,37 @@ pub(in crate::core) fn inspect_local_sqlite_file(
             .ok()?;
         let index_entries = index_pragma
             .query_map([], |row| {
-                Ok::<_, rusqlite::Error>((row.get::<_, String>(1)?, row.get::<_, i64>(2)? != 0))
+                Ok::<_, rusqlite::Error>((
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)? != 0,
+                    row.get::<_, i64>(4)? != 0,
+                ))
             })
             .ok()?
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?;
+            .filter_map(Result::ok);
 
-        let mut indexed_columns = HashSet::new();
-        let mut unique_index_groups = Vec::new();
-        for (index_name, is_unique) in index_entries {
-            let quoted_index = quote_sqlite_identifier(&index_name);
-            let mut pragma = conn
-                .prepare(&format!("PRAGMA index_info({})", quoted_index))
-                .ok()?;
-            let rows = pragma
-                .query_map([], |row| row.get::<_, String>(2))
-                .ok()?
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?;
-            let mut group = HashSet::new();
-            for column in rows {
-                let normalized = column.to_ascii_lowercase();
-                indexed_columns.insert(normalized);
-                if is_unique {
-                    group.insert(column.to_ascii_lowercase());
+        let mut indexes = Vec::new();
+        for (index_name, unique, partial) in index_entries {
+            let Some(keys) = sqlite_index_keys(&conn, &index_name).filter(|keys| !keys.is_empty())
+            else {
+                continue;
+            };
+            let mut index = SchemaIndex {
+                table: table_name.clone(),
+                columns: Vec::new(),
+                unique,
+                expression_keys: Vec::new(),
+                partial,
+            };
+            for (position, column) in keys {
+                match column {
+                    Some(column) => index.columns.push(column.to_ascii_lowercase()),
+                    None => index
+                        .expression_keys
+                        .push(SchemaIndexExpression::Other { position }),
                 }
             }
-            if is_unique && !group.is_empty() {
-                unique_index_groups.push(group);
-            }
+            indexes.push(index);
         }
 
         let mut foreign_key_pragma = conn
@@ -136,8 +146,7 @@ pub(in crate::core) fn inspect_local_sqlite_file(
             name: table_name,
             columns,
             non_null_columns,
-            indexed_columns,
-            unique_index_groups,
+            indexes,
             foreign_key_columns,
         });
     }
@@ -151,8 +160,20 @@ pub(in crate::core) fn inspect_local_sqlite_file(
         },
         tables,
         has_prisma_migrations_table.then_some(applied_prisma_migrations),
-        has_drizzle_migrations_table.then_some(applied_drizzle_migration_count),
+        applied_drizzle_migration_count,
     ))
+}
+
+fn sqlite_index_keys(conn: &Connection, index_name: &str) -> Option<Vec<(u32, Option<String>)>> {
+    let quoted_index = quote_sqlite_identifier(index_name);
+    let mut pragma = conn
+        .prepare(&format!("PRAGMA index_info({quoted_index})"))
+        .ok()?;
+    // SQLite reports a null column name for expression keys.
+    let rows = pragma
+        .query_map([], |row| Ok((row.get(0)?, row.get(2)?)))
+        .ok()?;
+    rows.collect::<Result<_, _>>().ok()
 }
 
 pub(in crate::core) fn relative_database_path(root: &Path, canonical_path: &Path) -> String {
@@ -186,7 +207,58 @@ fn quote_sqlite_identifier(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use crate::core::database_snapshot::sqlite::inspect_local_sqlite_file;
+    use crate::core::database_snapshot::DrizzleMigrations;
     use rusqlite::Connection;
+
+    #[test]
+    fn sqlite_snapshot_records_partial_unique_indexes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("local.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE users (email TEXT, username TEXT, active INTEGER);
+             CREATE UNIQUE INDEX active_email ON users(email) WHERE active = 1;
+             CREATE UNIQUE INDEX unique_username ON users(username);",
+        )
+        .unwrap();
+
+        let snapshot =
+            inspect_local_sqlite_file(temp.path(), &path, &DrizzleMigrations::default()).unwrap();
+        assert_eq!(snapshot.indexes.len(), 2);
+        assert!(snapshot
+            .indexes
+            .iter()
+            .any(|index| { index.columns == ["email"] && index.unique && index.partial }));
+        assert!(snapshot
+            .indexes
+            .iter()
+            .any(|index| { index.columns == ["username"] && index.unique && !index.partial }));
+    }
+
+    #[test]
+    fn expression_indexes_preserve_the_sqlite_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("local.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE users (tenant_id INTEGER, email TEXT);
+             CREATE UNIQUE INDEX users_email ON users(lower(email));
+             CREATE UNIQUE INDEX users_tenant_email ON users(tenant_id, lower(email));
+             CREATE INDEX users_tenant ON users(tenant_id);",
+        )
+        .unwrap();
+
+        let snapshot =
+            inspect_local_sqlite_file(temp.path(), &path, &DrizzleMigrations::default()).unwrap();
+        assert_eq!(snapshot.tables, ["users"]);
+        assert!(snapshot
+            .indexes
+            .iter()
+            .any(|index| { index.columns == ["tenant_id"] && !index.unique }));
+        assert!(snapshot.indexes.iter().any(|index| {
+            index.columns == ["tenant_id"] && index.unique && !index.expression_keys.is_empty()
+        }));
+    }
 
     #[test]
     fn unavailable_audit_root_does_not_drop_the_database_snapshot() {
@@ -195,7 +267,7 @@ mod tests {
         drop(Connection::open(&path).expect("fixture database"));
         let root = temp.path().join("unavailable");
 
-        let snapshot = inspect_local_sqlite_file(&root, &path)
+        let snapshot = inspect_local_sqlite_file(&root, &path, &DrizzleMigrations::default())
             .expect("root canonicalization failure must not drop database evidence");
 
         assert_eq!(snapshot.source.unwrap().relative_path, "../local.db");
@@ -211,7 +283,7 @@ mod tests {
         drop(conn);
 
         assert!(
-            inspect_local_sqlite_file(temp.path(), &path).is_none(),
+            inspect_local_sqlite_file(temp.path(), &path, &DrizzleMigrations::default()).is_none(),
             "a partial snapshot would make missing-migration evidence inaccurate"
         );
     }

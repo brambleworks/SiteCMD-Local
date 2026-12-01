@@ -2,18 +2,17 @@
 
 use crate::core::database_snapshot::{inspect_local_postgres_database, inspect_local_sqlite_file};
 use crate::core::database_targets::Target;
-use crate::core::engine_facts::{path_presence, OfferedFile};
+use crate::core::engine_facts::{path_presence, OfferedDatabases, OfferedFile};
 use crate::core::git::{tracked_files, tracked_native_files};
 use crate::core::project_listing::ProjectListing;
 use sitecmd_engine_host::wants::{HostIo, PathPresence};
 use sitecmd_protocol::engine_abi::{DatabaseTargetOffer, FileOfferId, RelPath, SchemaSnapshot};
-use std::collections::HashMap;
 use std::io;
 
 pub struct ProjectIo<'a> {
     project: &'a ProjectListing,
     offers: &'a [OfferedFile<'a>],
-    databases: Option<&'a HashMap<String, Target>>,
+    databases: Option<&'a OfferedDatabases>,
 }
 
 impl<'a> ProjectIo<'a> {
@@ -29,7 +28,7 @@ impl<'a> ProjectIo<'a> {
     pub(super) fn with_offers(
         project: &'a ProjectListing,
         offers: &'a [OfferedFile<'a>],
-        databases: &'a HashMap<String, Target>,
+        databases: &'a OfferedDatabases,
     ) -> Self {
         Self {
             project,
@@ -90,13 +89,16 @@ impl HostIo for ProjectIo<'_> {
     }
 
     fn database_schema(&self, offer: &DatabaseTargetOffer) -> Option<SchemaSnapshot> {
-        let target = self.databases?.get(&offer.id)?;
+        let databases = self.databases?;
+        let target = databases.targets.get(&offer.id)?;
         if target.engine() != offer.engine {
             return None;
         }
         match target {
-            Target::Sqlite(path) => inspect_local_sqlite_file(self.project.root(), path),
-            Target::Postgres(target) => inspect_local_postgres_database(target),
+            Target::Sqlite(path) => {
+                inspect_local_sqlite_file(self.project.root(), path, &databases.drizzle)
+            }
+            Target::Postgres(target) => inspect_local_postgres_database(target, &databases.drizzle),
         }
     }
 }

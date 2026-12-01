@@ -946,6 +946,66 @@ fn module_audit(rule: &str, lines: &[u32], claimed_count: usize) -> (AuditReport
 }
 
 #[test]
+fn standin_postgres_remote_finding_keeps_only_host_class() {
+    use crate::core::audit::{audit_project_with_options, published_issue, CodeScanOptions};
+    use sitecmd_protocol::engine_abi::AuditIssue;
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("app.js"), "export {};\n").unwrap();
+    std::fs::write(directory.path().join(".env.local"),
+        "DATABASE_URL=postgresql://example_user:example_pass@private-db.example:5432/example_database?sslmode=require\n",
+    ).unwrap();
+    let mut report = audit_project_with_options(
+        directory.path(),
+        CodeScanOptions {
+            inspect_local_databases: true,
+        },
+    )
+    .unwrap();
+    report.issues.retain(|issue| issue.id.ends_with(":remote"));
+    let [issue] = report.issues.as_slice() else {
+        panic!("expected one remote database finding")
+    };
+    let summary = ".env.local defines DATABASE_URL -> postgres remote host";
+    assert_eq!(issue.evidence.as_deref(), Some(summary));
+    let local = serde_json::to_string(issue).unwrap();
+    let engine = sitecmd_engine_host::load().unwrap();
+    let info = engine.info();
+    let published = serde_json::to_string(&published_issue(issue, info).unwrap()).unwrap();
+    assert!(!published.contains(summary));
+
+    let (mut wire, _) = module_audit("standin.rule", &[], 1);
+    wire.issues = vec![AuditIssue::try_from(issue.clone()).unwrap()];
+    let audit =
+        crate::cli::audit_suppressions::apply_project_suppressions_at(directory.path(), report, 0)
+            .unwrap();
+    let observations = submission_observations(&wire, &audit, info).unwrap();
+    let [observation] = observations.as_slice() else {
+        panic!("expected one hosted occurrence")
+    };
+    let key = ProjectFingerprintKey::from_bytes([7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN]);
+    let basis = crate::db::connected_payload::ConnectedCodeBasis {
+        commit_sha: None,
+        kind: sitecmd_protocol::sync::CodeBasisKind::Unknown,
+    };
+    let occurrence =
+        crate::db::connected_payload::code_occurrence(observation, &key, &basis).unwrap();
+    let body = serde_json::to_string(&occurrence).unwrap();
+    assert!(!body.contains(summary));
+    for detail in [
+        "private-db.example",
+        "example_user",
+        "example_pass",
+        "example_database",
+        "sslmode",
+    ] {
+        assert!(!local.contains(detail));
+        assert!(!published.contains(detail));
+        assert!(!body.contains(detail));
+    }
+}
+
+#[test]
 fn standin_submission_ignores_a_module_count() {
     // A covert channel from module to network
     let observations = module_observations("standin.rule", &[2, 8], 999).unwrap();

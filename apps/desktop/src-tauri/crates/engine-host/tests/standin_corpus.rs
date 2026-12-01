@@ -7,9 +7,9 @@ use sitecmd_engine_host::{
     Engine, EngineError, Interrupt,
 };
 use sitecmd_protocol::engine_abi::{
-    AuditFileKind, AuditFileOffer, AuditFileRefusal, BodyRef, Brief, BriefTarget,
-    BriefTargetLocation, CodeRuleInfo, DatabaseTargetOffer, DisplayPath, Done, EntryKind,
-    FileAnalysisSource, FileLocation, FixTarget, FixTextTarget, FixUnavailable, Listing,
+    AuditFileKind, AuditFileOffer, AuditFileRefusal, AuditRemoteDatabase, BodyRef, Brief,
+    BriefTarget, BriefTargetLocation, CodeRuleInfo, DatabaseTargetOffer, DisplayPath, Done,
+    EntryKind, FileAnalysisSource, FileLocation, FixTarget, FixTextTarget, FixUnavailable, Listing,
     ListingEntry, LocalSiteRequest, Refusal, RelPath, SchemaSnapshot, SessionBegin, Step, Task,
     Want, WantAnswer,
 };
@@ -35,6 +35,7 @@ struct AuditCase {
     per_file: u64,
     #[serde(default)]
     preanswered: Vec<String>,
+    remote_database: Option<AuditRemoteDatabase>,
     issues: BTreeMap<String, String>,
     refusals: BTreeMap<String, Refusal>,
 }
@@ -102,12 +103,13 @@ fn audit_file(name: &str) -> SessionBegin {
 }
 
 fn replay_audit(engine: &Engine, case: &AuditCase) {
-    let request = begin(
+    let mut request = begin(
         Task::Audit {},
         case.files
             .iter()
             .map(|(name, body)| entry(name, body.as_ref().map_or(1, Vec::len) as u64)),
     );
+    request.host.remote_database = case.remote_database.clone();
     let mut budget = ReadBudget::new(case.total, case.per_file);
     for name in &case.preanswered {
         assert!(matches!(
@@ -161,7 +163,7 @@ fn replay_audit(engine: &Engine, case: &AuditCase) {
             panic!("{}: unexpected file location", case.name);
         };
         assert_eq!(issue.rule_id, "standin.rule");
-        let evidence = issue.evidence.expect("stand-in records the byte length");
+        let evidence = issue.evidence.expect("stand-in records fixture evidence");
         assert!(issues.insert(path.as_str().to_owned(), evidence).is_none());
     }
     assert_eq!(issues, case.issues, "{}", case.name);

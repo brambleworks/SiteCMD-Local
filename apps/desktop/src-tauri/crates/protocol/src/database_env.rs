@@ -104,17 +104,21 @@ pub fn looks_like_database_url_key(key: &str) -> bool {
 }
 
 pub fn looks_like_literal_database_url(value: &str) -> bool {
-    let normalized = value
-        .trim()
-        .trim_matches('"')
-        .trim_matches('\'')
-        .to_ascii_lowercase();
-    normalized == ":memory:"
-        || normalized.starts_with("postgres://")
-        || normalized.starts_with("postgresql://")
-        || normalized.starts_with("mysql://")
-        || normalized.starts_with("mysql2://")
-        || normalized.starts_with("mariadb://")
-        || normalized.starts_with("sqlite:")
-        || normalized.starts_with("file:")
+    let normalized = value.trim().trim_matches('"').trim_matches('\'');
+    normalized.eq_ignore_ascii_case(":memory:")
+        || [
+            "postgres://",
+            "postgresql://",
+            "mysql://",
+            "mysql2://",
+            "mariadb://",
+            "sqlite:",
+            "file:",
+        ]
+        .iter()
+        .any(|prefix| {
+            normalized
+                .get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        })
 }

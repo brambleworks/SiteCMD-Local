@@ -30,7 +30,8 @@ and accepted decisions only.
   secrets are graded, the rule listing's fields, the embedded engine command, and suppressions
   and fingerprints.
 - `product/scanner-accuracy-log.md`: scanner accuracy notes.
-- `qa/native-tests.md`: how to run the Rust workspace tests.
+- `qa/native-tests.md`: how to run the Rust workspace tests, including the opt-in PostgreSQL
+  integration tests (`SITECMD_POSTGRES_TEST_URL`).
 
 ## Entry points
 

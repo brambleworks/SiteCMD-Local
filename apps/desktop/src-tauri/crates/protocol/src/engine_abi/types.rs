@@ -185,13 +185,7 @@ pub struct SchemaColumn {
     pub not_null: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SchemaIndex {
-    pub table: String,
-    pub columns: Vec<String>,
-    pub unique: bool,
-}
+pub use super::{SchemaIndex, SchemaIndexExpression};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -520,6 +514,10 @@ pub enum Want {
         paths: Vec<RelPath>,
     },
     DatabaseSchema {
+        target: String,
+    },
+    /// Request a schema snapshot with partial and expression index facts.
+    DatabaseSchemaWithIndexFacts {
         target: String,
     },
 }

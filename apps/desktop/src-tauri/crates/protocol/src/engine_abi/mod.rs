@@ -14,6 +14,28 @@ pub use frame::{
 };
 pub use types::*;
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchemaIndex {
+    pub table: String,
+    /// Plain key columns in index order, excluding included columns and expression keys.
+    pub columns: Vec<String>,
+    pub unique: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expression_keys: Vec<SchemaIndexExpression>,
+    /// The index applies to a subset of rows selected by a predicate.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
+}
+
+/// A classified expression and its zero-based position among all index keys.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SchemaIndexExpression {
+    LowerColumn { position: u32, column: String },
+    Other { position: u32 },
+}
+
 /// Maximum framed size of one audit report page, including its length prefix.
 pub const MAX_AUDIT_REPORT_FRAME_BYTES: usize = 32 << 20;
 

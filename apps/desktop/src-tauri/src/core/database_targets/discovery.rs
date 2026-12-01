@@ -1,3 +1,4 @@
+use crate::core::database_targets::env::is_remote_mysql_target;
 use crate::core::database_targets::{
     is_mysql_database_target, resolve_local_sqlite_path, validate_local_database_target,
     LocalDatabaseKind,
@@ -60,6 +61,9 @@ pub(in crate::core) fn collect_local_targets(
             }
 
             if is_mysql_database_target(value) {
+                if is_remote_mysql_target(value) {
+                    continue;
+                }
                 return Err(format!(
                     "Cannot inspect {} from {}: MySQL and MariaDB inspection is not supported. SiteCMD currently inspects only local SQLite and PostgreSQL targets.",
                     key, file.relative_path

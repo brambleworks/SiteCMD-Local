@@ -11,6 +11,13 @@ public repository history.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep the SQLite schema snapshot available when a local database has an expression index.
+- Record PostgreSQL and SQLite expression keys and partial indexes in local schema snapshots.
+- Count applied Drizzle migrations using the configured history table and PostgreSQL schema.
+- Surface remote MySQL and PostgreSQL targets in Code Scan using fixed host classifications.
+
 ## [2.1.1] - 2026-11-30
 
 ### Fixed

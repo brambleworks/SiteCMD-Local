@@ -6,7 +6,6 @@ mod inventory;
 mod npm;
 mod presence;
 
-use crate::core::database_targets::Target;
 use crate::core::engine_facts::database::Databases;
 use crate::core::engine_facts::hooks::inspect_hook_install;
 use crate::core::engine_facts::inventory::{FileOffers, NativeOffer};
@@ -16,16 +15,16 @@ use sitecmd_protocol::engine_abi::{
     AuditFailure, AuditHostFacts, AuditOptions, SessionBegin, Task,
 };
 
+pub(super) use crate::core::engine_facts::database::OfferedDatabases;
 pub(super) use crate::core::engine_facts::inventory::NativeOffer as OfferedFile;
 pub(super) use crate::core::engine_facts::presence::path_presence;
 
-use std::collections::HashMap;
 use std::path::Path;
 
 pub(super) struct SessionInputs<'a> {
     pub(super) request: SessionBegin,
     pub(super) files: Vec<NativeOffer<'a>>,
-    pub(super) databases: HashMap<String, Target>,
+    pub(super) databases: OfferedDatabases,
     pub(super) remaining_text_bytes: u64,
 }
 
@@ -77,7 +76,7 @@ pub(super) fn session_request<'a>(
     Ok(SessionInputs {
         request,
         files: files.native,
-        databases: databases.targets,
+        databases: databases.offered,
         remaining_text_bytes: text_budget - databases.text_bytes,
     })
 }

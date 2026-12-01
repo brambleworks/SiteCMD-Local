@@ -1,4 +1,4 @@
-use crate::core::database_snapshot::relative_database_path;
+use crate::core::database_snapshot::{relative_database_path, DrizzleMigrations};
 use crate::core::database_targets::{
     collect_local_targets, summarize_remote_local_dev_database_targets, Target,
 };
@@ -14,8 +14,14 @@ use std::path::Path;
 const ENV_KEY_OVERHEAD_BYTES: u64 = 64;
 
 #[derive(Default)]
+pub(in crate::core) struct OfferedDatabases {
+    pub(in crate::core) targets: HashMap<String, Target>,
+    pub(in crate::core) drizzle: DrizzleMigrations,
+}
+
+#[derive(Default)]
 pub(super) struct Databases {
-    pub(super) targets: HashMap<String, Target>,
+    pub(super) offered: OfferedDatabases,
     pub(super) offers: Vec<DatabaseTargetOffer>,
     pub(super) env: Vec<AuditEnvFile>,
     pub(super) remote: Option<AuditRemoteDatabase>,
@@ -85,20 +91,28 @@ impl Databases {
 
         let targets = collect_local_targets(audit_root, &env, listing)
             .map_err(AuditFailure::AnalysisFailed)?;
+        if !targets.is_empty() {
+            let (drizzle, bytes) = DrizzleMigrations::read(listing);
+            databases.text_bytes += bytes;
+            if databases.text_bytes > text_budget {
+                return Err(AuditFailure::TextBudget(text_budget));
+            }
+            databases.offered.drizzle = drizzle;
+        }
         for (index, target) in targets.into_iter().enumerate() {
             let id = format!("db-{}", index + 1);
             databases.offers.push(DatabaseTargetOffer {
                 id: id.clone(),
                 engine: target.engine(),
             });
-            databases.targets.insert(id, target);
+            databases.offered.targets.insert(id, target);
         }
         Ok(databases)
     }
 
     pub(super) fn offer_locations(&self, listing: &ProjectListing, files: &mut FileOffers<'_>) {
         for database in &self.offers {
-            let Some(Target::Sqlite(path)) = self.targets.get(&database.id) else {
+            let Some(Target::Sqlite(path)) = self.offered.targets.get(&database.id) else {
                 continue;
             };
             let display = relative_database_path(listing.root(), path);

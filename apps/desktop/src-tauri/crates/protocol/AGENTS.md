@@ -11,7 +11,10 @@ redaction. Its production code does no I/O and reads no clock.
   ambient clock; the `test-support` feature adds `regex-automata`.
 - `src/lib.rs`: the module list.
 - `src/engine_abi/`: the module ABI. `src/engine_abi/mod.rs` holds `ENGINE_ABI_VERSION`,
-  `EXPORTS`, and the audit limits; `src/engine_abi/types.rs` holds tasks, wants, answers, and
+  `EXPORTS`, the audit limits, and the schema index types `SchemaIndex` and
+  `SchemaIndexExpression` (partial and classified expression keys, never index SQL);
+  `src/engine_abi/types.rs` holds tasks, wants (`DatabaseSchemaWithIndexFacts` asks for those
+  index facts), answers, and
   reports; `src/engine_abi/frame.rs` encodes and decodes messages; `src/engine_abi/guest.rs` holds
   the module-side helpers the stand-in uses; `src/engine_abi/fixes.rs` and
   `src/engine_abi/local_site_wire.rs` hold fix and local page messages.
