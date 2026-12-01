@@ -538,8 +538,7 @@ async fn fail_under_requires_every_selected_hosted_category_to_meet_the_bar() {
 }
 
 #[tokio::test]
-async fn writes_last_scan_for_fix() {
-    // Bug: Unfiltered JSON mode skips the full artifact used by fix.
+async fn saves_hosted_groups_without_fix_guides() {
     let dir = tempfile::tempdir().unwrap();
     let mut answers = vec![site_page(), started(), ok(applied()), score(FINISHED, 80)];
     answers.extend([
@@ -579,6 +578,13 @@ async fn writes_last_scan_for_fix() {
     assert_eq!(issues.len(), 3);
     assert_eq!(issues[0].check_id.as_str(), "security.headers~hsts");
     assert_eq!(issues[1].check_id.as_str(), "seo.title");
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(config_dir.join("last-scan.json")).unwrap()).unwrap();
+    assert!(saved["hosted"]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|issue| issue.get("fixGuide").is_none()));
     let markdown = std::fs::read_to_string(config_dir.join("issues.md")).unwrap();
     assert!(markdown.contains("ID: security.headers~hsts | High"));
     assert!(markdown.contains("Occurrences: 4"));
@@ -608,66 +614,6 @@ async fn writes_last_scan_for_fix() {
         request_line(&requests[5]),
         "GET /v1/sites/site_a/groups?cursor=security.headers%7Ehsts HTTP/1.1"
     );
-}
-
-#[tokio::test]
-async fn fix_prints_connect_fix_text_for_a_hosted_finding() {
-    // Bug: Fix drops Connect's fix text and asks the module to write text from the title.
-    let dir = tempfile::tempdir().unwrap();
-    let mut guided = group("security.headers", "security", "high");
-    guided["fix_guide"] = json!({
-        "lead": "Your site lets other sites frame its pages.",
-        "plain": ["Ask your host to send the header.", "Scan again to confirm it."],
-        "steps": [
-            "Send `X-Frame-Options: DENY` on every response.",
-            "```bash\ncurl -sI https://example.com/ | grep -i x-frame\n```"
-        ]
-    });
-    let mut answers = vec![site_page(), started(), ok(applied())];
-    answers.extend(report_pages(FINISHED, 80, json!([guided])));
-    let (origin, requests) = respond_in_sequence_with_headers(answers).await;
-    assert_eq!(
-        run_test(
-            &client(&origin),
-            &args(),
-            Some(dir.path()),
-            &FakeClock::default()
-        )
-        .await,
-        Ok(0)
-    );
-    requests.await.unwrap();
-    let contents = std::fs::read_to_string(dir.path().join("last-scan.json")).unwrap();
-    let text = crate::cli::fix::FixScanHarness::parse(&contents)
-        .unwrap()
-        .first_prompt_with(|_| panic!("hosted findings never reach the module"))
-        .unwrap();
-    assert_eq!(
-        text,
-        concat!(
-            "security.headers - Title for security.headers\n\n",
-            "Your site lets other sites frame its pages.\n\n",
-            "1. Ask your host to send the header.\n",
-            "2. Scan again to confirm it.\n\n",
-            "The details\n\n",
-            "1. Send `X-Frame-Options: DENY` on every response.\n",
-            "2. ```bash\ncurl -sI https://example.com/ | grep -i x-frame\n```",
-        )
-    );
-}
-
-#[test]
-fn a_group_without_a_fix_guide_still_parses() {
-    // Bug: Requiring fix_guide makes every scan against an older Connect fail.
-    let older: client::Group = serde_json::from_value(group("seo.title", "seo", "medium")).unwrap();
-    assert!(older.fix_guide.is_none());
-    let mut current = group("seo.title", "seo", "medium");
-    current["fix_guide"] =
-        json!({"plainOnly": true, "plain": ["Give the page a title."], "steps": []});
-    let current: client::Group = serde_json::from_value(current).unwrap();
-    let guide = current.fix_guide.unwrap();
-    assert!(guide.plain_only);
-    assert_eq!(guide.plain, ["Give the page a title."]);
 }
 
 #[tokio::test]

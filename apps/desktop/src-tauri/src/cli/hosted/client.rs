@@ -1,4 +1,4 @@
-//! The Connect routes and response projections used by a hosted scan.
+//! Connect routes and response projections for hosted findings and scans.
 
 use std::collections::{BTreeMap, HashSet};
 use std::hash::Hash;
@@ -8,7 +8,6 @@ use serde::Deserialize;
 use sitecmd_protocol::sync::wire::{CheckId, Digest, Identifier, Timestamp};
 use url::Url;
 
-use super::report::FixGuide;
 use super::{HostedError, HostedError::RequestFailed};
 use crate::connected_service::{ConnectedServiceClient, ConnectedServiceError, NO_BODY};
 use crate::core::scan_types::Severity;
@@ -112,8 +111,6 @@ pub(super) struct Group {
     pub(super) category: String,
     pub(super) severity: Option<Severity>,
     pub(super) occurrences: u32,
-    #[serde(default)]
-    pub(super) fix_guide: Option<FixGuide>,
     state: GroupState,
     sources: Vec<Source>,
     dormant: bool,
@@ -386,4 +383,41 @@ pub(super) async fn groups(
             return Ok(groups);
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::cli) struct FixGuide {
+    #[serde(default)]
+    pub(in crate::cli) plain_only: bool,
+    pub(in crate::cli) lead: Option<String>,
+    #[serde(default)]
+    pub(in crate::cli) plain: Vec<String>,
+    pub(in crate::cli) steps: Vec<String>,
+    #[serde(default)]
+    pub(in crate::cli) platforms: Vec<PlatformGuide>,
+}
+
+#[derive(Deserialize)]
+pub(in crate::cli) struct PlatformGuide {
+    pub(in crate::cli) key: String,
+    #[serde(alias = "displayName")]
+    pub(in crate::cli) display_name: Option<String>,
+    pub(in crate::cli) steps: Vec<String>,
+}
+
+pub(super) async fn fix_guide(
+    client: &ConnectedServiceClient,
+    site: &Identifier,
+    check: &CheckId,
+) -> Result<Option<FixGuide>, HostedError> {
+    #[derive(Deserialize)]
+    struct OccurrenceGuide {
+        fix_guide: Option<FixGuide>,
+    }
+    let url = client
+        .url(&["v1", "sites", site, "occurrences"])?
+        .with_guide_check(check);
+    let answer: OccurrenceGuide = client.request(Method::GET, url, None, NO_BODY).await?;
+    Ok(answer.fix_guide)
 }

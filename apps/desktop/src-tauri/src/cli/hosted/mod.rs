@@ -4,14 +4,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use sitecmd_protocol::sync::wire::{Digest, Identifier};
+use sitecmd_protocol::sync::wire::{CheckId, Digest, Identifier};
 use tokio::time::Instant;
 use url::Url;
 
 use crate::connected_service::{ConnectedServiceClient, ConnectedServiceError};
 use crate::constants::{HOSTED_SCAN_POLL_INTERVAL, HOSTED_SCAN_WAIT_LIMIT};
 
-use super::credential_store::CredentialStore;
+use super::credential_store::{CredentialStore, OriginSource};
 use super::{login, scan::ScanArgs};
 
 pub(super) mod check;
@@ -20,6 +20,7 @@ mod export;
 pub(super) mod report;
 pub(super) mod watch;
 
+pub(super) use client::{FixGuide, PlatformGuide};
 use client::{Scan, ScanState};
 use report::Report;
 
@@ -147,13 +148,34 @@ fn connect_client(origin: Option<&str>) -> Result<ConnectedServiceClient, Hosted
     if std::env::var("SITECMD_TOKEN").is_ok_and(|token| token.trim().is_empty()) {
         return Err(HostedError::SignedOut);
     }
-    let store = CredentialStore::open_for_origin(&origin, source);
+    client_with_credential(&origin, source)
+}
+
+fn client_with_credential(
+    origin: &str,
+    source: OriginSource,
+) -> Result<ConnectedServiceClient, HostedError> {
+    let store = CredentialStore::open_for_origin(origin, source);
     let token = store
         .read()
         .map_err(|_| HostedError::RequestFailed)?
         .ok_or(HostedError::SignedOut)?;
-    ConnectedServiceClient::for_endpoint(&origin, Some(&token.token), cfg!(test))
+    ConnectedServiceClient::for_endpoint(origin, Some(&token.token), cfg!(test))
         .map_err(|_| HostedError::SignedOut)
+}
+
+pub(super) async fn fix_guide(
+    report: &Report,
+    check: &CheckId,
+) -> Result<Option<FixGuide>, HostedError> {
+    let origin = &report.connect_origin;
+    // The scan cache can only use an environment token for the configured origin.
+    let source = login::connect_origin(None)
+        .ok()
+        .filter(|(configured, _)| configured == origin)
+        .map_or(OriginSource::Repository, |(_, source)| source);
+    let client = client_with_credential(origin, source)?;
+    client::fix_guide(&client, &report.site_id, check).await
 }
 
 async fn run_with(
@@ -386,5 +408,7 @@ fn dashboard_url(origin: &str, site_id: &Identifier, scan_id: &Identifier) -> Op
     Some(url.into())
 }
 
+#[cfg(test)]
+mod fix_tests;
 #[cfg(test)]
 mod tests;

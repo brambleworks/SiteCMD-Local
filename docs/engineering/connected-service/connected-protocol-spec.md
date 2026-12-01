@@ -2390,13 +2390,23 @@ specified:
   before detection. This read is not paginated. Another account's site,
   or a site outside a personal token's site limit, answers `404 not_found`.
 - `GET /v1/sites/{site}/groups?cursor=&limit=` - all lifecycle groups
-  with state, policy, and last-change revision.
-- `GET /v1/sites/{site}/occurrences?cursor=&limit=` - all occurrence
+  with state, policy, and last-change revision. Group items omit `fix_guide`.
+- `GET /v1/sites/{site}/occurrences?check=&cursor=&limit=` - occurrence
   records with kind, status (established records only), identity,
   redirect-aware `scope_routes` provenance for every Web producer,
   `scope_membership`, and last-evidence sequence. The legacy scalar
   `scope_route` is a compatibility projection only; `scope_routes` is the
   authoritative set.
+  With `check`, the response includes a single top-level `fix_guide` for the
+  requested check. It is `null` if the page has no established finding or no
+  matching guide. When `check` is omitted, the response omits `fix_guide`.
+  A guide carries general `steps`, optional `lead` and `plain` text, and
+  `platforms` with matched developer steps in framework, CMS, then hosting
+  order for an established Web occurrence. Each set contains `key` and
+  `steps`. Clients use `display_name` as the section heading when supplied.
+  `sitecmd fix` uses the selected group's exact `check` value, URL-encoded,
+  and `limit=1` with the account's bearer token that has read access to the
+  site. It omits `cursor` and `locations_page`.
 - `GET /v1/sites/{site}/measurements?check=&route=&vantage=&from=&to=&cursor=&limit=` -
   measurement series per the measurement contract, vantage-filtered.
 - `GET /v1/sites/{site}/events?cursor=&limit=` - the append-only site

@@ -11,7 +11,8 @@ and accepted decisions only.
 - `engineering/engine-boundary.md`: how a reader verifies the CLI's filesystem and network
   boundary and the engine module's empty import list.
 - `engineering/connected-service/connected-protocol-spec.md`: the connected-service wire contract,
-  including the staged autofix workflow and which fields older connection receipts may omit.
+  including the staged autofix workflow, which fields older connection receipts may omit, and
+  the one-check read that serves a hosted fix guide.
 - `engineering/connected-service/alert-delivery-spec.md`: alert and report delivery.
 - `engineering/connected-service/maintained-surfaces.md`: the maintained-surface matrix, one row
   per surface that asserts what is free, paid, or transmitted.

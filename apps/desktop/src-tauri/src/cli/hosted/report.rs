@@ -21,13 +21,6 @@ pub(in crate::cli) struct Finding {
     pub(in crate::cli) category: Option<Category>,
     pub(in crate::cli) severity: Severity,
     pub(super) occurrences: u32,
-    /// `None` when the file predates fix guides, `Some(None)` when Connect has no guide.
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub(in crate::cli) fix_guide: Option<Option<FixGuide>>,
 }
 
 fn read_category<'de, D: serde::Deserializer<'de>>(
@@ -36,29 +29,11 @@ fn read_category<'de, D: serde::Deserializer<'de>>(
     Ok(Option::<String>::deserialize(deserializer)?.and_then(|key| key.parse().ok()))
 }
 
-fn present<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<FixGuide>>, D::Error> {
-    Option::deserialize(deserializer).map(Some)
-}
-
-/// Connect's fix text for a check, in the shape Connect sends it.
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::cli) struct FixGuide {
-    #[serde(default)]
-    pub(in crate::cli) plain_only: bool,
-    pub(in crate::cli) lead: Option<String>,
-    #[serde(default)]
-    pub(in crate::cli) plain: Vec<String>,
-    pub(in crate::cli) steps: Vec<String>,
-}
-
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::cli) struct Report {
-    connect_origin: String,
-    site_id: Identifier,
+    pub(super) connect_origin: String,
+    pub(super) site_id: Identifier,
     pub(super) scan_id: Identifier,
     pub(in crate::cli) url: Url,
     overall_score: u32,
@@ -89,7 +64,6 @@ impl Report {
                     category: group.category.parse().ok(),
                     severity: group.severity.ok_or(RequestFailed)?,
                     occurrences: group.occurrences,
-                    fix_guide: Some(group.fix_guide),
                 })
             })
             .collect::<Result<_, HostedError>>()?;

@@ -133,55 +133,35 @@ fn fix_reports_both_artifact_parse_errors() {
     assert!(stderr.contains("Local scan: invalid type: boolean `false`, expected a string"));
 }
 
-fn fix_hosted_finding(fix_guide: &str) -> Output {
+#[test]
+fn hosted_fix_ignores_a_guide_in_an_old_cache() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join(".sitecmd");
     std::fs::create_dir(&config).unwrap();
     std::fs::write(
         config.join("last-scan.json"),
-        format!(
-            r#"{{"hosted":{{"connectOrigin":"https://connect.sitecmd.com","siteId":"site_a",
+        r#"{"hosted":{"connectOrigin":"https://connect.invalid","siteId":"site_a",
             "scanId":"hs_a","url":"https://example.com","overallScore":80,
-            "timestamp":"2026-11-21T16:00:00.000Z","categoryScores":{{}},
-            "issues":[{{"checkId":"security.headers","title":"Missing headers",
-            "category":"security","severity":"high","occurrences":4{fix_guide}}}]}}}}"#
-        ),
+            "timestamp":"2026-11-21T16:00:00.000Z","categoryScores":{},
+            "issues":[{"checkId":"security.headers","title":"Missing headers",
+            "category":"security","severity":"high","occurrences":4,
+            "fixGuide":{"steps":["Outdated instructions"]}}]}}"#,
     )
     .unwrap();
-    Command::new(cli_binary())
+    let output = Command::new(cli_binary())
         .current_dir(dir.path())
+        .env("SITECMD_CONNECT_ORIGIN", "https://connect.invalid")
+        .env("SITECMD_TOKEN", "")
         .args(["fix", "--id", "security.headers"])
         .output()
-        .unwrap()
-}
-
-#[test]
-fn a_hosted_finding_without_a_guide_says_so() {
-    // Bug: A hosted finding Connect has no guide for prints empty or module-written fix text.
-    let output = fix_hosted_finding(r#","fixGuide":null"#);
+        .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         concat!(
             "security.headers - Missing headers\n\n",
-            "SiteCMD doesn't have fix text for this check yet.\n",
-            "\n---\nFix applied? Run `sitecmd scan --diff` to verify.\n",
-        )
-    );
-}
-
-#[test]
-fn fix_reads_an_old_last_scan_as_missing() {
-    // Bug: A hosted last-scan.json saved before fix guides crashes fix or prints module-written text.
-    let output = fix_hosted_finding("");
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        concat!(
-            "security.headers - Missing headers\n\n",
-            "Run `sitecmd scan` again to fetch the fix text for this check.\n",
+            "SiteCMD couldn't fetch fix text. Check your sign-in and try `sitecmd fix` again.\n",
             "\n---\nFix applied? Run `sitecmd scan --diff` to verify.\n",
         )
     );

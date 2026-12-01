@@ -15,6 +15,13 @@ impl RequestUrl {
             .append_pair("cursor", check.as_str());
         self
     }
+    pub(crate) fn with_guide_check(mut self, check: &CheckId) -> Self {
+        self.0
+            .query_pairs_mut()
+            .append_pair("check", check.as_str())
+            .append_pair("limit", "1");
+        self
+    }
     pub(crate) fn with_scan_cursor(mut self, timestamp: &Timestamp, scan: &Identifier) -> Self {
         self.0
             .query_pairs_mut()
