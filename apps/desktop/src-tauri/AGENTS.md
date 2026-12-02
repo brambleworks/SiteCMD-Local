@@ -62,7 +62,8 @@ for benchmarking or CI. The host clamps valid values to 1 through 8 and refuses 
 - `wasmtime-wasi` and `wasi-common` stay banned in `deny.toml`; the fixture in
   `/tools/scripts/testdata/deny-wasi/` proves the ban rejects them
   (`/tools/scripts/audit/check-rust-dependency-policy.mjs`).
-- `pnpm audit:deps:rust` fails on a yanked crate in `Cargo.lock` as well as on an unexpected advisory, and names the crate either way (`/tools/scripts/format-rust-audit-finding.mjs`).
+- `pnpm audit:deps:rust` fails on a yanked crate in `Cargo.lock` as well as on an unexpected
+  advisory, and names the crate either way (`/tools/scripts/format-rust-audit-finding.mjs`).
 - `deny.toml` and `/tools/scripts/audit-rust-deps.mjs` accept one advisory, RUSTSEC-2026-0620
   (curve25519-dalek's AVX-512 backend, which 4.x builds only on nightly), until crypto_box moves to
   curve25519-dalek 5.1. The audit script fails once the advisory stops being reported, so the
