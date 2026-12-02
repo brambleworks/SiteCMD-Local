@@ -10,16 +10,15 @@ use super::{
     client, connect_client, request_finished_scan, Clock, ConnectedServiceClient, HostedError,
     ScanRequestError, SystemClock,
 };
-use crate::cli::check::{
-    regression_heading, regression_issue_line, threshold_failure_for_score, FIRST_BASELINE,
-};
+use crate::cli::check::{regression_heading, regression_issue_line, FIRST_BASELINE};
+use crate::cli::scan::severity_gate_failure;
 use crate::core::scan_types::Severity;
 
 pub(in crate::cli) async fn run(
     target: &Url,
     dir: &Path,
     strict: bool,
-    threshold: u32,
+    fail_on: Option<Severity>,
 ) -> Result<u8, HostedError> {
     let client = connect_client(None)?;
     run_with(
@@ -27,7 +26,7 @@ pub(in crate::cli) async fn run(
         target,
         dir,
         strict,
-        threshold,
+        fail_on,
         &SystemClock,
         io::stderr(),
     )
@@ -39,7 +38,7 @@ pub(super) async fn run_with(
     target: &Url,
     dir: &Path,
     strict: bool,
-    threshold: u32,
+    fail_on: Option<Severity>,
     clock: &impl Clock,
     mut output: impl Write,
 ) -> Result<u8, HostedError> {
@@ -84,7 +83,7 @@ pub(super) async fn run_with(
         .as_ref()
         .and_then(|cache| cache.baseline_for(&report, &report.scan_id))
         .or(previous);
-    let code = verdict(&mut output, &report, baseline, strict, threshold)
+    let code = verdict(&mut output, &report, baseline, strict, fail_on)
         .map_err(|_| HostedError::RequestFailed)?;
     report::export_artifact(
         dir,
@@ -127,15 +126,11 @@ fn verdict(
     report: &Report,
     baseline: Option<&Report>,
     strict: bool,
-    threshold: u32,
+    fail_on: Option<Severity>,
 ) -> io::Result<u8> {
-    if let Some(message) = threshold_failure_for_score(report.score(), threshold, || {
-        report
-            .issues
-            .iter()
-            .filter(|issue| issue.severity == Severity::Critical)
-            .count()
-    }) {
+    if let Some(message) =
+        severity_gate_failure(report.issues.iter().map(|issue| issue.severity), fail_on)
+    {
         writeln!(output, "{message}")?;
         return Ok(1);
     }

@@ -4,13 +4,13 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant as WallClock};
 
 use reqwest::{Response, StatusCode};
-use sitecmd_protocol::engine_abi::{BodyRef, LocalSiteAnswer, LocalSiteRequest};
+use sitecmd_protocol::engine_abi::{BodyRef, LocalSiteRequest};
 use tokio::time::Instant;
 use url::{Host, Url};
 
 use super::local_redirects::{RedirectWalk, WalkEnd};
 use crate::constants::{HTTP_CLIENT_TIMEOUT, MAX_BODY_SIZE};
-use crate::core::scan_types::{actionable, Category, ScanResult, ScanType};
+use crate::core::scan_types::{Category, CategoryIssues, ScanResult, ScanType};
 use crate::http_client::BodyReadError;
 use crate::network_policy::{self, LocalOrigin, UrlPolicy};
 
@@ -25,7 +25,6 @@ const URL_CREDENTIALS: &str = "Remove the username and password from the local s
 const REDIRECT_LOOP: &str = "The local site has a redirect loop.";
 const TOO_MANY_REDIRECTS: &str = "The local site redirected too many times.";
 const INVALID_REDIRECT: &str = "The local site sent an invalid redirect.";
-const INVALID_ENGINE_SCORE: &str = "The engine returned an invalid local scan score.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lane {
@@ -301,43 +300,14 @@ fn evaluate_local(
     let answer = engine
         .local_site_evaluate(&request, &body)
         .map_err(|error| error.to_string())?;
-    local_scan_result(request, answer, scan_type, start)
-}
-
-fn local_scan_result(
-    request: LocalSiteRequest,
-    answer: LocalSiteAnswer,
-    scan_type: ScanType,
-    start: WallClock,
-) -> Result<ScanResult, String> {
     use sitecmd_protocol::time::UtcTimestamp;
 
-    let overall = answer.score.overall;
-    if !(0.0..=100.0).contains(&overall) || overall.fract() != 0.0 {
-        return Err(INVALID_ENGINE_SCORE.into());
-    }
-    let categories = answer.categories.ok_or(INVALID_ENGINE_SCORE)?;
-    if categories.iter().any(|row| row.score > 100) {
-        return Err(INVALID_ENGINE_SCORE.into());
-    }
-    if answer.fix_points.len() != actionable(&answer.results).count()
-        || answer
-            .fix_points
-            .iter()
-            .map(|&points| u64::from(points))
-            .sum::<u64>()
-            > 100 - overall as u64
-    {
-        return Err(INVALID_ENGINE_SCORE.into());
-    }
     Ok(ScanResult {
         url: request.final_url,
         mode: "predeploy".into(),
         scan_type,
-        overall_score: overall as u32,
-        categories,
+        categories: CategoryIssues::from_results(&answer.results),
         issues: answer.results,
-        fix_points: answer.fix_points,
         detected_stack: None,
         duration_ms: start.elapsed().as_millis() as u64,
         timestamp: UtcTimestamp::from_timestamp_millis(request.now_ms)

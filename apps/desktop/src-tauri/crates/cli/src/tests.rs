@@ -1,12 +1,12 @@
 use super::*;
 
 #[test]
-fn gate_threshold_consumes_exactly_one_value() {
+fn gate_fail_on_consumes_exactly_one_value() {
     let args = parse_gate_args(
         [
             "--connection-export",
             "connection.sitecmd",
-            "--threshold",
+            "--fail-on",
             "medium",
             "--strict",
             "--path",
@@ -23,12 +23,12 @@ fn gate_threshold_consumes_exactly_one_value() {
 }
 
 #[test]
-fn gate_threshold_is_valid_as_the_last_option() {
+fn gate_fail_on_is_valid_as_the_last_option() {
     let args = parse_gate_args(
         [
             "--connection-export",
             "connection.sitecmd",
-            "--threshold",
+            "--fail-on",
             "high",
         ]
         .into_iter()
@@ -123,13 +123,10 @@ fn cwv_and_no_browser_are_unknown_flags() {
 }
 
 #[test]
-fn check_accepts_fail_under_and_its_deprecated_threshold_alias() {
-    let new = parse_check_args(["--fail-under", "80"].into_iter().map(str::to_string))
-        .expect("fail-under");
-    assert_eq!(new.threshold, Some(80));
-    let old = parse_check_args(["--threshold", "75"].into_iter().map(str::to_string))
-        .expect("threshold alias");
-    assert_eq!(old.threshold, Some(75));
+fn check_accepts_fail_on() {
+    let check =
+        parse_check_args(["--fail-on", "high"].into_iter().map(str::to_string)).expect("fail-on");
+    assert_eq!(check.fail_on, Some(Severity::High));
 }
 
 #[test]
@@ -174,7 +171,7 @@ fn gate_names_the_file_its_verdict_is_written_to() {
 }
 
 #[test]
-fn gate_accepts_fail_on_and_its_deprecated_threshold_alias() {
+fn gate_validates_fail_on() {
     let new = parse_gate_args(
         ["--connection-export", "c.sitecmd", "--fail-on", "medium"]
             .into_iter()
@@ -192,18 +189,10 @@ fn gate_accepts_fail_on_and_its_deprecated_threshold_alias() {
 }
 
 #[test]
-fn scan_accepts_a_findings_gate_beside_the_score_gate() {
-    let args = parse_scan_args(
-        ["--fail-under", "90", "--fail-on", "high"]
-            .into_iter()
-            .map(str::to_string),
-    )
-    .expect("both gates");
-    assert_eq!(args.fail_under, Some(90));
-    assert_eq!(
-        args.fail_on,
-        Some(sitecmd_runtime::core::scan_types::Severity::High)
-    );
+fn scan_accepts_fail_on() {
+    let args =
+        parse_scan_args(["--fail-on", "high"].into_iter().map(str::to_string)).expect("fail-on");
+    assert_eq!(args.fail_on, Some(Severity::High));
 }
 
 #[test]

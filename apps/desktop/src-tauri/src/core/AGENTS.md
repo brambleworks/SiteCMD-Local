@@ -16,7 +16,8 @@ access, and the Web Scan vocabulary.
 - `scan_scope.rs`: ignore and scope decisions for the walker.
 - `safe_fs.rs`, `filesystem.rs`: bounded reads from untrusted project trees and the read cap.
 - `engine_facts/`: host facts offered to the session: file inventory, npm manifests and
-  lockfiles, Git hook activation, path presence, and local database offers.
+  lockfiles, Git hook activation, path presence, and local database offers. A remote database
+  target is described only by a fixed host class, never its host, name or credentials.
 - `engine_io.rs`: `ProjectIo`, the `HostIo` implementation that answers wants from the project.
 - `database_targets.rs` and `database_targets/`: local database discovery from dotenv files,
   used only with `--inspect-local-databases`.

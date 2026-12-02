@@ -14,3 +14,12 @@ cargo test --locked --workspace
 
 The pinned Rust toolchain is selected from the workspace directory. For a
 targeted run, add `-p` and the package name.
+
+The default suites cover PostgreSQL expression classification and schema replies
+with fixtures that run without a database. To exercise the catalog queries, set
+`SITECMD_POSTGRES_TEST_URL` to a localhost maintenance database on a disposable
+PostgreSQL instance. The integration fixtures create and drop their own databases.
+
+```bash
+cargo test --locked -p sitecmd-runtime --lib postgres_live -- --ignored
+```

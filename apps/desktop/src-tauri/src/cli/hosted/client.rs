@@ -1,6 +1,6 @@
-//! The Connect routes and response projections used by a hosted scan.
+//! Connect routes and response projections for hosted findings and scans.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::hash::Hash;
 
 use reqwest::Method;
@@ -8,7 +8,6 @@ use serde::Deserialize;
 use sitecmd_protocol::sync::wire::{CheckId, Digest, Identifier, Timestamp};
 use url::Url;
 
-use super::report::FixGuide;
 use super::{HostedError, HostedError::RequestFailed};
 use crate::connected_service::{ConnectedServiceClient, ConnectedServiceError, NO_BODY};
 use crate::core::scan_types::Severity;
@@ -21,10 +20,13 @@ struct Page<T, C = Identifier> {
     next_cursor: Option<C>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Site {
     id: Identifier,
     url: Url,
+    /// The finish time of the latest applied scan, or null before the first one.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    last_scan_at: Option<Timestamp>,
 }
 
 #[derive(Debug)]
@@ -76,19 +78,6 @@ struct Acknowledgment {
 }
 
 #[derive(Deserialize)]
-pub(super) struct SiteScore {
-    pub(super) score: Score,
-    pub(super) last_scan_at: Option<Timestamp>,
-}
-
-#[derive(Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Score {
-    pub(super) overall: u32,
-    pub(super) per_category: BTreeMap<String, u32>,
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum GroupState {
     Active,
@@ -112,8 +101,6 @@ pub(super) struct Group {
     pub(super) category: String,
     pub(super) severity: Option<Severity>,
     pub(super) occurrences: u32,
-    #[serde(default)]
-    pub(super) fix_guide: Option<FixGuide>,
     state: GroupState,
     sources: Vec<Source>,
     dormant: bool,
@@ -161,6 +148,25 @@ pub(super) async fn read_site(
     target: &Url,
     observe_date: &mut impl FnMut(Option<jiff::Timestamp>),
 ) -> Result<(Identifier, Url), ReadError> {
+    let site = find_site_entry(client, observe_date, |sites| {
+        sites
+            .iter()
+            .find(|site| same_origin(&site.url, target))
+            .or_else(|| {
+                sites
+                    .iter()
+                    .find(|site| uses_default_https(&site.url, target))
+            })
+    })
+    .await?;
+    Ok((site.id, site.url))
+}
+
+async fn find_site_entry(
+    client: &ConnectedServiceClient,
+    observe_date: &mut impl FnMut(Option<jiff::Timestamp>),
+    select: impl Fn(&[Site]) -> Option<&Site>,
+) -> Result<Site, ReadError> {
     let mut cursor = None;
     let mut seen = HashSet::new();
     loop {
@@ -169,17 +175,8 @@ pub(super) async fn read_site(
             url = url.with_cursor(cursor);
         }
         let page: Page<Site> = client.get_with_date(url, &mut *observe_date).await?;
-        if let Some(site) = page
-            .items
-            .iter()
-            .find(|site| same_origin(&site.url, target))
-            .or_else(|| {
-                page.items
-                    .iter()
-                    .find(|site| uses_default_https(&site.url, target))
-            })
-        {
-            return Ok((site.id.clone(), site.url.clone()));
+        if let Some(site) = select(&page.items) {
+            return Ok(site.clone());
         }
         if !advance(&mut cursor, page.next_cursor, &mut seen)? {
             return Err(HostedError::SiteNotInAccount.into());
@@ -360,12 +357,19 @@ pub(super) async fn poll(
     client.request_at(Method::GET, url, None, now).await
 }
 
-pub(super) async fn score(
+pub(super) async fn last_scan_at(
     client: &ConnectedServiceClient,
     site: &Identifier,
-) -> Result<SiteScore, HostedError> {
-    let url = client.url(&["v1", "sites", site, "score"])?;
-    Ok(client.request(Method::GET, url, None, NO_BODY).await?)
+) -> Result<Option<jiff::Timestamp>, HostedError> {
+    let entry = find_site_entry(client, &mut |_| {}, |sites| {
+        sites.iter().find(|entry| entry.id == *site)
+    })
+    .await
+    .map_err(|error| error.error)?;
+    entry
+        .last_scan_at
+        .map(|at| at.parse().map_err(|_| RequestFailed))
+        .transpose()
 }
 
 pub(super) async fn groups(
@@ -386,4 +390,41 @@ pub(super) async fn groups(
             return Ok(groups);
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::cli) struct FixGuide {
+    #[serde(default)]
+    pub(in crate::cli) plain_only: bool,
+    pub(in crate::cli) lead: Option<String>,
+    #[serde(default)]
+    pub(in crate::cli) plain: Vec<String>,
+    pub(in crate::cli) steps: Vec<String>,
+    #[serde(default)]
+    pub(in crate::cli) platforms: Vec<PlatformGuide>,
+}
+
+#[derive(Deserialize)]
+pub(in crate::cli) struct PlatformGuide {
+    pub(in crate::cli) key: String,
+    #[serde(alias = "displayName")]
+    pub(in crate::cli) display_name: Option<String>,
+    pub(in crate::cli) steps: Vec<String>,
+}
+
+pub(super) async fn fix_guide(
+    client: &ConnectedServiceClient,
+    site: &Identifier,
+    check: &CheckId,
+) -> Result<Option<FixGuide>, HostedError> {
+    #[derive(Deserialize)]
+    struct OccurrenceGuide {
+        fix_guide: Option<FixGuide>,
+    }
+    let url = client
+        .url(&["v1", "sites", site, "occurrences"])?
+        .with_guide_check(check);
+    let answer: OccurrenceGuide = client.request(Method::GET, url, None, NO_BODY).await?;
+    Ok(answer.fix_guide)
 }

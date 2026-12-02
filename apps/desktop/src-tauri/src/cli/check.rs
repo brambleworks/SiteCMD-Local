@@ -17,21 +17,21 @@ use super::lane::{self, Lane, LOCAL_CHECKS_NOTICE};
 pub struct CheckArgs {
     pub install: bool,
     pub strict: bool,
-    pub threshold: Option<u32>,
+    pub fail_on: Option<Severity>,
 }
 
 /// Run the check subcommand.
 ///
-/// Returns 0 for a pass, 1 for a regression or threshold failure, and an error for scan failures.
+/// Returns 0 for a pass, 1 for a regression or severity gate failure, and an error for scan failures.
 pub async fn run(args: CheckArgs) -> Result<u8, String> {
     if args.install {
-        install_hook(args.strict)
+        install_hook(args.strict, args.fail_on)
     } else {
         run_check(args).await
     }
 }
 
-fn install_hook(strict: bool) -> Result<u8, String> {
+fn install_hook(strict: bool, fail_on: Option<Severity>) -> Result<u8, String> {
     use std::io::Write;
 
     let cwd = std::env::current_dir()
@@ -40,11 +40,13 @@ fn install_hook(strict: bool) -> Result<u8, String> {
     std::fs::create_dir_all(&hooks_dir)
         .map_err(|e| format!("failed to create {}: {}", hooks_dir.display(), e))?;
 
-    let check_cmd = if strict {
-        "sitecmd check --strict"
-    } else {
-        "sitecmd check"
-    };
+    let mut check_cmd = String::from("sitecmd check");
+    if strict {
+        check_cmd.push_str(" --strict");
+    }
+    if let Some(severity) = fail_on {
+        check_cmd.push_str(&format!(" --fail-on {severity}"));
+    }
 
     let script = format!(
         "#!/bin/sh\n# SiteCMD pre-push Web Scan check\nif command -v sitecmd >/dev/null 2>&1 && [ -d .sitecmd ]; then\n  {}\nfi\n",
@@ -87,13 +89,11 @@ async fn run_check(args: CheckArgs) -> Result<u8, String> {
         .ok_or_else(|| "No .sitecmd/ directory found. Run `sitecmd init` first.".to_string())?;
 
     let config = crate::cli::read_config(&sitecmd_dir)?;
-    // Determine threshold: flag > config fail_under > 0
-    let threshold: u32 = args.threshold.or(config.fail_under).unwrap_or(0);
-    if !args.strict && threshold == 0 {
+    let fail_on = args.fail_on.or(config.fail_on);
+    if !args.strict && fail_on.is_none() {
         eprintln!(
-            "sitecmd check: no threshold configured; passing. Set fail_under in \
-             .sitecmd/config.json or pass --threshold to enforce a minimum score, \
-             or use --strict to fail on new issues."
+            "sitecmd check: no gate configured. Set fail_on in .sitecmd/config.json, \
+             pass --fail-on to check open issues by severity, or use --strict to fail on new issues."
         );
         return Ok(0);
     }
@@ -102,7 +102,7 @@ async fn run_check(args: CheckArgs) -> Result<u8, String> {
         .await
         .map_err(|error| error.to_string())?;
     if target.lane() == Lane::Hosted {
-        return hosted::check::run(&target.url, &sitecmd_dir, args.strict, threshold)
+        return hosted::check::run(&target.url, &sitecmd_dir, args.strict, fail_on)
             .await
             .map_err(|error| error.command_message());
     }
@@ -114,43 +114,15 @@ async fn run_check(args: CheckArgs) -> Result<u8, String> {
         let requested_url = target.url.clone();
         let scan = run_fresh_scan(target).await?;
         export_native_scan(&sitecmd_dir, &scan, &requested_url);
-        return Ok(strict_verdict(&scan, baseline.as_ref(), threshold));
+        return Ok(strict_verdict(&scan, baseline.as_ref(), fail_on));
     }
 
     // Try to use cached scan; re-scan if missing or stale
     let scan = load_or_rescan(&sitecmd_dir, target).await?;
-    Ok(threshold_verdict(&scan, threshold))
-}
-
-fn threshold_failure(scan: &ScanResult, threshold: u32) -> Option<String> {
-    threshold_failure_for_score(scan.overall_score, threshold, || {
-        actionable(&scan.issues)
-            .filter(|issue| issue.severity == Severity::Critical)
-            .count()
-    })
-}
-
-pub(super) fn threshold_failure_for_score(
-    score: u32,
-    threshold: u32,
-    critical_count: impl FnOnce() -> usize,
-) -> Option<String> {
-    (score < threshold).then(|| {
-        format!(
-            "Check failed: score {score}/100 is below threshold {threshold} ({} critical issues)",
-            critical_count()
-        )
-    })
-}
-
-fn threshold_verdict(scan: &ScanResult, threshold: u32) -> u8 {
-    match threshold_failure(scan, threshold) {
-        Some(message) => {
-            eprintln!("{message}");
-            1
-        }
-        None => 0,
-    }
+    Ok(super::scan::severity_exit_code(
+        actionable(&scan.issues).map(|issue| issue.severity),
+        fail_on,
+    ))
 }
 
 fn new_issues<'a>(scan: &'a ScanResult, baseline: &HashSet<String>) -> Vec<&'a CheckResult> {
@@ -175,10 +147,18 @@ pub(super) fn regression_issue_line(
     format!("  [{severity:?}] {check_id} - {title}")
 }
 
-/// Apply the score threshold, then fail on checks absent from the baseline.
-fn strict_verdict(scan: &ScanResult, baseline: Option<&HashSet<String>>, threshold: u32) -> u8 {
-    if threshold > 0 && scan.overall_score < threshold {
-        return threshold_verdict(scan, threshold);
+/// Apply the severity gate before checking for issues absent from the baseline.
+fn strict_verdict(
+    scan: &ScanResult,
+    baseline: Option<&HashSet<String>>,
+    fail_on: Option<Severity>,
+) -> u8 {
+    let exit_code = super::scan::severity_exit_code(
+        actionable(&scan.issues).map(|issue| issue.severity),
+        fail_on,
+    );
+    if exit_code != 0 {
+        return exit_code;
     }
 
     let Some(baseline) = baseline else {
@@ -312,14 +292,12 @@ mod tests {
         }
     }
 
-    fn scan(score: u32, issues: Vec<CheckResult>) -> ScanResult {
+    fn scan(issues: Vec<CheckResult>) -> ScanResult {
         ScanResult {
             url: "https://example.com".to_string(),
             mode: "live".to_string(),
             scan_type: ScanType::Health,
-            overall_score: score,
             categories: vec![],
-            fix_points: vec![0; issues.len()],
             issues,
             detected_stack: None,
             duration_ms: 100,
@@ -333,18 +311,20 @@ mod tests {
 
     #[test]
     fn check_counts_only_actionable_critical_results() {
-        // A passing critical check can inflate the cached score failure count.
-        let scan = scan(55, local_results());
-        assert_eq!(
-            threshold_failure(&scan, 80).as_deref(),
-            Some("Check failed: score 55/100 is below threshold 80 (1 critical issues)")
+        let scan = scan(local_results());
+        let failure = super::super::scan::severity_gate_failure(
+            actionable(&scan.issues).map(|issue| issue.severity),
+            Some(Severity::Critical),
         );
-        assert_eq!(threshold_verdict(&scan, 80), 1);
+        assert_eq!(
+            failure.as_deref(),
+            Some("Failed: 1 open issue at or above critical")
+        );
     }
 
     #[test]
     fn strict_check_reports_one_new_issue_and_stores_one_baseline_id() {
-        let scan = scan(90, local_results());
+        let scan = scan(local_results());
         let detail = "security.env_leak";
         let empty = ids(&[]);
         let found = new_issues(&scan, &empty);
@@ -355,7 +335,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [detail]
         );
-        assert_eq!(strict_verdict(&scan, Some(&empty), 0), 1);
+        assert_eq!(strict_verdict(&scan, Some(&empty), None), 1);
 
         let dir = tempfile::tempdir().unwrap();
         let requested_url = url::Url::parse(&scan.url).unwrap();
@@ -369,7 +349,7 @@ mod tests {
             read_baseline_failing_ids(dir.path(), &other_page).unwrap(),
             None
         );
-        assert_eq!(strict_verdict(&scan, Some(&ids(&[detail])), 0), 0);
+        assert_eq!(strict_verdict(&scan, Some(&ids(&[detail])), None), 0);
     }
 
     fn local_results() -> Vec<CheckResult> {
@@ -388,60 +368,40 @@ mod tests {
     }
 
     #[test]
-    fn threshold_verdict_fails_below_and_passes_at_threshold() {
-        let s = scan(79, vec![]);
-        assert_eq!(threshold_verdict(&s, 80), 1);
-        let s = scan(80, vec![]);
-        assert_eq!(threshold_verdict(&s, 80), 0);
-    }
-
-    #[test]
-    fn threshold_verdict_zero_threshold_always_passes() {
-        let s = scan(1, vec![issue("a", Severity::Critical, CheckStatus::Fail)]);
-        assert_eq!(threshold_verdict(&s, 0), 0);
-    }
-
-    #[test]
     fn strict_verdict_fails_on_a_new_failing_check_id() {
-        let s = scan(
-            95,
-            vec![issue(
-                "security.headers.hsts",
-                Severity::High,
-                CheckStatus::Fail,
-            )],
-        );
-        assert_eq!(strict_verdict(&s, Some(&ids(&["seo.title"])), 0), 1);
+        let s = scan(vec![issue(
+            "security.headers.hsts",
+            Severity::High,
+            CheckStatus::Fail,
+        )]);
+        assert_eq!(strict_verdict(&s, Some(&ids(&["seo.title"])), None), 1);
     }
 
     #[test]
     fn strict_verdict_passes_when_all_failing_ids_were_already_in_the_baseline() {
-        let s = scan(
-            95,
-            vec![issue("seo.title", Severity::High, CheckStatus::Warn)],
-        );
-        assert_eq!(strict_verdict(&s, Some(&ids(&["seo.title"])), 0), 0);
+        let s = scan(vec![issue("seo.title", Severity::High, CheckStatus::Warn)]);
+        assert_eq!(strict_verdict(&s, Some(&ids(&["seo.title"])), None), 0);
     }
 
     #[test]
     fn strict_verdict_ignores_passing_checks() {
-        let s = scan(
-            100,
-            vec![issue("brand.new", Severity::High, CheckStatus::Pass)],
-        );
-        assert_eq!(strict_verdict(&s, Some(&ids(&[])), 0), 0);
+        let s = scan(vec![issue("brand.new", Severity::High, CheckStatus::Pass)]);
+        assert_eq!(strict_verdict(&s, Some(&ids(&[])), None), 0);
     }
 
     #[test]
     fn strict_verdict_without_a_baseline_passes_as_the_first_run() {
-        let s = scan(40, vec![issue("a", Severity::Critical, CheckStatus::Fail)]);
-        assert_eq!(strict_verdict(&s, None, 0), 0);
+        let s = scan(vec![issue("a", Severity::Critical, CheckStatus::Fail)]);
+        assert_eq!(strict_verdict(&s, None, None), 0);
     }
 
     #[test]
-    fn strict_verdict_still_enforces_the_score_threshold() {
-        let s = scan(50, vec![]);
-        assert_eq!(strict_verdict(&s, Some(&ids(&[])), 80), 1);
+    fn strict_verdict_fails_on_an_existing_issue_at_the_configured_severity() {
+        let s = scan(vec![issue("a", Severity::High, CheckStatus::Fail)]);
+        assert_eq!(
+            strict_verdict(&s, Some(&ids(&["a"])), Some(Severity::High)),
+            1
+        );
     }
 
     #[test]
@@ -453,7 +413,7 @@ mod tests {
     fn native_scan_cache_does_not_store_a_redirect_entry_query() {
         let dir = tempfile::tempdir().unwrap();
         let url = url::Url::parse("https://example.com/signed?token=cache-fixture").unwrap();
-        super::super::export::export_scan(dir.path(), &scan(90, vec![]), &url).unwrap();
+        super::super::export::export_scan(dir.path(), &scan(vec![]), &url).unwrap();
         let artifact = super::super::read_last_scan(dir.path()).unwrap().unwrap();
         assert!(!artifact.contains("cache-fixture"));
         let cached: CachedScan<ScanResult> = serde_json::from_str(&artifact).unwrap();
@@ -467,7 +427,7 @@ mod tests {
         let url = format!("http://{}/", listener.local_addr().unwrap());
         drop(listener);
         for path in ["", "en/"] {
-            let mut cached = scan(91, vec![]);
+            let mut cached = scan(vec![]);
             cached.url = format!("{url}{path}");
             cached.timestamp = now_utc().to_rfc3339();
             let requested_url = url::Url::parse(&url).unwrap();
@@ -477,7 +437,6 @@ mod tests {
             let reused = load_or_rescan(dir.path(), target).await.unwrap();
             assert_eq!(reused.url, cached.url);
             assert_eq!(reused.timestamp, cached.timestamp);
-            assert_eq!(reused.overall_score, 91);
         }
     }
 
@@ -489,7 +448,7 @@ mod tests {
         let target = lane::Target::resolve(&format!("{origin}/app"), None)
             .await
             .unwrap();
-        let mut cached = scan(100, vec![]);
+        let mut cached = scan(vec![]);
         cached.url = format!("{origin}/about");
         cached.timestamp = now_utc().to_rfc3339();
         let cached_url = url::Url::parse(&cached.url).unwrap();
@@ -504,7 +463,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
-        let mut cached = scan(100, vec![]);
+        let mut cached = scan(vec![]);
         cached.url = url.clone();
         cached.timestamp = now_utc().to_rfc3339();
         let mut artifact = serde_json::to_value(&cached).unwrap();
@@ -528,7 +487,7 @@ mod tests {
     async fn cached_check_propagates_a_baseline_refusal() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("fixture.json");
-        std::fs::write(&file, serde_json::to_vec(&scan(90, vec![])).unwrap()).unwrap();
+        std::fs::write(&file, serde_json::to_vec(&scan(vec![])).unwrap()).unwrap();
         std::os::unix::fs::symlink(file, dir.path().join("last-scan.json")).unwrap();
 
         let target = lane::Target::resolve("http://127.0.0.1:1", None)
@@ -543,7 +502,7 @@ mod tests {
     fn strict_baseline_refuses_a_link_to_a_regular_file() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("fixture.json");
-        std::fs::write(&target, serde_json::to_vec(&scan(90, vec![])).unwrap()).unwrap();
+        std::fs::write(&target, serde_json::to_vec(&scan(vec![])).unwrap()).unwrap();
         std::os::unix::fs::symlink(target, dir.path().join("last-scan.json")).unwrap();
         let requested_url = url::Url::parse("https://example.com").unwrap();
         let error = read_baseline_failing_ids(dir.path(), &requested_url).unwrap_err();
@@ -553,14 +512,11 @@ mod tests {
     #[test]
     fn baseline_ids_come_from_failing_issues_in_last_scan_json() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let baseline = scan(
-            70,
-            vec![
-                issue("failing.one", Severity::High, CheckStatus::Fail),
-                issue("warning.two", Severity::Low, CheckStatus::Warn),
-                issue("passing.three", Severity::High, CheckStatus::Pass),
-            ],
-        );
+        let baseline = scan(vec![
+            issue("failing.one", Severity::High, CheckStatus::Fail),
+            issue("warning.two", Severity::Low, CheckStatus::Warn),
+            issue("passing.three", Severity::High, CheckStatus::Pass),
+        ]);
         let requested_url = url::Url::parse(&baseline.url).unwrap();
         super::super::export::export_scan(dir.path(), &baseline, &requested_url).unwrap();
 

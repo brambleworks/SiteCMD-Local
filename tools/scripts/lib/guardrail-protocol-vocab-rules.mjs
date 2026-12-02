@@ -22,7 +22,7 @@ export function protocolVocabFailures(read) {
   const missingSeverity = SEVERITY_HELPER_PINS.filter((pin) => !vocabSource.includes(pin));
   if (missingSeverity.length > 0) {
     failures.push(
-      `${VOCAB_SOURCE} must keep the canonical Severity helper surface (missing: ${missingSeverity.join(", ")}); the desktop and hosted scorer both resolve severity strings/ranks through it.`,
+      `${VOCAB_SOURCE} must keep the canonical Severity helper surface (missing: ${missingSeverity.join(", ")}); the CLI and connected service share its severity strings and order.`,
     );
   }
   const missingCategory = CATEGORY_HELPER_PINS.filter((pin) => !vocabSource.includes(pin));

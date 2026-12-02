@@ -11,6 +11,30 @@ public repository history.
 
 ## [Unreleased]
 
+### Changed
+
+- Web Scan terminal output shows open issues by severity. Local watch reports
+  changes to the open issue set or its severity counts.
+- `sitecmd check --fail-on <severity>` exits 1 for an open issue at or above the
+  chosen severity. Use `fail_on` in `.sitecmd/config.json` to set the default.
+- This release requires a results-only engine module. Update `engine.lock`,
+  `ENGINE_ABI_VERSION`, and the ABI version in `tools/scripts/fetch-engine.mjs`
+  together when pinning that module.
+
+### Removed
+
+- Removed the SiteCMD Score and fix points from Web Scan output, saved artifacts,
+  and local storage.
+- Removed the `--fail-under` and `--threshold` flags and the `fail_under` config key.
+- Removed the gate Action's `threshold` input. Use `fail-on` to set the severity; it defaults to `high`.
+
+### Fixed
+
+- Keep the SQLite schema snapshot available when a local database has an expression index.
+- Record PostgreSQL and SQLite expression keys and partial indexes in local schema snapshots.
+- Count applied Drizzle migrations using the configured history table and PostgreSQL schema.
+- Surface remote MySQL and PostgreSQL targets in Code Scan using fixed host classifications.
+
 ## [2.1.1] - 2026-11-30
 
 ### Fixed

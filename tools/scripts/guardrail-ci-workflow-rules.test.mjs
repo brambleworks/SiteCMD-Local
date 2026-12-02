@@ -249,6 +249,7 @@ it.each([
   "rustc --print cfg",
   "if cargo check --locked; then echo ok; fi",
   "node tools/scripts/build-standin.mjs",
+  "node tools/scripts/build-scorer-wasm.mjs",
   "env CI=true pnpm exec node tools/scripts/build-standin.mjs",
   "npx --yes node tools/scripts/build-standin.mjs",
   "node tools/scripts/cli-smoke.mjs",

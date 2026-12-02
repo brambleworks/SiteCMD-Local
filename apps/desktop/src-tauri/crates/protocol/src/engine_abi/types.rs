@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::code_domain::CodeScanDomain;
 use crate::code_scan::CodeIssue;
 use crate::manifest::ManifestDigest;
-use crate::score::{CategoryScore, ScoreSnapshot};
 use crate::sync::wire::CheckId;
 use crate::vocab::{Category, CheckResult, IssueConfidence, Severity};
 
@@ -15,7 +14,7 @@ pub use super::fixes::{
     Patch,
 };
 use super::frame::BodyRef;
-use super::local_site_wire::{category_scores, check_results, ScoreSnapshotWire};
+use super::local_site_wire::check_results;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PathError;
@@ -185,13 +184,7 @@ pub struct SchemaColumn {
     pub not_null: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SchemaIndex {
-    pub table: String,
-    pub columns: Vec<String>,
-    pub unique: bool,
-}
+pub use super::{SchemaIndex, SchemaIndexExpression};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -522,6 +515,10 @@ pub enum Want {
     DatabaseSchema {
         target: String,
     },
+    /// Request a schema snapshot with partial and expression index facts.
+    DatabaseSchemaWithIndexFacts {
+        target: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -773,13 +770,6 @@ pub struct LocalSiteRequest {
 pub struct LocalSiteAnswer {
     #[serde(with = "check_results")]
     pub results: Vec<CheckResult>,
-    #[serde(with = "ScoreSnapshotWire")]
-    pub score: ScoreSnapshot,
-    /// `display_category_scores(results, score)`; None when the score can't be shown per category.
-    #[serde(with = "category_scores")]
-    pub categories: Option<Vec<CategoryScore>>,
-    /// Gains calculated in fix rank order and aligned to uncovered failures and warnings in input order.
-    pub fix_points: Vec<u32>,
 }
 
 /// The entire JSON answer to malformed input.

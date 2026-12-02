@@ -63,7 +63,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd scan --help",
     args: ["scan", "--help"],
-    sha256: "a19e4b0f7826407d069ec07b89d7853863a722b0bfff3352fe00ad52e6b37f96",
+    sha256: "7593472914d8fc0d65aa621644f9ae637d8fcd39b0826981f6867b92692724c0",
   },
   {
     label: "sitecmd fix --help",
@@ -78,7 +78,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd check --help",
     args: ["check", "--help"],
-    sha256: "beb20ffdbdac677ba6d34c0ccc31fe0907ce9eb4ad2105b8704f5932a3f34cc8",
+    sha256: "80a351b106e9c127d5219c8b9a6a8c84889eb654c742aede0eb83713030d543d",
   },
   {
     label: "sitecmd connected --help",
@@ -93,7 +93,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd gate --help",
     args: ["gate", "--help"],
-    sha256: "c5602a21df9880203f45b6124c460816ada582e876105c883f4bf56d711775e7",
+    sha256: "6ea79775c876f340b22f59a5266e67a5352c74eda9d612ca3361582a0394d9ae",
   },
 ];
 
@@ -165,7 +165,14 @@ function checkParserGuards() {
       args: ["scan", "--diff", "--categories", "security"],
       message: "--diff cannot be combined with --categories",
     },
-    { args: ["scan", "--fail-under", "101"], message: "between 0 and 100" },
+    { args: ["scan", "--fail-under", "80"], message: "Unknown option: --fail-under" },
+    { args: ["check", "--fail-under", "80"], message: "Unknown option: --fail-under" },
+    { args: ["check", "--threshold", "80"], message: "Unknown option: --threshold" },
+    { args: ["gate", "--threshold", "high"], message: "Unknown option: --threshold" },
+    {
+      args: ["check", "--fail-on", "unknown"],
+      message: "--fail-on must be critical, high, medium, or low",
+    },
     { args: ["scan", "--cwv"], message: "Unknown option: --cwv" },
     { args: ["scan", "--no-browser"], message: "Unknown option: --no-browser" },
     { args: ["gate", "--db", "sitecmd.db"], message: "Unknown option: --db" },
@@ -176,7 +183,7 @@ function checkParserGuards() {
       fail(`${args.join(" ")} did not fail closed with the expected usage error`);
     }
   }
-  console.log("cli-smoke: parser guardrails ok (categories, scores, retired flags)");
+  console.log("cli-smoke: parser guardrails ok (categories, severity, retired flags)");
 }
 
 function serveFixture() {
@@ -221,15 +228,16 @@ async function checkScan(url) {
   } catch (error) {
     fail(`scan --json emitted invalid JSON (${error.message})`);
   }
-  if (typeof parsed.overallScore !== "number") {
-    fail(`scan JSON has no numeric overallScore (got ${typeof parsed.overallScore})`);
+  if (
+    Object.hasOwn(parsed, "overallScore") ||
+    parsed.categories?.some((category) => Object.hasOwn(category, "score"))
+  ) {
+    fail("scan JSON contains score fields");
   }
   if (!Array.isArray(parsed.issues)) {
     fail("scan JSON has no issues array");
   }
-  console.log(
-    `cli-smoke: scan ok (score ${parsed.overallScore}, ${parsed.issues.length} issues, ${parsed.durationMs}ms)`,
-  );
+  console.log(`cli-smoke: scan ok (${parsed.issues.length} issues, ${parsed.durationMs}ms)`);
 }
 
 function checkAudit() {

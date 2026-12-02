@@ -1,12 +1,19 @@
+use crate::core::database_snapshot::drizzle::{DrizzleMigrations, DEFAULT_TABLE};
 use crate::core::database_snapshot::schema::{schema, Table};
 use crate::core::database_targets::PostgresTarget;
 use ::postgres::types::ToSql;
 use ::postgres::{Config as PostgresConfig, NoTls, Row, Transaction};
-use sitecmd_protocol::engine_abi::{SchemaSnapshot, SchemaSource};
-use std::collections::{HashMap, HashSet};
+use sitecmd_protocol::engine_abi::{
+    SchemaIndex, SchemaIndexExpression, SchemaSnapshot, SchemaSource,
+};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+const POSTGRES_MAX_IDENTIFIER_BYTES: usize = 63;
+const POSTGRES_MAX_INDEX_KEYS: i16 = 32;
 
 pub(in crate::core) fn inspect_local_postgres_database(
     target: &PostgresTarget,
+    drizzle: &DrizzleMigrations,
 ) -> Option<SchemaSnapshot> {
     let PostgresTarget {
         absolute_path,
@@ -22,6 +29,7 @@ pub(in crate::core) fn inspect_local_postgres_database(
     let connection_url = connection_url.to_string();
     let absolute_path = absolute_path.clone();
     let relative_path = relative_path.clone();
+    let drizzle = drizzle.clone();
     std::thread::spawn(move || -> Option<SchemaSnapshot> {
         let mut client = postgres_config(&connection_url).ok()?.connect(NoTls).ok()?;
         let _ = client.simple_query("SET statement_timeout = '3000ms'");
@@ -30,12 +38,16 @@ pub(in crate::core) fn inspect_local_postgres_database(
         // the supplied local role has write privileges. Every catalog query
         // below runs inside this server-enforced read-only transaction.
         let mut transaction = client.build_transaction().read_only(true).start().ok()?;
+        // Deparse user-defined functions with their schema qualifiers.
+        transaction
+            .batch_execute("SET LOCAL search_path = pg_catalog")
+            .ok()?;
 
         let table_rows = transaction
             .query(
                 "SELECT n.nspname, c.relname
-             FROM pg_class c
-             JOIN pg_namespace n ON n.oid = c.relnamespace
+             FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
              WHERE c.relkind IN ('r', 'p')
                AND n.nspname NOT IN ('pg_catalog', 'information_schema')
                AND n.nspname NOT LIKE 'pg_toast%'
@@ -75,33 +87,42 @@ pub(in crate::core) fn inspect_local_postgres_database(
             HashSet::new()
         };
 
-        let has_drizzle_migrations_table = migration_tables
+        let drizzle_table = migration_tables
             .iter()
-            .any(|(_, table_name)| table_name.eq_ignore_ascii_case("__drizzle_migrations"));
-        let applied_drizzle_migration_count = if let Some((schema_name, _)) = migration_tables
-            .iter()
-            .find(|(_, table_name)| table_name.eq_ignore_ascii_case("__drizzle_migrations"))
+            .filter(|(namespace, name)| {
+                name == drizzle.table()
+                    && drizzle
+                        .schema
+                        .as_ref()
+                        .is_none_or(|schema| namespace == schema)
+            })
+            .min_by_key(|(namespace, _)| namespace != "drizzle");
+        let applied_drizzle_migration_count = if let Some((schema_name, table_name)) = drizzle_table
         {
             let row = transaction
                 .query_one(
                     &format!(
-                        "SELECT COUNT(*) FROM {}.__drizzle_migrations",
-                        quote_postgres_identifier(schema_name)
+                        "SELECT COUNT(*) FROM {}.{}",
+                        quote_postgres_identifier(schema_name),
+                        quote_postgres_identifier(table_name),
                     ),
                     &[],
                 )
                 .ok()?;
-            row.try_get::<_, i64>(0).ok()?.max(0) as usize
+            Some(row.try_get::<_, i64>(0).ok()?.max(0) as usize)
         } else {
-            0
+            None
         };
 
         let selected: Vec<_> = migration_tables
-            .into_iter()
-            .filter(|(_, name)| {
+            .iter()
+            .filter(|key| {
+                let (_, name) = key;
                 !name.eq_ignore_ascii_case("_prisma_migrations")
-                    && !name.eq_ignore_ascii_case("__drizzle_migrations")
+                    && !name.eq_ignore_ascii_case(DEFAULT_TABLE)
+                    && drizzle_table != Some(*key)
             })
+            .cloned()
             .collect();
         let tables = read_table_metadata(&mut transaction, selected)?;
 
@@ -114,7 +135,7 @@ pub(in crate::core) fn inspect_local_postgres_database(
             },
             tables,
             has_prisma_migrations_table.then_some(applied_prisma_migrations),
-            has_drizzle_migrations_table.then_some(applied_drizzle_migration_count),
+            applied_drizzle_migration_count,
         ))
     })
     .join()
@@ -128,8 +149,8 @@ type TableKey = (String, String);
 struct TableMetadata {
     columns: Vec<String>,
     non_null: HashSet<String>,
-    indexed: HashSet<String>,
-    unique_indexes: HashMap<String, HashSet<String>>,
+    text_columns: HashSet<String>,
+    indexes: BTreeMap<String, SchemaIndex>,
     foreign_keys: HashSet<String>,
 }
 
@@ -147,7 +168,8 @@ fn read_table_metadata(
     let params: &[&(dyn ToSql + Sync)] = &[&schemas, &names];
     let mut metadata: HashMap<TableKey, TableMetadata> = HashMap::new();
     for row in transaction.query(
-        "SELECT c.table_schema::text, c.table_name::text, c.column_name::text, c.is_nullable = 'NO'
+        "SELECT c.table_schema::text, c.table_name::text, c.column_name::text, c.is_nullable = 'NO',
+                c.data_type IN ('text', 'character varying', 'character')
          FROM information_schema.columns c
          JOIN unnest($1::text[], $2::text[]) AS selected(schema_name, table_name)
            ON c.table_schema::text = selected.schema_name AND c.table_name::text = selected.table_name
@@ -159,26 +181,46 @@ fn read_table_metadata(
         if row.try_get::<_, bool>(3).ok()? {
             table.non_null.insert(name.to_ascii_lowercase());
         }
+        if row.try_get::<_, bool>(4).ok()? {
+            table.text_columns.insert(name.clone());
+        }
         table.columns.push(name);
     }
     for row in transaction.query(
-        "SELECT n.nspname::text, t.relname::text, i.relname::text, ix.indisunique, a.attname::text
-         FROM pg_class t
-         JOIN pg_namespace n ON n.oid = t.relnamespace
+        "SELECT n.nspname::text, t.relname::text, i.relname::text, ix.indisunique,
+                ix.indpred IS NOT NULL, a.attname::text, key.position::integer,
+                CASE WHEN key.attnum = 0 THEN pg_catalog.pg_get_indexdef(i.oid, key.position::integer, true) END
+         FROM pg_catalog.pg_class t
+         JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
          JOIN unnest($1::text[], $2::text[]) AS selected(schema_name, table_name)
            ON n.nspname::text = selected.schema_name AND t.relname::text = selected.table_name
-         JOIN pg_index ix ON t.oid = ix.indrelid
-         JOIN pg_class i ON i.oid = ix.indexrelid
-         JOIN unnest(ix.indkey) AS key(attnum) ON key.attnum > 0
-         JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = key.attnum",
-        params,
+         JOIN pg_catalog.pg_index ix ON t.oid = ix.indrelid AND ix.indisvalid AND ix.indnkeyatts <= $3::smallint
+         JOIN pg_catalog.pg_class i ON i.oid = ix.indexrelid
+         JOIN pg_catalog.unnest(ix.indkey) WITH ORDINALITY AS key(attnum, position)
+           ON key.position <= ix.indnkeyatts
+         LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = key.attnum
+         ORDER BY n.nspname, t.relname, i.relname, key.position",
+        &[&schemas, &names, &POSTGRES_MAX_INDEX_KEYS],
     ).ok()? {
-        let table = metadata.entry(table_key(&row)?).or_default();
-        let column = row.try_get::<_, String>(4).ok()?.to_ascii_lowercase();
-        table.indexed.insert(column.clone());
-        if row.try_get::<_, bool>(3).ok()? {
-            let index_name = row.try_get(2).ok()?;
-            table.unique_indexes.entry(index_name).or_default().insert(column);
+        let key = table_key(&row)?;
+        let table = metadata.entry(key.clone()).or_default();
+        let index = table.indexes.entry(row.try_get(2).ok()?).or_insert(SchemaIndex {
+            table: key.1,
+            unique: row.try_get(3).ok()?,
+            partial: row.try_get(4).ok()?,
+            columns: Vec::new(),
+            expression_keys: Vec::new(),
+        });
+        if let Some(column) = row.try_get::<_, Option<&str>>(5).ok()? {
+            index.columns.push(column.to_ascii_lowercase());
+        } else {
+            let position = u32::try_from(row.try_get::<_, i32>(6).ok()?).ok()?.checked_sub(1)?;
+            let expression = row.try_get::<_, Option<&str>>(7).ok()?;
+            let column = expression.and_then(lowered_column).filter(|name| table.text_columns.contains(*name));
+            index.expression_keys.push(match column {
+                Some(column) => SchemaIndexExpression::LowerColumn { position, column: column.to_ascii_lowercase() },
+                None => SchemaIndexExpression::Other { position },
+            });
         }
     }
     for row in transaction.query(
@@ -205,12 +247,39 @@ fn read_table_metadata(
             name: key.1,
             columns: table.columns,
             non_null_columns: table.non_null,
-            indexed_columns: table.indexed,
-            unique_index_groups: table.unique_indexes.into_values().collect(),
+            indexes: table.indexes.into_values().collect(),
             foreign_key_columns: table.foreign_keys,
         });
     }
     Some(tables)
+}
+
+fn lowered_column(expression: &str) -> Option<&str> {
+    let expression = expression.strip_prefix("pg_catalog.").unwrap_or(expression);
+    let argument = expression.strip_prefix("lower(")?.strip_suffix(')')?;
+    let column = argument
+        .strip_prefix('(')
+        .and_then(|value| value.strip_suffix(")::text"))
+        .or_else(|| argument.strip_suffix("::text"))
+        .unwrap_or(argument);
+    let column = if let Some(quoted) = column.strip_prefix('"') {
+        quoted.strip_suffix('"')?
+    } else {
+        if column.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return None;
+        }
+        column
+    };
+    let mut bytes = column.bytes();
+    if column.len() > POSTGRES_MAX_IDENTIFIER_BYTES
+        || !bytes
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return None;
+    }
+    Some(column)
 }
 
 fn table_key(row: &Row) -> Option<TableKey> {
@@ -232,10 +301,40 @@ fn quote_postgres_identifier(value: &str) -> String {
 mod tests {
     use crate::constants::CODE_SCAN_DATABASE_CONNECT_TIMEOUT;
     use crate::core::database_snapshot::postgres::{
-        inspect_local_postgres_database, postgres_config,
+        inspect_local_postgres_database, lowered_column, postgres_config,
     };
+    use crate::core::database_snapshot::DrizzleMigrations;
     use crate::core::database_targets::PostgresTarget;
     use std::path::PathBuf;
+
+    #[test]
+    fn postgres_index_lower_column_labels_have_a_byte_limit() {
+        let longest = "a".repeat(63);
+        assert_eq!(
+            lowered_column(&format!("lower({longest})")),
+            Some(longest.as_str())
+        );
+        let oversized = "a".repeat(64);
+        assert_eq!(lowered_column(&format!("lower({oversized})")), None);
+    }
+
+    #[test]
+    fn postgres_index_expression_labels_cover_catalog_spellings_without_a_server() {
+        for (expression, column) in [
+            ("lower(email::text)", "email"),
+            ("lower((email)::text)", "email"),
+            ("pg_catalog.lower(\"Email\")", "Email"),
+        ] {
+            assert_eq!(lowered_column(expression), Some(column));
+        }
+        for expression in [
+            "project.lower(email)",
+            "lower(email || 'fixture-literal')",
+            "lower('fixture-literal')",
+        ] {
+            assert_eq!(lowered_column(expression), None);
+        }
+    }
 
     #[test]
     fn table_metadata_uses_three_catalog_queries_for_any_number_of_tables() {
@@ -251,7 +350,7 @@ mod tests {
         let per_table = table_loop.matches(".query(").count();
         let metadata_queries = [
             "FROM information_schema.columns",
-            "JOIN pg_index",
+            "JOIN pg_catalog.pg_index",
             "FROM information_schema.table_constraints",
         ];
         let total = metadata_queries
@@ -277,13 +376,16 @@ mod tests {
         // The synchronous client must stay off the async runtime.
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let result = runtime.block_on(async {
-            inspect_local_postgres_database(&PostgresTarget {
-                absolute_path: PathBuf::from("/tmp/.env.local"),
-                relative_path: ".env.local".into(),
-                connection_url: "postgres://localhost:59999/none".into(),
-                database_name: None,
-                host: None,
-            })
+            inspect_local_postgres_database(
+                &PostgresTarget {
+                    absolute_path: PathBuf::from("/tmp/.env.local"),
+                    relative_path: ".env.local".into(),
+                    connection_url: "postgres://localhost:59999/none".into(),
+                    database_name: None,
+                    host: None,
+                },
+                &DrizzleMigrations::default(),
+            )
         });
         assert!(result.is_none());
     }

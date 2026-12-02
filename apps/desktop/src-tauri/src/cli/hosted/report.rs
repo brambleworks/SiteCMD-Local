@@ -1,6 +1,5 @@
-//! Hosted score and findings, plus the local artifact used by fix and diff.
+//! Hosted findings, plus the local artifact used by fix and diff.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +9,7 @@ use url::Url;
 use super::{client, HostedError, HostedError::RequestFailed};
 use crate::cli::scan::{self, ScanArgs};
 use crate::connected_service::ConnectedServiceClient;
-use crate::core::scan_types::{Category, ScanType, Severity};
+use crate::core::scan_types::{severity_counts, Category, ScanType, Severity};
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,13 +20,6 @@ pub(in crate::cli) struct Finding {
     pub(in crate::cli) category: Option<Category>,
     pub(in crate::cli) severity: Severity,
     pub(super) occurrences: u32,
-    /// `None` when the file predates fix guides, `Some(None)` when Connect has no guide.
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub(in crate::cli) fix_guide: Option<Option<FixGuide>>,
 }
 
 fn read_category<'de, D: serde::Deserializer<'de>>(
@@ -36,34 +28,14 @@ fn read_category<'de, D: serde::Deserializer<'de>>(
     Ok(Option::<String>::deserialize(deserializer)?.and_then(|key| key.parse().ok()))
 }
 
-fn present<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<FixGuide>>, D::Error> {
-    Option::deserialize(deserializer).map(Some)
-}
-
-/// Connect's fix text for a check, in the shape Connect sends it.
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::cli) struct FixGuide {
-    #[serde(default)]
-    pub(in crate::cli) plain_only: bool,
-    pub(in crate::cli) lead: Option<String>,
-    #[serde(default)]
-    pub(in crate::cli) plain: Vec<String>,
-    pub(in crate::cli) steps: Vec<String>,
-}
-
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::cli) struct Report {
-    connect_origin: String,
-    site_id: Identifier,
+    pub(super) connect_origin: String,
+    pub(super) site_id: Identifier,
     pub(super) scan_id: Identifier,
     pub(in crate::cli) url: Url,
-    overall_score: u32,
     pub(super) timestamp: Timestamp,
-    pub(super) category_scores: BTreeMap<String, u32>,
     pub(in crate::cli) issues: Vec<Finding>,
 }
 
@@ -74,9 +46,9 @@ impl Report {
         url: &Url,
         scan: &client::Scan,
     ) -> Result<Self, HostedError> {
-        let before = client::score(client, site).await?;
-        let timestamp = before.last_scan_at.ok_or(RequestFailed)?;
-        if scan.finished_at.as_ref() != Some(&timestamp) || before.score.overall > 100 {
+        let timestamp = scan.finished_at.as_ref().ok_or(RequestFailed)?;
+        let finished_at = timestamp.parse().map_err(|_| RequestFailed)?;
+        if client::last_scan_at(client, site).await? != Some(finished_at) {
             return Err(RequestFailed);
         }
         let issues = client::groups(client, site)
@@ -89,12 +61,10 @@ impl Report {
                     category: group.category.parse().ok(),
                     severity: group.severity.ok_or(RequestFailed)?,
                     occurrences: group.occurrences,
-                    fix_guide: Some(group.fix_guide),
                 })
             })
             .collect::<Result<_, HostedError>>()?;
-        let after = client::score(client, site).await?;
-        if after.last_scan_at.as_ref() != Some(&timestamp) || after.score != before.score {
+        if client::last_scan_at(client, site).await? != Some(finished_at) {
             return Err(RequestFailed);
         }
         Ok(Self {
@@ -102,9 +72,7 @@ impl Report {
             site_id: site.clone(),
             scan_id: scan.id.clone(),
             url: url.clone(),
-            overall_score: after.score.overall,
-            timestamp,
-            category_scores: after.score.per_category,
+            timestamp: timestamp.clone(),
             issues,
         })
     }
@@ -113,10 +81,6 @@ impl Report {
         self.connect_origin == other.connect_origin
             && self.site_id == other.site_id
             && client::same_origin(&self.url, &other.url)
-    }
-
-    pub(in crate::cli) fn score(&self) -> u32 {
-        self.overall_score
     }
 }
 
@@ -174,7 +138,6 @@ pub(super) fn export_artifact(dir: &Path, artifact: &Artifact) -> bool {
 #[serde(rename_all = "camelCase")]
 struct CategoryRow {
     category: Category,
-    score: Option<u32>,
     issues_total: usize,
     issues_critical: usize,
     issues_high: usize,
@@ -200,7 +163,6 @@ struct View<'a> {
     url: &'a Url,
     mode: &'static str,
     scan_type: ScanType,
-    overall_score: Option<u32>,
     timestamp: &'a Timestamp,
     categories: Vec<CategoryRow>,
     issues: Vec<&'a Finding>,
@@ -211,7 +173,8 @@ struct View<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Diff<'a> {
-    previous_score: Option<u32>,
+    #[serde(skip)]
+    previous_counts: [usize; 4],
     fixed: Vec<&'a Finding>,
     introduced: Vec<&'a Finding>,
     remaining: Vec<&'a Finding>,
@@ -223,21 +186,9 @@ fn category_in_view(category: Option<Category>, args: &ScanArgs) -> bool {
         .is_none_or(|categories| category.is_some_and(|key| categories.contains(&key)))
 }
 
-fn selected_score(report: &Report, args: &ScanArgs) -> Option<u32> {
-    let Some(categories) = &args.categories else {
-        return Some(report.overall_score);
-    };
-    let score = |category: &Category| report.category_scores.get(category.key()).copied();
-    let (first, rest) = categories.split_first()?;
-    rest.iter().try_fold(score(first)?, |lowest, category| {
-        Some(lowest.min(score(category)?))
-    })
-}
-
 fn diff<'a>(
     current: &'a Report,
     previous: &'a Report,
-    args: &ScanArgs,
     show: impl Fn(&Finding) -> bool,
 ) -> Diff<'a> {
     let visible = |rows: &'a [Finding]| rows.iter().filter(|issue| show(issue)).collect::<Vec<_>>();
@@ -248,7 +199,7 @@ fn diff<'a>(
     let new_ids: std::collections::HashSet<_> =
         current_rows.iter().map(|row| &row.check_id).collect();
     Diff {
-        previous_score: selected_score(previous, args),
+        previous_counts: severity_counts(previous_rows.iter().map(|issue| issue.severity)),
         fixed: previous_rows
             .into_iter()
             .filter(|row| !new_ids.contains(&row.check_id))
@@ -272,35 +223,39 @@ fn view<'a>(current: &'a Report, previous: Option<&'a Report>, args: &ScanArgs) 
         .into_iter()
         .filter(|category| category_in_view(Some(*category), args))
         .filter_map(|category| {
-            let mut row = category_row(
-                category,
-                current.category_scores.get(category.key()).copied(),
-            );
+            let mut row = category_row(category);
             for issue in issues
                 .iter()
                 .filter(|issue| issue.category == Some(category))
             {
                 row.record(issue);
             }
-            (row.score.is_some() || row.issues_total > 0).then_some(row)
+            (row.issues_total > 0).then_some(row)
         })
         .collect();
     View {
         url: &current.url,
         mode: "live",
         scan_type: ScanType::Health,
-        overall_score: selected_score(current, args),
         timestamp: &current.timestamp,
         categories,
         issues,
-        diff: previous.map(|old| diff(current, old, args, show)),
+        diff: previous.map(|old| diff(current, old, show)),
     }
 }
 
-fn category_row(category: Category, score: Option<u32>) -> CategoryRow {
+#[cfg(test)]
+pub(super) fn json_view_for_test(
+    current: &Report,
+    previous: &Report,
+    args: &ScanArgs,
+) -> serde_json::Value {
+    serde_json::to_value(view(current, Some(previous), args)).unwrap()
+}
+
+fn category_row(category: Category) -> CategoryRow {
     CategoryRow {
         category,
-        score,
         issues_total: 0,
         issues_critical: 0,
         issues_high: 0,
@@ -310,14 +265,16 @@ fn category_row(category: Category, score: Option<u32>) -> CategoryRow {
 }
 
 fn print_text(view: &View<'_>) {
+    let summary = scan::severity_summary(severity_counts(
+        view.issues.iter().map(|issue| issue.severity),
+    ));
     if let Some(diff) = &view.diff {
         println!("SiteCMD diff - {}", view.url);
-        if let (Some(previous), Some(current)) = (diff.previous_score, view.overall_score) {
-            let delta = i64::from(current) - i64::from(previous);
-            println!("Score: {previous} \u{2192} {current} ({delta:+})\n");
-        } else if let Some(current) = view.overall_score {
-            print_score(current, view.scan_type);
-        }
+        println!(
+            "Previous open issues: {}",
+            scan::severity_summary(diff.previous_counts)
+        );
+        println!("Open issues: {summary}\n");
         if !diff.fixed.is_empty() {
             println!("Fixed ({}):", diff.fixed.len());
             for issue in &diff.fixed {
@@ -342,21 +299,20 @@ fn print_text(view: &View<'_>) {
     }
 
     println!("SiteCMD - {}", view.url);
-    if let Some(score) = view.overall_score {
-        print_score(score, view.scan_type);
-    }
-    println!("{:<20} {:>5}  Issues", "Category", "Score");
-    println!("{}", "\u{2500}".repeat(50));
+    println!("Open issues: {summary} ({} scan)\n", view.scan_type);
+    print!("{}", scan::category_header());
     for category in &view.categories {
-        scan::print_category(
-            category.category.label(),
-            category.score,
-            [
-                category.issues_critical,
-                category.issues_high,
-                category.issues_medium,
-                category.issues_low,
-            ],
+        print!(
+            "{}",
+            scan::category_line(
+                category.category.label(),
+                [
+                    category.issues_critical,
+                    category.issues_high,
+                    category.issues_medium,
+                    category.issues_low,
+                ],
+            )
         );
     }
     if view.issues.is_empty() {
@@ -365,10 +321,6 @@ fn print_text(view: &View<'_>) {
         println!("\nIssues ({} total):", view.issues.len());
         print_issues(&view.issues);
     }
-}
-
-fn print_score(score: u32, scan_type: ScanType) {
-    println!("Score: {score}/100 ({scan_type} scan)\n");
 }
 
 fn print_issues(issues: &[&Finding]) {
@@ -415,15 +367,8 @@ pub(super) fn finish(
 }
 
 fn exit_code(view: &View<'_>, args: &ScanArgs) -> u8 {
-    if args.fail_under.is_some() && view.overall_score.is_none() {
-        eprintln!("\nFailed: a selected category has no score.");
-        return 1;
-    }
-    let gate = scan::threshold_exit_code(
-        view.overall_score,
-        view.issues.iter().map(|issue| &issue.severity),
-        args,
-    );
+    let gate =
+        scan::severity_exit_code(view.issues.iter().map(|issue| issue.severity), args.fail_on);
     if gate != 0 {
         return gate;
     }
@@ -453,44 +398,5 @@ mod tests {
         assert!(category_in_view(Some(Category::DomainHttps), &all));
         assert!(!category_in_view(None, &args));
         assert!(category_in_view(None, &all));
-    }
-
-    #[test]
-    fn hosted_comparison_uses_the_selected_scores_in_both_reports() {
-        // Bug: A filtered comparison can show the previous overall score beside a category score.
-        let report = |overall, security, performance| {
-            serde_json::from_value::<Report>(serde_json::json!({
-                "connectOrigin": "https://connect.example.com",
-                "siteId": "site_a",
-                "scanId": "hs_a",
-                "url": "https://example.com",
-                "overallScore": overall,
-                "timestamp": "2026-11-21T16:00:00.000Z",
-                "categoryScores": { "security": security, "performance": performance },
-                "issues": [],
-            }))
-            .unwrap()
-        };
-        let previous = report(80, 70, 60);
-        let current = report(85, 75, 90);
-        use Category::{Accessibility, Performance, Security};
-        for (categories, old, new) in [
-            (None, Some(80), Some(85)),
-            (Some(vec![Security]), Some(70), Some(75)),
-            (Some(vec![Security, Performance]), Some(60), Some(75)),
-            (Some(vec![Security, Accessibility]), None, None),
-        ] {
-            let args = ScanArgs {
-                categories,
-                fail_under: Some(75),
-                ..super::super::tests::args()
-            };
-            let view = view(&current, Some(&previous), &args);
-            assert_eq!(view.overall_score, new);
-            if new.is_none() {
-                assert_eq!(exit_code(&view, &args), 1);
-            }
-            assert_eq!(view.diff.unwrap().previous_score, old);
-        }
     }
 }

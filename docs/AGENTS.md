@@ -11,7 +11,9 @@ and accepted decisions only.
 - `engineering/engine-boundary.md`: how a reader verifies the CLI's filesystem and network
   boundary and the engine module's empty import list.
 - `engineering/connected-service/connected-protocol-spec.md`: the connected-service wire contract,
-  including the staged autofix workflow and which fields older connection receipts may omit.
+  including the staged autofix workflow, which fields older connection receipts may omit, the
+  one-check read that serves a hosted fix guide, and the site list's `last_scan_at` (the latest
+  applied scan). No surface carries a score.
 - `engineering/connected-service/alert-delivery-spec.md`: alert and report delivery.
 - `engineering/connected-service/maintained-surfaces.md`: the maintained-surface matrix, one row
   per surface that asserts what is free, paid, or transmitted.
@@ -29,7 +31,8 @@ and accepted decisions only.
   secrets are graded, the rule listing's fields, the embedded engine command, and suppressions
   and fingerprints.
 - `product/scanner-accuracy-log.md`: scanner accuracy notes.
-- `qa/native-tests.md`: how to run the Rust workspace tests.
+- `qa/native-tests.md`: how to run the Rust workspace tests, including the opt-in PostgreSQL
+  integration tests (`SITECMD_POSTGRES_TEST_URL`).
 
 ## Entry points
 

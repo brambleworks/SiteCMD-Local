@@ -70,6 +70,27 @@ fn run_all_is_idempotent() {
 }
 
 #[test]
+fn migration_032_removes_score_storage() {
+    let conn = Connection::open_in_memory().unwrap();
+    super::ensure_version_table(&conn).unwrap();
+    super::apply_pending(&conn, &super::MIGRATIONS[..31], 0).unwrap();
+    super::run_all(&conn).unwrap();
+    let remaining: Vec<String> = conn
+        .prepare(
+            "SELECT schema.name || '.' || columns.name
+             FROM sqlite_schema AS schema, pragma_table_info(schema.name) AS columns
+             WHERE schema.type = 'table'
+               AND (schema.name = 'score_snapshots' OR columns.name GLOB '*score*')",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(remaining.is_empty(), "{remaining:?}");
+}
+
+#[test]
 fn migration_028_removes_only_inferred_update_activity() {
     let conn = Connection::open_in_memory().expect("open in-memory db");
     super::ensure_version_table(&conn).expect("version table");

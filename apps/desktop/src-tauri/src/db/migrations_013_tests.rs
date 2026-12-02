@@ -94,6 +94,46 @@ fn table_exists(conn: &Connection, table: &str) -> bool {
 }
 
 #[test]
+fn migration_032_preserves_findings_and_removes_scores_from_legacy_events() {
+    let conn = pre_013_conn();
+    conn.execute_batch(
+        "INSERT INTO score_snapshots (id, project_id, overall, computed_at)
+         VALUES (1, 1, 45, 1784592000000);
+         UPDATE scan_executions SET score_snapshot_id = 1
+         WHERE id = (SELECT execution_id FROM scan_runs WHERE legacy_id = 2);
+         UPDATE scan_runs SET diagnostics_json = '{\"mode\":\"live\",\"securityScore\":45}'
+         WHERE legacy_id = 2;",
+    )
+    .unwrap();
+    super::run_all(&conn).unwrap();
+
+    let (title, severity, detail, diagnostics): (String, String, String, String) = conn
+        .query_row(
+            "SELECT event.title, event.severity, event.detail, run.diagnostics_json
+             FROM events event JOIN scan_runs run
+               ON event.source_id = 'scan_execution_' || run.execution_id
+             JOIN scan_findings finding ON finding.run_id = run.id
+             WHERE finding.canonical_check_id = 'security.hsts'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(title, "Web Scan: complete");
+    assert_eq!(severity, "warning");
+    assert!(serde_json::from_str::<serde_json::Value>(&detail)
+        .unwrap()
+        .get("sitecmd_score")
+        .is_none());
+    assert_eq!(diagnostics, r#"{"mode":"live"}"#);
+    let violations: i64 = conn
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(violations, 0);
+}
+
+#[test]
 fn migration_013_maps_references_rebuilds_events_and_removes_legacy_tables() {
     let conn = pre_013_conn();
     super::apply_pending(&conn, &super::MIGRATIONS[12..13], 12).expect("cut over");

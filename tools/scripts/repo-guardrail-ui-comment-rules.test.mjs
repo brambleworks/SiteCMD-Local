@@ -86,7 +86,7 @@ describe("commentQualityFailures", () => {
   it("does not flag 'stitch' used as an ordinary verb", () => {
     const failures = run({
       "apps/desktop/src-tauri/src/cli/output.rs":
-        "/// Critical plus a confirmed weaker sibling never stitch into a\n/// floor-piercing score.\npub fn score() {}\n",
+        "/// Stitch adjacent segments together.\npub fn join_segments() {}\n",
     });
     expect(failures).toEqual([]);
   });

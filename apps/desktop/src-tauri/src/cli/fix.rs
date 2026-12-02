@@ -12,10 +12,12 @@ use crate::core::fixes::one_fix_text;
 use crate::core::scan_types::ScanResult;
 use crate::core::scan_types::{Category, CheckResult};
 
-use super::hosted::report::{clean, Artifact, Finding, FixGuide};
+use super::hosted::report::{clean, Artifact, Finding, Report};
+use super::hosted::{self, FixGuide, PlatformGuide};
 
 const NO_GUIDE: &str = "SiteCMD doesn't have fix text for this check yet.";
-const GUIDE_NOT_FETCHED: &str = "Run `sitecmd scan` again to fetch the fix text for this check.";
+const GUIDE_RETRY: &str =
+    "SiteCMD couldn't fetch fix text. Check your sign-in and try `sitecmd fix` again.";
 const DEVELOPER_STEPS: &str = "The details";
 pub(super) const REFRESH_CACHE: &str = "Run `sitecmd scan` to refresh the cache.";
 
@@ -26,7 +28,7 @@ enum FixScan {
 
 enum FindingData<'a> {
     Local(&'a CheckResult),
-    Hosted(&'a Finding),
+    Hosted(&'a Report, &'a Finding),
 }
 
 struct FixIssue<'a> {
@@ -37,48 +39,59 @@ struct FixIssue<'a> {
 }
 
 impl FixIssue<'_> {
-    fn prompt(&self, url: &str, stack: Option<&serde_json::Value>) -> Result<String, String> {
-        self.prompt_with(url, stack, one_fix_text)
-    }
-
-    fn prompt_with(
-        &self,
-        url: &str,
-        stack: Option<&serde_json::Value>,
-        module: impl FnOnce(FixTextTarget) -> Result<String, String>,
-    ) -> Result<String, String> {
+    async fn prompt(&self, url: &str, stack: Option<&serde_json::Value>) -> Result<String, String> {
         match self.data {
-            FindingData::Local(issue) => module(FixTextTarget::Web {
-                issue: Box::new(issue.clone()),
-                url: url.into(),
-                detected_stack: stack.cloned(),
-            }),
-            FindingData::Hosted(issue) => Ok(hosted_text(issue)),
+            FindingData::Local(issue) => local_prompt_with(issue, url, stack, one_fix_text),
+            FindingData::Hosted(report, issue) => Ok(hosted_text(report, issue).await),
         }
     }
 }
 
-fn hosted_text(issue: &Finding) -> String {
-    let body = match &issue.fix_guide {
-        None => GUIDE_NOT_FETCHED.into(),
-        Some(None) => NO_GUIDE.into(),
-        Some(Some(guide)) => guide_text(guide),
+fn local_prompt_with(
+    issue: &CheckResult,
+    url: &str,
+    stack: Option<&serde_json::Value>,
+    module: impl FnOnce(FixTextTarget) -> Result<String, String>,
+) -> Result<String, String> {
+    module(FixTextTarget::Web {
+        issue: Box::new(issue.clone()),
+        url: url.into(),
+        detected_stack: stack.cloned(),
+    })
+}
+
+async fn hosted_text(report: &Report, issue: &Finding) -> String {
+    let body = match hosted::fix_guide(report, &issue.check_id).await {
+        Ok(Some(guide)) => guide_text(&guide),
+        Ok(None) => NO_GUIDE.into(),
+        Err(_) => GUIDE_RETRY.into(),
     };
     format!("{} - {}\n\n{body}", issue.check_id, clean(&issue.title))
 }
 
-/// The guide's lead, owner steps, then developer steps, as the dashboard orders them.
+/// Render the lead, owner steps, then general and platform developer steps.
 fn guide_text(guide: &FixGuide) -> String {
-    let mut blocks: Vec<String> = guide.lead.iter().map(|lead| terminal(lead)).collect();
-    let developer = !guide.plain_only && !guide.steps.is_empty();
-    if !guide.plain.is_empty() {
-        blocks.push(numbered(&guide.plain));
-        if developer {
+    let mut blocks: Vec<_> = guide
+        .lead
+        .iter()
+        .map(|lead| terminal(lead))
+        .filter(|lead| !lead.trim().is_empty())
+        .collect();
+    let plain = numbered(&guide.plain);
+    let has_plain = !plain.is_empty();
+    if has_plain {
+        blocks.push(plain);
+    }
+    if !guide.plain_only {
+        let general = numbered(&guide.steps);
+        let platforms: Vec<_> = guide.platforms.iter().filter_map(platform_text).collect();
+        if has_plain && (!general.is_empty() || !platforms.is_empty()) {
             blocks.push(DEVELOPER_STEPS.into());
         }
-    }
-    if developer {
-        blocks.push(numbered(&guide.steps));
+        if !general.is_empty() {
+            blocks.push(general);
+        }
+        blocks.extend(platforms);
     }
     if blocks.is_empty() {
         return NO_GUIDE.into();
@@ -86,11 +99,43 @@ fn guide_text(guide: &FixGuide) -> String {
     blocks.join("\n\n")
 }
 
+fn platform_text(platform: &PlatformGuide) -> Option<String> {
+    let steps = numbered(&platform.steps);
+    if steps.is_empty() {
+        return None;
+    }
+    let heading = platform
+        .display_name
+        .as_deref()
+        .map(clean)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| clean(platform_name(&platform.key)));
+    Some(format!("{heading}\n\n{steps}"))
+}
+
+fn platform_name(key: &str) -> &str {
+    match key {
+        "next" => "Next.js",
+        "nuxt" => "Nuxt",
+        "wordpress" => "WordPress",
+        "vercel" => "Vercel",
+        "netlify" => "Netlify",
+        "express" => "Express",
+        "django" => "Django",
+        "rails" => "Ruby on Rails",
+        "fastify" => "Fastify",
+        "vite" => "Vite",
+        _ => key,
+    }
+}
+
 fn numbered(steps: &[String]) -> String {
     let lines: Vec<_> = steps
         .iter()
+        .map(|step| terminal(step))
+        .filter(|step| !step.trim().is_empty())
         .enumerate()
-        .map(|(index, step)| format!("{}. {}", index + 1, terminal(step)))
+        .map(|(index, step)| format!("{}. {step}", index + 1))
         .collect();
     lines.join("\n")
 }
@@ -129,7 +174,7 @@ impl FixScan {
                 issues
                     .into_iter()
                     .map(|issue| FixIssue {
-                        data: FindingData::Hosted(issue),
+                        data: FindingData::Hosted(&artifact.hosted, issue),
                         id: &issue.check_id,
                         category: issue.category,
                         applicability: impact::classify_applicability(&issue.check_id, None),
@@ -139,10 +184,10 @@ impl FixScan {
         }
     }
 
-    fn context(&self) -> (u32, &str, Option<&serde_json::Value>) {
+    fn context(&self) -> (&str, Option<&serde_json::Value>) {
         match self {
-            Self::Local(scan) => (scan.overall_score, &scan.url, scan.detected_stack.as_ref()),
-            Self::Hosted(artifact) => (artifact.hosted.score(), artifact.hosted.url.as_str(), None),
+            Self::Local(scan) => (&scan.url, scan.detected_stack.as_ref()),
+            Self::Hosted(artifact) => (artifact.hosted.url.as_str(), None),
         }
     }
 }
@@ -186,10 +231,10 @@ pub async fn run(args: FixArgs) -> Result<(), String> {
     let scan = read_scan(&sitecmd_dir)?;
 
     let ranked = scan.issues();
-    let (score, url, detected_stack) = scan.context();
+    let (url, detected_stack) = scan.context();
 
     if ranked.is_empty() {
-        println!("No issues found. Score: {score}/100.");
+        println!("No issues found.");
         return Ok(());
     }
 
@@ -203,7 +248,7 @@ pub async fn run(args: FixArgs) -> Result<(), String> {
             )
         })?;
 
-        let prompt = ri.prompt(url, detected_stack)?;
+        let prompt = ri.prompt(url, detected_stack).await?;
         println!("{}", prompt);
         println!("\n---\nFix applied? Run `sitecmd scan --diff` to verify.");
         return Ok(());
@@ -225,7 +270,7 @@ pub async fn run(args: FixArgs) -> Result<(), String> {
     let filtered = filtered(&ranked, type_filter.as_ref(), args.category);
 
     if filtered.is_empty() {
-        println!("No issues match the given filters. Score: {}/100.", score);
+        println!("No issues match the given filters.");
         return Ok(());
     }
 
@@ -237,12 +282,12 @@ pub async fn run(args: FixArgs) -> Result<(), String> {
             if i > 0 {
                 println!("\n{}\n", divider);
             }
-            let prompt = ri.prompt(url, detected_stack)?;
+            let prompt = ri.prompt(url, detected_stack).await?;
             println!("{}", prompt);
         }
     } else {
         let top = &filtered[0];
-        let prompt = top.prompt(url, detected_stack)?;
+        let prompt = top.prompt(url, detected_stack).await?;
         println!("{}", prompt);
 
         let remaining = filtered.len() - 1;
@@ -273,13 +318,15 @@ impl FixScanHarness {
         &self,
         module: impl FnOnce(FixTextTarget) -> Result<String, String>,
     ) -> Result<String, String> {
-        let (_, url, stack) = self.0.context();
-        self.0.issues()[0].prompt_with(url, stack, module)
+        let (url, stack) = self.0.context();
+        let FindingData::Local(issue) = self.0.issues()[0].data else {
+            return Err("Hosted fix text requires a Connect request.".into());
+        };
+        local_prompt_with(issue, url, stack, module)
     }
 
     pub fn first_prompt(&self) -> Result<String, String> {
-        let (_, url, stack) = self.0.context();
-        self.0.issues()[0].prompt(url, stack)
+        self.first_prompt_with(one_fix_text)
     }
 }
 
@@ -304,8 +351,8 @@ mod tests {
     fn incompatible_cache_explains_how_to_refresh_it() {
         // An old cache fails to parse without saying how to replace it.
         let error = match super::FixScan::parse(&serde_json::json!({
-            "url": "https://example.com", "mode": "live", "scanType": "health", "overallScore": 90,
-            "categories": [{"category": "compliance", "score": 90, "issuesTotal": 1,
+            "url": "https://example.com", "mode": "live", "scanType": "health",
+            "categories": [{"category": "compliance", "issuesTotal": 1,
                 "issuesCritical": 0, "issuesHigh": 1, "issuesMedium": 0, "issuesLow": 0, "issuesPassed": 0}],
             "issues": [], "durationMs": 1, "timestamp": "2026-11-14T00:00:00Z"
         }).to_string()) {
@@ -320,16 +367,19 @@ mod tests {
     #[test]
     fn fix_category_keeps_only_that_category() {
         // fix --category matches by name fragment instead of the category key.
-        let scan = super::FixScan::parse(&serde_json::json!({
-            "url": "https://example.com", "mode": "live", "scanType": "health", "overallScore": 90,
-            "categories": [], "durationMs": 1, "timestamp": "2026-11-14T00:00:00Z",
-            "issues": [
-                {"checkId": "security.dns.spf", "category": "email", "title": "SPF",
-                    "description": "", "status": "fail", "severity": "high"},
-                {"checkId": "security.csp", "category": "security", "title": "CSP",
-                    "description": "", "status": "fail", "severity": "high"}
-            ]
-        }).to_string())
+        let scan = super::FixScan::parse(
+            &serde_json::json!({
+                "url": "https://example.com", "mode": "live", "scanType": "health",
+                "categories": [], "durationMs": 1, "timestamp": "2026-11-14T00:00:00Z",
+                "issues": [
+                    {"checkId": "security.dns.spf", "category": "email", "title": "SPF",
+                        "description": "", "status": "fail", "severity": "high"},
+                    {"checkId": "security.csp", "category": "security", "title": "CSP",
+                        "description": "", "status": "fail", "severity": "high"}
+                ]
+            })
+            .to_string(),
+        )
         .unwrap();
         let ranked = scan.issues();
         let email = Some(crate::core::scan_types::Category::Email);
@@ -352,17 +402,14 @@ mod tests {
     #[test]
     fn standin_prints_fix_text_for_a_synthetic_local_finding() {
         // The local fix command can discard the module's text or send the wrong finding context.
-        let scan = super::FixScan::parse(r#"{
-            "url":"http://localhost:8080/","mode":"predeploy","scanType":"health",
-            "overallScore":100,"categories":[],"detectedStack":{"framework":"Fixture"},
+        let scan = super::FixScanHarness::parse(r#"{
+            "url":"http://localhost:8080/","mode":"predeploy","scanType":"health","categories":[],"detectedStack":{"framework":"Fixture"},
             "issues":[{"checkId":"standin.rule","category":"reliability","status":"fail","severity":"low",
                 "title":"Sample finding","description":"Fixture"}],
             "durationMs":0,"timestamp":"2026-01-01T00:00:00Z"
         }"#).unwrap();
-        let (_, url, stack) = scan.context();
-        let ranked = scan.issues();
-        let text = ranked[0]
-            .prompt_with(url, stack, |target| {
+        let text = scan
+            .first_prompt_with(|target| {
                 let super::FixTextTarget::Web {
                     issue,
                     url,
@@ -379,7 +426,7 @@ mod tests {
             .unwrap();
         assert_eq!(text, "Fixture fix text");
         assert_eq!(
-            ranked[0].prompt(url, stack).unwrap(),
+            scan.first_prompt().unwrap(),
             "Synthetic module guidance for Sample finding"
         );
     }
@@ -392,6 +439,7 @@ mod tests {
             lead: None,
             plain: plain.iter().map(|step| step.to_string()).collect(),
             steps: steps.iter().map(|step| step.to_string()).collect(),
+            platforms: vec![],
         };
         assert_eq!(
             super::guide_text(&guide(true, &["Ask your host.\u{1b}[2J"], &[])),

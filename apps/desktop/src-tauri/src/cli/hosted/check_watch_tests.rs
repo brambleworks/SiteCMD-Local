@@ -10,7 +10,7 @@ fn requests_at(requests: &[String]) -> Vec<&str> {
 fn baseline(dir: &Path, origin: &str) {
     let artifact = json!({"hosted": {
         "connectOrigin": origin, "siteId": "site_a", "scanId": "hs_old", "url": TARGET,
-        "overallScore": 70, "timestamp": PREVIOUS, "categoryScores": {},
+        "timestamp": PREVIOUS,
         "issues": [{
             "checkId": "seo.title", "title": "Old issue", "category": "seo",
             "severity": "high", "occurrences": 1
@@ -23,7 +23,7 @@ async fn check(
     origin: &str,
     dir: &Path,
     strict: bool,
-    threshold: u32,
+    fail_on: Option<Severity>,
     output: &mut Vec<u8>,
 ) -> Result<u8, HostedError> {
     super::super::check::run_with(
@@ -31,7 +31,7 @@ async fn check(
         &Url::parse(TARGET).unwrap(),
         dir,
         strict,
-        threshold,
+        fail_on,
         &FakeClock::default(),
         output,
     )
@@ -39,37 +39,34 @@ async fn check(
 }
 
 #[tokio::test]
-async fn check_without_a_threshold_skips_sign_in_and_connect() {
-    // Bug: A public hook with no threshold needs credentials or contacts Connect.
+async fn check_without_a_gate_skips_sign_in_and_connect() {
+    // Bug: A public hook with no severity gate needs credentials or contacts Connect.
     use crate::cli::check::{run, CheckArgs};
     use crate::connected_service::CLIENT_CONSTRUCTION_ATTEMPTS;
     use std::sync::atomic::Ordering::Relaxed;
 
-    const CHILD: &str = "SITECMD_THRESHOLDLESS_CHECK_CHILD";
+    const CHILD: &str = "SITECMD_NO_GATE_CHECK_CHILD";
     if std::env::var_os(CHILD).is_some() {
         let (origin, requests) =
             respond_in_sequence_with_headers(vec![page(json!([]), None)]).await;
         std::env::set_var("SITECMD_CONNECT_ORIGIN", origin);
-        let check = |threshold| {
+        let check = |fail_on| {
             run(CheckArgs {
                 install: false,
                 strict: false,
-                threshold,
+                fail_on,
             })
         };
         assert!(std::env::var_os("SITECMD_TOKEN").is_none());
         assert_eq!(check(None).await, Ok(0));
 
-        std::env::set_var("SITECMD_TOKEN", "thresholdless-fixture");
+        std::env::set_var("SITECMD_TOKEN", "no-gate-fixture");
         assert_eq!(check(None).await, Ok(0));
         assert_eq!(CLIENT_CONSTRUCTION_ATTEMPTS.load(Relaxed), 0);
-        assert!(
-            !requests.is_finished(),
-            "a thresholdless check contacted Connect"
-        );
+        assert!(!requests.is_finished(), "a no-gate check contacted Connect");
 
-        std::env::set_var("SITECMD_TOKEN", "threshold-control-fixture");
-        assert!(check(Some(80))
+        std::env::set_var("SITECMD_TOKEN", "gate-control-fixture");
+        assert!(check(Some(Severity::High))
             .await
             .unwrap_err()
             .starts_with("site_not_in_account\n"));
@@ -77,7 +74,7 @@ async fn check_without_a_threshold_skips_sign_in_and_connect() {
         assert_eq!(requests_at(&requests), ["GET /v1/sites HTTP/1.1"]);
         assert!(requests[0]
             .to_ascii_lowercase()
-            .contains("authorization: bearer threshold-control-fixture"));
+            .contains("authorization: bearer gate-control-fixture"));
         return;
     }
 
@@ -95,7 +92,7 @@ async fn check_without_a_threshold_skips_sign_in_and_connect() {
         .env_remove("SITECMD_TOKEN")
         .args([
             "--exact",
-            "cli::hosted::tests::check_watch_tests::check_without_a_threshold_skips_sign_in_and_connect",
+            "cli::hosted::tests::check_watch_tests::check_without_a_gate_skips_sign_in_and_connect",
             "--nocapture",
         ])
         .output()
@@ -107,9 +104,8 @@ async fn check_without_a_threshold_skips_sign_in_and_connect() {
         "{stdout}\n{stderr}"
     );
     let notice = concat!(
-        "sitecmd check: no threshold configured; passing. Set fail_under in ",
-        ".sitecmd/config.json or pass --threshold to enforce a minimum score, ",
-        "or use --strict to fail on new issues.\n",
+        "sitecmd check: no gate configured. Set fail_on in .sitecmd/config.json, ",
+        "pass --fail-on to check open issues by severity, or use --strict to fail on new issues.\n",
     );
     assert_eq!(stderr, notice.repeat(2));
     assert!(!config.join("last-scan.json").exists());
@@ -117,18 +113,24 @@ async fn check_without_a_threshold_skips_sign_in_and_connect() {
 
 #[tokio::test]
 async fn check_never_requests_a_scan_by_default() {
-    // Bug: A public hook spends scan quota or judges a stale cached score.
+    // Bug: A public hook spends scan quota or judges a stale cached report.
     let mut answers = vec![site_page(), page(json!([applied()]), None)];
     answers.extend(report_pages(
         FINISHED,
-        80,
         json!([group("seo.description", "seo", "high")]),
     ));
     let (origin, requests) = respond_in_sequence_with_headers(answers).await;
     let dir = tempfile::tempdir().unwrap();
     baseline(dir.path(), &origin);
     assert_eq!(
-        check(&origin, dir.path(), false, 80, &mut Vec::new()).await,
+        check(
+            &origin,
+            dir.path(),
+            false,
+            Some(Severity::Critical),
+            &mut Vec::new()
+        )
+        .await,
         Ok(0)
     );
     assert_eq!(
@@ -136,9 +138,9 @@ async fn check_never_requests_a_scan_by_default() {
         [
             "GET /v1/sites HTTP/1.1",
             "GET /v1/sites/site_a/scans HTTP/1.1",
-            "GET /v1/sites/site_a/score HTTP/1.1",
+            "GET /v1/sites HTTP/1.1",
             "GET /v1/sites/site_a/groups HTTP/1.1",
-            "GET /v1/sites/site_a/score HTTP/1.1"
+            "GET /v1/sites HTTP/1.1"
         ],
     );
     let artifact = report::read_artifact(dir.path()).unwrap();
@@ -155,7 +157,6 @@ async fn strict_requests_a_fresh_scan() {
     let mut answers = vec![site_page(), started(), ok(applied())];
     answers.extend(report_pages(
         FINISHED,
-        80,
         json!([
             group("seo.title", "seo", "high"),
             group("seo.description", "seo", "high")
@@ -166,7 +167,14 @@ async fn strict_requests_a_fresh_scan() {
     baseline(dir.path(), &origin);
     let mut output = Vec::new();
     assert_eq!(
-        check(&origin, dir.path(), true, 80, &mut output).await,
+        check(
+            &origin,
+            dir.path(),
+            true,
+            Some(Severity::Critical),
+            &mut output
+        )
+        .await,
         Ok(1)
     );
     let output = String::from_utf8(output).unwrap();
@@ -208,13 +216,17 @@ fn exhausted() -> Reply {
 
 #[tokio::test]
 async fn strict_judges_the_latest_scan_when_quota_is_spent() {
-    // Bug: Quota exhaustion fails a push or skips score and regression checks on the fallback.
+    // Bug: Quota exhaustion fails a push or skips severity and regression checks on the fallback.
     let finished = "2026-11-20T16:00:01.000Z";
-    for (threshold, issue, failure) in [
-        (80, "seo.title", None),
-        (81, "seo.title", Some("score 80/100 is below threshold 81")),
+    for (fail_on, issue, failure) in [
+        (Some(Severity::Critical), "seo.title", None),
         (
-            80,
+            Some(Severity::High),
+            "seo.title",
+            Some("1 open issue at or above high"),
+        ),
+        (
+            Some(Severity::Critical),
             "seo.description",
             Some("Check failed: 1 new issue since the last scan:"),
         ),
@@ -227,17 +239,13 @@ async fn strict_judges_the_latest_scan_when_quota_is_spent() {
                 None,
             ),
         ];
-        answers.extend(report_pages(
-            finished,
-            80,
-            json!([group(issue, "seo", "high")]),
-        ));
+        answers.extend(report_pages(finished, json!([group(issue, "seo", "high")])));
         let (origin, requests) = respond_in_sequence_with_headers(answers).await;
         let dir = tempfile::tempdir().unwrap();
         baseline(dir.path(), &origin);
         let mut output = Vec::new();
         assert_eq!(
-            check(&origin, dir.path(), true, threshold, &mut output).await,
+            check(&origin, dir.path(), true, fail_on, &mut output).await,
             Ok(u8::from(failure.is_some()))
         );
         let output = String::from_utf8(output).unwrap();
@@ -288,7 +296,6 @@ async fn strict_falls_back_when_scan_starts_are_rate_limited() {
     ];
     answers.extend(report_pages(
         PREVIOUS,
-        80,
         json!([group("seo.title", "seo", "high")]),
     ));
     let (origin, requests) = respond_in_sequence_with_headers(answers).await;
@@ -296,7 +303,14 @@ async fn strict_falls_back_when_scan_starts_are_rate_limited() {
     baseline(dir.path(), &origin);
     let mut output = Vec::new();
     assert_eq!(
-        check(&origin, dir.path(), true, 80, &mut output).await,
+        check(
+            &origin,
+            dir.path(),
+            true,
+            Some(Severity::Critical),
+            &mut output
+        )
+        .await,
         Ok(0)
     );
     assert_eq!(
@@ -309,9 +323,9 @@ async fn strict_falls_back_when_scan_starts_are_rate_limited() {
             "GET /v1/sites HTTP/1.1",
             "POST /v1/sites/site_a/scans HTTP/1.1",
             "GET /v1/sites/site_a/scans HTTP/1.1",
-            "GET /v1/sites/site_a/score HTTP/1.1",
+            "GET /v1/sites HTTP/1.1",
             "GET /v1/sites/site_a/groups HTTP/1.1",
-            "GET /v1/sites/site_a/score HTTP/1.1"
+            "GET /v1/sites HTTP/1.1"
         ]
     );
 }
@@ -327,9 +341,15 @@ async fn check_exits_2_on_an_outage() {
         let (origin, requests) = respond_in_sequence_with_headers(answers).await;
         let dir = tempfile::tempdir().unwrap();
         baseline(dir.path(), &origin);
-        let error = check(&origin, dir.path(), false, 80, &mut Vec::new())
-            .await
-            .unwrap_err();
+        let error = check(
+            &origin,
+            dir.path(),
+            false,
+            Some(Severity::Critical),
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.code(), "service_unavailable");
         let requests = requests.await.unwrap();
         assert_eq!(requests.len(), count);
@@ -350,7 +370,14 @@ async fn check_requires_a_finished_scan() {
         let dir = tempfile::tempdir().unwrap();
         let mut output = Vec::new();
         assert_eq!(
-            check(&origin, dir.path(), strict, 80, &mut output).await,
+            check(
+                &origin,
+                dir.path(),
+                strict,
+                Some(Severity::Critical),
+                &mut output
+            )
+            .await,
             Err(HostedError::NoFinishedScan)
         );
         assert!(output.is_empty());

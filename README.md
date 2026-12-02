@@ -87,6 +87,12 @@ and the main commands in depth, and the
 [Code Scan reference](docs/product/code-scan.md) covers rules, suppressions,
 fingerprints and grading.
 
+Web Scan shows open issues by severity. Use `sitecmd scan --fail-on high`
+or `sitecmd check --fail-on high` to exit with code 1 when an open issue is
+high or critical. To set a default for `sitecmd check`, add
+`"fail_on": "high"` to `.sitecmd/config.json`. Local `sitecmd watch` reports
+when the open issue set or any severity count changes.
+
 ## Use it in CI
 
 Pin the CLI as a dev dependency so CI and git hooks run the exact version your

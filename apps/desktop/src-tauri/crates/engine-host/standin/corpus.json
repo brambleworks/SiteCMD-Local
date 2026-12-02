@@ -9,6 +9,21 @@
       "refusals": {}
     },
     {
+      "name": "remote database class evidence",
+      "files": { ".env.local": [97], "app.js": [120] },
+      "total": 2,
+      "per_file": 2,
+      "remote_database": {
+        "path": ".env.local",
+        "summary": ".env.local defines DATABASE_URL -> postgres remote host"
+      },
+      "issues": {
+        ".env.local": ".env.local defines DATABASE_URL -> postgres remote host",
+        "app.js": "1"
+      },
+      "refusals": { ".env.local": "not_listed" }
+    },
+    {
       "name": "refused inputs",
       "files": {
         ".env": [97],
@@ -50,16 +65,8 @@
     "path": "index.html",
     "check_id": "standin.rule",
     "title": "Sample finding",
-    "category": {
-      "category": "reliability",
-      "score": 100,
-      "issuesTotal": 1,
-      "issuesCritical": 0,
-      "issuesHigh": 0,
-      "issuesMedium": 0,
-      "issuesLow": 1,
-      "issuesPassed": 0
-    }
+    "category": "reliability",
+    "severity": "low"
   },
   "want_parent": "want-parent.txt",
   "memory": "grow.txt",

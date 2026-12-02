@@ -225,7 +225,7 @@ tag and refuses a patch when any of these fire:
 | ------------------ | ------------------------------------------------------------- |
 | new persisted data | an **added** `apps/desktop/src-tauri/src/db/migrations/*.sql` |
 
-Private release checks also cover changes to the module's scoring and product contracts.
+Private release checks also cover changes to the module's severity and product contracts.
 
 The check is deliberately one-directional. These diffs prove a release is _at
 least_ a minor; nothing can prove the inverse, since a one-line change inside an

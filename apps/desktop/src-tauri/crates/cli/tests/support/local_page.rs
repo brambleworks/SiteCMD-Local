@@ -44,8 +44,8 @@ pub fn write_hosted_artifact(config: &Path, check: &str) -> String {
     let artifact = format!(
         r#"{{
         "hosted": {{"connectOrigin":"https://connect.sitecmd.com","siteId":"site_a",
-        "scanId":"hs_a","url":"https://example.com","overallScore":80,
-        "timestamp":"2026-11-21T16:00:00.000Z","categoryScores":{{}},
+        "scanId":"hs_a","url":"https://example.com",
+        "timestamp":"2026-11-21T16:00:00.000Z",
         "issues":[{{"checkId":"{check}","title":"Fixture issue","category":"config",
         "severity":"medium","occurrences":1}}]}}
     }}"#

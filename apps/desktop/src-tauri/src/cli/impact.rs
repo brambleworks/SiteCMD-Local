@@ -39,8 +39,6 @@ pub struct RankedIssue<'a> {
     pub issue: &'a CheckResult,
     /// 1-indexed rank (1 = highest impact).
     pub rank: usize,
-    /// Position among actionable findings before sorting.
-    pub actionable_index: usize,
     /// Where the fix needs to happen.
     pub applicability: Applicability,
 }
@@ -147,17 +145,15 @@ pub fn rank_issues<'a>(
 ) -> Vec<RankedIssue<'a>> {
     let mut ranked: Vec<_> = actionable(issues)
         .filter_map(|issue| Some((issue.status.fix_priority(issue.severity)?, issue)))
-        .enumerate()
         .collect();
-    ranked.sort_by_key(|(_, (priority, _))| *priority);
+    ranked.sort_by_key(|(priority, _)| *priority);
 
     ranked
         .into_iter()
         .enumerate()
-        .map(|(i, (actionable_index, (_, r)))| RankedIssue {
+        .map(|(i, (_, r))| RankedIssue {
             issue: r,
             rank: i + 1,
-            actionable_index,
             applicability: classify_applicability(&r.check_id, detected_stack),
         })
         .collect()

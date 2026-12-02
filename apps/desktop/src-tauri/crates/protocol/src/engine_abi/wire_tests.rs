@@ -134,28 +134,13 @@ fn local_site_answer() -> Value {
             "severity": "high", "fix_prompt": "Prompt", "manual_fix": "Manual fix",
             "raw_data": {"sourceKey": true}, "confidence": "confirmed",
             "confidence_reason": "Observed directly", "why_it_matters": "Impact"
-        }],
-        "score": {
-            "overall": 100.0, "per_category": {"security": 100.0}, "critical_count": 0,
-            "high_count": 0, "medium_count": 0, "low_count": 0, "exploitable_capped": false,
-            "breakdown": {
-                "base": 100.0, "critical_points": 0.0, "high_points": 0.0, "medium_points": 0.0,
-                "low_points": 0.0, "eff_critical": 0.0, "eff_high": 0.0, "eff_medium": 0.0,
-                "eff_low": 0.0, "floor_applied": false, "ceiling_applied": false
-            },
-            "computed_at": 0
-        },
-        "fix_points": [],
-        "categories": [{
-            "category": "polish", "score": 100, "issues_total": 0, "issues_critical": 0,
-            "issues_high": 0, "issues_medium": 0, "issues_low": 0, "issues_passed": 1
         }]
     })
 }
 
 #[test]
-fn local_site_answer_uses_snake_case_for_checks_and_score() {
-    // Shared check and score types can introduce camel-case keys into standalone answers.
+fn local_site_answer_uses_snake_case_for_checks() {
+    // Shared check types can introduce camel-case keys into standalone answers.
     let wire = local_site_answer();
     let answer: LocalSiteAnswer = serde_json::from_value(wire.clone()).unwrap();
     assert!(!answer.results[0].covered);
@@ -165,11 +150,9 @@ fn local_site_answer_uses_snake_case_for_checks_and_score() {
     let answer: LocalSiteAnswer = serde_json::from_value(with_coverage.clone()).unwrap();
     assert!(answer.results[0].covered);
     assert_eq!(serde_json::to_value(answer).unwrap(), with_coverage);
-    for path in ["/results/0", "/score", "/score/breakdown", "/categories/0"] {
-        let mut extra = wire.clone();
-        extra.pointer_mut(path).unwrap()["extra"] = json!(true);
-        assert!(serde_json::from_value::<LocalSiteAnswer>(extra).is_err());
-    }
+    let mut extra = wire;
+    extra["results"][0]["extra"] = json!(true);
+    assert!(serde_json::from_value::<LocalSiteAnswer>(extra).is_err());
 }
 
 #[test]
@@ -322,18 +305,26 @@ fn code_rule_info_round_trips_with_its_metadata() {
 }
 
 #[test]
-fn local_site_answer_refuses_an_unknown_field() {
-    // Unknown local score fields can silently enter the display contract.
-    let mut wire = local_site_answer();
-    wire["categories"] = json!([]);
-    assert_rejects_extra_field::<LocalSiteAnswer>(wire);
-}
+fn local_site_answer_decodes_results_only_and_refuses_unknown_fields() {
+    use super::{decode_answer, encode_answer};
 
-#[test]
-fn local_site_answer_requires_categories() {
-    // An omitted category field can decode as an explicit null score.
-    let mut wire = local_site_answer();
-    wire.as_object_mut().unwrap().remove("categories");
-    let error = serde_json::from_value::<LocalSiteAnswer>(wire).unwrap_err();
-    assert_eq!(error.to_string(), "missing field `categories`");
+    let decode = |wire: Value| {
+        let frame = encode_answer(&serde_json::to_vec(&wire).unwrap());
+        serde_json::from_slice::<LocalSiteAnswer>(decode_answer(&frame).unwrap())
+    };
+    let wire = local_site_answer();
+    assert_eq!(decode(wire.clone()).unwrap().results.len(), 1);
+    for (key, value) in [
+        ("extra", json!(true)),
+        ("score", json!(0)),
+        ("fix_points", json!([])),
+        ("categories", json!([])),
+    ] {
+        let mut extra = wire.clone();
+        extra[key] = value;
+        let error = decode(extra).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains(&format!("unknown field `{key}`")));
+    }
 }

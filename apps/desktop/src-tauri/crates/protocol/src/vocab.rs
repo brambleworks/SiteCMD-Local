@@ -258,7 +258,7 @@ pub enum Category {
 }
 
 impl Category {
-    /// Canonical order for menus, filters, reports and score bars.
+    /// Canonical order for filters and reports.
     pub const ALL: [Self; 10] = [
         Self::Security,
         Self::DomainHttps,
@@ -360,7 +360,6 @@ impl CheckResult {
 /// The single lifecycle-status vocabulary for unified issues.
 ///
 /// Serialized into the constrained issue-state column and generated IPC types.
-/// Every scorer uses `is_inactive_for_scoring` as its active-set predicate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IssueStatus {
@@ -393,10 +392,8 @@ impl IssueStatus {
         }
     }
 
-    /// Statuses that remove an issue from the active list and the score.
-    /// `Regressed` stays active: a verified issue that re-failed must count
-    /// again. Mirrored by the MCP server's DISMISSED_STATUSES (guardrail-pinned)
-    /// and the frontend's active-issue filter (generated-manifest-pinned).
+    /// Whether this status excludes an issue from active counts.
+    /// `Regressed` stays active: a verified issue that re-failed must count again.
     pub fn is_inactive_for_scoring(self) -> bool {
         matches!(
             self,

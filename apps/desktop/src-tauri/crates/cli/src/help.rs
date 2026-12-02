@@ -39,10 +39,7 @@ fn scan_help() -> String {
             "  --url <URL>             URL to scan (or use .sitecmd/config.json)\n",
             "  --diff                  Compare with last scan (cannot combine with --categories)\n",
             "  --env <NAME>            Use a named environment URL from config\n",
-            "  --fail-under <N>        Exit 1 if score < N (quality gate)\n",
-            "                          Hosted scans use the lowest selected category score,\n",
-            "                          or the overall score when no categories are selected\n",
-            "  --fail-on <SEV>         Exit 1 if a failing issue is at or above SEV (critical, high, medium, low)\n",
+            "  --fail-on <SEV>         Exit 1 if an open issue is at or above SEV (critical, high, medium, low)\n",
             "  --json                  Output JSON to stdout (skips local scan file export)\n",
             "  --output json           Alias for --json (legacy compat)\n",
             "  --timeout <SECS>        Time limit for local page fetches (default: 30)\n",
@@ -53,13 +50,13 @@ fn scan_help() -> String {
             "  --help, -h              Show this help\n\n",
             "Hosted scans create .sitecmd/ if needed.\n\n",
             "Exit codes:\n",
-            "  0  Scan passed (or no threshold set)\n",
-            "  1  Score below --fail-under, a failing issue at or above --fail-on, or a new critical issue in --diff mode\n",
+            "  0  Scan passed\n",
+            "  1  An open issue at or above --fail-on, or a new critical issue in --diff mode\n",
             "  2  Scan error (network, invalid URL, sign-in required, or hosted scan refused)\n\n",
             "Examples:\n",
             "  sitecmd scan\n",
             "  sitecmd scan --url https://example.com\n",
-            "  sitecmd scan --categories security --fail-under 90\n",
+            "  sitecmd scan --categories security --fail-on high\n",
             "  sitecmd scan --json > results.json\n",
             "  sitecmd scan --diff",
         ),
@@ -106,17 +103,22 @@ Options:\n  \
 }
 
 pub(crate) fn print_check_help() {
-    eprintln!(
-        "SiteCMD check - Regression check for git hooks\n\n\
-Usage:\n  sitecmd check [options]\n\n\
-For public sites, check uses the latest finished hosted scan to enforce a minimum score.\n\n\
-Options:\n  \
-  --install               Install as a git pre-push hook\n  \
-  --strict                Request a fresh scan and also fail on new issues\n  \
-                          Use the latest finished hosted scan if Connect limits scan starts\n  \
-  --fail-under <N>        Minimum score to pass (default: from config); --threshold is a deprecated alias\n  \
-  --help, -h              Show this help"
-    );
+    eprintln!(concat!(
+        "SiteCMD check - Regression check for git hooks\n\n",
+        "Usage:\n  sitecmd check [options]\n\n",
+        "For public sites, check uses the latest applied scan by default.\n\n",
+        "Options:\n",
+        "  --install               Install as a git pre-push hook\n",
+        "  --strict                Request a fresh scan and also fail on new issues\n",
+        "                          Use the latest applied scan if Connect limits scan starts\n",
+        "  --fail-on <SEV>         Exit 1 on open issues at or above SEV (critical, high, medium, low)\n",
+        "                          Defaults to fail_on in .sitecmd/config.json\n",
+        "  --help, -h              Show this help\n\n",
+        "Exit codes:\n",
+        "  0  Check passed\n",
+        "  1  An open issue at or above --fail-on, or a new issue with --strict\n",
+        "  2  Check or usage error",
+    ));
 }
 
 pub(crate) fn print_connected_help() {
@@ -204,7 +206,7 @@ Options:\n  \
   --connection-export <PATH>\n                          Encrypted, credential-free connection export\n  \
   --passphrase-env <NAME> Read the export passphrase from this environment\n                          variable (default: SITECMD_CONNECTION_PASSPHRASE)\n  \
   --token-env <NAME>      Read the CI token from this environment variable\n                          (default: SITECMD_CI_TOKEN)\n  \
-  --fail-on <LEVEL>       Fail on new findings at or above this severity:\n                          critical, high (default), medium, low (--threshold is a deprecated alias)\n  \
+  --fail-on <LEVEL>       Fail on new findings at or above this severity:\n                          critical, high (default), medium, low\n  \
   --strict                Also fail on findings the service cannot rule out\n                          as a detector or corpus change\n  \
   --path <PATH>           Project root to audit (default: working directory)\n  \
   --outputs <FILE>        Write verdict=pass, fail or inactive and new=<N>\n                          for a workflow to read\n  \

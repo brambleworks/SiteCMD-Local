@@ -361,82 +361,8 @@ async fn standin_local_scan_needs_no_sign_in() {
             assert_eq!(result.mode, "predeploy");
             assert_eq!(result.issues.len(), 1);
             assert_eq!(result.issues[0].check_id, "standin.rule");
-            assert_eq!(result.overall_score, 100);
+            assert_eq!(result.categories[0].issues_low, 1);
         },
     )
     .await;
-}
-
-#[test]
-fn missing_local_categories_are_an_invalid_score() {
-    // A module answer the host prints without checking.
-    let request = LocalSiteRequest {
-        requested_url: "http://localhost/index.html".into(),
-        final_url: "http://localhost/index.html".into(),
-        status: 200,
-        header_lines: vec![],
-        body: BodyRef { at: 0, len: 0 },
-        now_ms: 0,
-        polish_only: false,
-        categories: None,
-    };
-    let engine = sitecmd_engine_host::load().unwrap();
-    let mut answer = engine.local_site_evaluate(&request, &[]).unwrap();
-    assert!(answer.categories.take().is_some());
-    assert_eq!(
-        local_scan_result(request, answer, ScanType::Health, WallClock::now()).unwrap_err(),
-        INVALID_ENGINE_SCORE
-    );
-}
-
-#[test]
-fn local_category_above_100_is_an_invalid_score() {
-    // An out-of-range category score can reach the local scan display.
-    let request = LocalSiteRequest {
-        requested_url: "http://localhost/index.html".into(),
-        final_url: "http://localhost/index.html".into(),
-        status: 200,
-        header_lines: vec![],
-        body: BodyRef { at: 0, len: 0 },
-        now_ms: 0,
-        polish_only: false,
-        categories: None,
-    };
-    let engine = sitecmd_engine_host::load().unwrap();
-    let mut answer = engine.local_site_evaluate(&request, &[]).unwrap();
-    answer.categories.as_mut().unwrap()[0].score = 101;
-    assert_eq!(
-        local_scan_result(request, answer, ScanType::Health, WallClock::now()).unwrap_err(),
-        INVALID_ENGINE_SCORE
-    );
-}
-
-#[test]
-fn standin_local_fix_points_must_match_actionable_findings_and_fit_score_headroom() {
-    // Bug: Extra point entries or gains exceeding 100 points can reach scan artifacts.
-    let request = LocalSiteRequest {
-        requested_url: "http://localhost/index.html".into(),
-        final_url: "http://localhost/index.html".into(),
-        status: 200,
-        header_lines: vec![],
-        body: BodyRef { at: 0, len: 0 },
-        now_ms: 0,
-        polish_only: false,
-        categories: None,
-    };
-    let engine = sitecmd_engine_host::load().unwrap();
-    let answer = engine.local_site_evaluate(&request, &[]).unwrap();
-    let mut wrong_length = answer.clone();
-    wrong_length.fix_points.push(0);
-    let mut excessive = answer.clone();
-    excessive.score.overall = 100.0;
-    excessive.fix_points[0] = 1;
-    assert!(local_scan_result(request.clone(), answer, ScanType::Health, WallClock::now()).is_ok());
-    for answer in [wrong_length, excessive] {
-        assert_eq!(
-            local_scan_result(request.clone(), answer, ScanType::Health, WallClock::now())
-                .unwrap_err(),
-            INVALID_ENGINE_SCORE
-        );
-    }
 }

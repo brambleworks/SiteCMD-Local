@@ -41,6 +41,12 @@ impl PendingAudit {
                 _ => {}
             }
         }
+        if let Some(remote) = input.host.remote_database {
+            let mut finding = issue(remote.path.as_str(), 0);
+            finding.id.push_str(":remote");
+            finding.evidence = Some(remote.summary);
+            database_issues.push(audit_issue_at(finding, FileLocation::Listed(remote.path)));
+        }
         Self {
             files,
             database_issues,

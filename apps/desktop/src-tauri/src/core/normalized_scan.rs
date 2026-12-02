@@ -184,13 +184,6 @@ pub struct NormalizedFinding {
 pub struct NormalizedRunDiagnostics {
     pub mode: Option<String>,
     pub focus: Option<String>,
-    pub security_score: Option<u32>,
-    pub performance_score: Option<u32>,
-    pub seo_score: Option<u32>,
-    pub accessibility_score: Option<u32>,
-    pub compliance_score: Option<u32>,
-    pub config_score: Option<u32>,
-    pub polish_score: Option<u32>,
     pub detected_stack: Option<String>,
     pub page_url: Option<String>,
     pub project_path: Option<String>,
@@ -214,7 +207,7 @@ pub struct NormalizedRunBatch {
     pub project_id: Option<i64>,
     pub site_id: Option<i64>,
     pub environment_url: Option<String>,
-    /// Normalized lifecycle/score scope. Code-only projects use the execution's
+    /// Normalized lifecycle scope. Code-only projects use the execution's
     /// stable project scope key even when there is no URL snapshot.
     pub environment_scope_key: String,
     pub source: ScanEvidenceSource,

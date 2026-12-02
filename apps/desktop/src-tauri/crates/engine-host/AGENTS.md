@@ -17,7 +17,9 @@ synthetic module with the same ABI that tests and CI use in place of the real on
 - `src/session.rs`: instantiates a guest with store limits, frames requests and answers through
   guest memory, checks the ABI version, and drives `session_begin` and `session_continue`.
 - `src/wants.rs`: the `HostIo` trait, `ReadBudget`, and `answer`, which turns one module want
-  into a host answer or a refusal.
+  into a host answer or a refusal. A plain `DatabaseSchema` want gets indexes without partial or
+  expression facts: partial indexes are left out and expression keys cut the column list there;
+  `DatabaseSchemaWithIndexFacts` gets them all.
 - `src/workers.rs`: splits `analyze_files` work into batches across worker instances.
 - `src/walker_pruning.rs`: directory names and path prefixes that project walks skip.
 - `src/*_tests.rs`: unit tests, including hand-written WAT modules for refusal cases.
@@ -71,8 +73,8 @@ synthetic module with the same ABI that tests and CI use in place of the real on
   16 MiB cap per file. `src/wants.rs` refuses a request before I/O when its file would exceed
   the remaining dependency allowance. `/tools/scripts/lib/guardrail-update-rules.mjs` checks
   that the host applies both limits.
-- The stand-in answers every case in `standin/corpus.json` the way the host expects:
-  `tests/standin_corpus.rs`.
+- The stand-in answers every case in `standin/corpus.json` the way the host expects, its local
+  site answers carrying results only, with no score: `tests/standin_corpus.rs`.
 
 ## Testing
 

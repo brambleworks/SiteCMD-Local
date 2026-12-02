@@ -145,7 +145,6 @@ fn check_reports_only_actionable_criticals_from_the_cached_scan() {
             "requestedUrlDigest": "d5541dbe8037a6433e94e9804ab331995630fa2a1794ba3b374d5e2429693891",
             "mode": "live",
             "scanType": "health",
-            "overallScore": 55,
             "categories": [],
             "issues": [
                 {"checkId":"security.env_leak","category":"security","title":"Environment leak","description":"Details","status":"fail","severity":"critical"},
@@ -158,9 +157,9 @@ fn check_reports_only_actionable_criticals_from_the_cached_scan() {
     ).unwrap();
     let output = project
         .command()
-        .args(["check", "--threshold", "80"])
+        .args(["check", "--fail-on", "critical"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1), "{}", rendered(&output));
-    assert!(rendered(&output).contains("score 55/100 is below threshold 80 (1 critical issues)"));
+    assert!(rendered(&output).contains("1 open issue at or above critical"));
 }

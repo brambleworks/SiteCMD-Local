@@ -49,8 +49,7 @@ pub struct OccurrenceIdentity {
     pub instance_count: u32,
 }
 
-/// An occurrence as one scan saw it: its identity plus the two observation
-/// facts the shared scorer needs.
+/// An occurrence as observed in one scan, with its severity and confidence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedOccurrence {
     pub identity: OccurrenceIdentity,

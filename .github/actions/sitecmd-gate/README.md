@@ -73,7 +73,6 @@ change to what the site is known to be.
 
 `fail-on` names the least severe NEW finding that fails the build, and
 defaults to `high`. Findings below it are still reported, just not fatal.
-`threshold` still works as a deprecated alias.
 
 Two conditions warn instead of failing, and both are deliberate:
 

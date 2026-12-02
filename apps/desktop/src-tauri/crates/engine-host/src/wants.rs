@@ -3,8 +3,8 @@
 use sitecmd_protocol::database_env::is_private_dotenv;
 use sitecmd_protocol::engine_abi::{
     AuditFileKind, AuditFileOffer, BodyRef, DatabaseTargetOffer, EntryKind, FileLocation,
-    FileOfferId, Listing, Refusal, RelPath, SchemaSnapshot, SessionBegin, Want, WantAnswer,
-    AUDIT_MAX_FILES,
+    FileOfferId, Listing, Refusal, RelPath, SchemaIndexExpression, SchemaSnapshot, SessionBegin,
+    Want, WantAnswer, AUDIT_MAX_FILES,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -319,13 +319,34 @@ fn answer_want(
             }
             WantAnswer::PathPresence { present, symlinks }
         }
-        Want::DatabaseSchema { target } => {
+        Want::DatabaseSchema { target } | Want::DatabaseSchemaWithIndexFacts { target } => {
             let offer = databases
                 .iter()
                 .find(|offer| !target.is_empty() && offer.id == *target)
                 .ok_or(Refusal::NotListed)?;
             first_request(&mut budget.databases, target.clone())?;
-            let snapshot = io.database_schema(offer).ok_or(Refusal::Unavailable)?;
+            let mut snapshot = io.database_schema(offer).ok_or(Refusal::Unavailable)?;
+            if matches!(want, Want::DatabaseSchema { .. }) {
+                snapshot.indexes.retain_mut(|index| {
+                    if index.partial {
+                        return false;
+                    }
+                    if let Some(position) = index
+                        .expression_keys
+                        .iter()
+                        .map(|key| match key {
+                            SchemaIndexExpression::LowerColumn { position, .. }
+                            | SchemaIndexExpression::Other { position } => *position,
+                        })
+                        .min()
+                    {
+                        index.columns.truncate(position as usize);
+                        index.unique = false;
+                        index.expression_keys.clear();
+                    }
+                    !index.columns.is_empty()
+                });
+            }
             WantAnswer::DatabaseSchema { snapshot }
         }
     };

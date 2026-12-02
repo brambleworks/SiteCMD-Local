@@ -23,6 +23,7 @@ the [audit session](../../apps/desktop/src-tauri/src/core/audit/audit_session.rs
 - `git_tracked_offers` checks which offered file IDs refer to files in the Git index.
 - `path_presence` probes validated paths under the project root for metadata only, even for paths outside the listing.
 - `database_schema` reads schema metadata for a local database the host offered.
+- `database_schema_with_index_facts` also includes classified expression keys and whether an index is partial for PostgreSQL and SQLite.
 
 The module returns findings to the host, which formats the report.
 

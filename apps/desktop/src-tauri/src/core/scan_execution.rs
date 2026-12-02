@@ -223,7 +223,6 @@ pub struct ScanExecutionRecord {
     pub request_fingerprint: String,
     pub started_at: i64,
     pub completed_at: Option<i64>,
-    pub score_snapshot_id: Option<i64>,
     pub failure_summary: Option<String>,
     pub web_status: Option<ScanComponentStatus>,
     pub web_detail: Option<String>,

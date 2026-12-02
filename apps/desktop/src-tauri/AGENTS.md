@@ -27,7 +27,8 @@ editing that crate.
   SHA-256 in `tests/fixtures/connect/code-flow/provenance.json`, fix-template checkouts, the shared
   route storage corpus in `tests/fixtures/sync/route-cases.json`, and the wire identifier corpus
   in `tests/fixtures/parity/wire_identifiers.json`. Add each new live manifest digest to that
-  file's valid manifest digests and preserve the earlier examples.
+  file's valid manifest digests as the first example, where the engine's regenerate test writes it,
+  and preserve the earlier examples.
 
 ## Entry points
 
@@ -45,7 +46,7 @@ editing that crate.
 2. `crates/cli` parses arguments and calls command functions in `sitecmd_runtime::cli`. Those use
    `src/core/` for Code Scan, `src/db/` for the local store, and `src/connected_service.rs` for the
    connected service.
-3. The engine module owns check verdicts, coverage, and scoring. Callers supply evaluation time
+3. The engine module owns check verdicts, coverage, and severity. Callers supply evaluation time
    and typed facts. The module has no clock, filesystem, network, or environment access; it sees
    only what the host hands it.
 

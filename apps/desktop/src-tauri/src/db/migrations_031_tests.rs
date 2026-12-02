@@ -78,7 +78,7 @@ fn migration_keeps_rows_and_allows_not_applicable() {
          WHERE name IN ('work_items', 'scan_findings') ORDER BY name",
     ];
     let before = queries.map(|sql| snapshot(&conn, sql));
-    super::run_all(&conn).unwrap();
+    super::apply_pending(&conn, &super::MIGRATIONS[30..31], 30).unwrap();
 
     assert_eq!(super::current_version(&conn).unwrap(), 31);
     for (sql, expected) in queries.into_iter().zip(before) {

@@ -1,5 +1,7 @@
 use super::*;
-use sitecmd_protocol::engine_abi::{BodyRef, DatabaseEngine, EntryKind, ListingEntry, Refusal};
+use sitecmd_protocol::engine_abi::{
+    BodyRef, DatabaseEngine, EntryKind, ListingEntry, Refusal, SchemaIndex, SchemaIndexExpression,
+};
 use std::cell::RefCell;
 
 const BODY: &[u8] = b"private source marker";
@@ -17,6 +19,7 @@ enum Call {
 struct RecordingIo {
     calls: RefCell<Vec<Call>>,
     bytes: Option<Vec<u8>>,
+    database_indexes: Vec<SchemaIndex>,
 }
 
 impl HostIo for RecordingIo {
@@ -48,7 +51,10 @@ impl HostIo for RecordingIo {
         self.calls
             .borrow_mut()
             .push(Call::Database(offer.id.clone()));
-        Some(SchemaSnapshot::default())
+        Some(SchemaSnapshot {
+            indexes: self.database_indexes.clone(),
+            ..SchemaSnapshot::default()
+        })
     }
 }
 
@@ -330,6 +336,111 @@ fn a_spent_budget_answers_budget_spent() {
         &file_want("empty.rs"),
         Refusal::BudgetSpent,
     );
+}
+
+#[test]
+fn legacy_schema_keeps_plain_prefix_of_mixed_index_for_lookups() {
+    let indexes = vec![
+        SchemaIndex {
+            table: "users".into(),
+            columns: vec!["tenant_id".into(), "account_id".into()],
+            unique: true,
+            expression_keys: vec![SchemaIndexExpression::LowerColumn {
+                position: 2,
+                column: "email".into(),
+            }],
+            partial: false,
+        },
+        SchemaIndex {
+            table: "users".into(),
+            columns: vec!["email".into()],
+            unique: true,
+            expression_keys: Vec::new(),
+            partial: true,
+        },
+    ];
+    assert_eq!(
+        requested_indexes(
+            indexes,
+            Want::DatabaseSchema {
+                target: "db-1".into()
+            }
+        ),
+        [SchemaIndex {
+            table: "users".into(),
+            columns: vec!["tenant_id".into(), "account_id".into()],
+            unique: false,
+            expression_keys: Vec::new(),
+            partial: false,
+        }]
+    );
+}
+
+#[test]
+fn legacy_schema_never_promotes_keys_after_an_expression() {
+    let indexes = vec![
+        SchemaIndex {
+            table: "users".into(),
+            columns: vec!["email".into()],
+            unique: false,
+            expression_keys: vec![SchemaIndexExpression::Other { position: 0 }],
+            partial: false,
+        },
+        SchemaIndex {
+            table: "users".into(),
+            columns: vec!["tenant_id".into(), "email".into()],
+            unique: true,
+            expression_keys: vec![SchemaIndexExpression::Other { position: 1 }],
+            partial: false,
+        },
+    ];
+    assert_eq!(
+        requested_indexes(
+            indexes.clone(),
+            Want::DatabaseSchemaWithIndexFacts {
+                target: "db-1".into()
+            }
+        ),
+        indexes
+    );
+    assert_eq!(
+        requested_indexes(
+            indexes,
+            Want::DatabaseSchema {
+                target: "db-1".into()
+            }
+        ),
+        [SchemaIndex {
+            table: "users".into(),
+            columns: vec!["tenant_id".into()],
+            unique: false,
+            expression_keys: Vec::new(),
+            partial: false,
+        }]
+    );
+}
+
+fn requested_indexes(indexes: Vec<SchemaIndex>, want: Want) -> Vec<SchemaIndex> {
+    let offer = DatabaseTargetOffer {
+        id: "db-1".into(),
+        engine: DatabaseEngine::Postgres,
+    };
+    let io = RecordingIo {
+        database_indexes: indexes,
+        ..Default::default()
+    };
+    let (WantAnswer::DatabaseSchema { snapshot }, _) = answer_for_inventory(
+        &Listing::default(),
+        &[],
+        &[offer],
+        &mut ReadBudget::new(0, 0),
+        &io,
+        &want,
+    )
+    .into_parts() else {
+        panic!("expected a schema snapshot")
+    };
+    snapshot.indexes
 }
 
 #[test]

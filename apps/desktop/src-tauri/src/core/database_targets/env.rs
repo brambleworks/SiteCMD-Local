@@ -1,42 +1,10 @@
-use crate::core::database_targets::{is_mysql_database_target, validate_local_database_target};
+use crate::core::database_targets::{
+    is_local_db_host, is_mysql_database_target, validate_local_database_target,
+};
 use sitecmd_protocol::database_env::{
     is_local_dev_env_file, looks_like_database_url_key, looks_like_literal_database_url,
     EnvFileSnapshot,
 };
-
-fn summarize_database_target(value: &str) -> String {
-    let normalized = value.trim().trim_matches('"').trim_matches('\'');
-    if normalized.eq_ignore_ascii_case(":memory:") {
-        return "sqlite::memory:".into();
-    }
-
-    if normalized.to_ascii_lowercase().starts_with("file:") {
-        return "sqlite file".into();
-    }
-
-    if normalized.to_ascii_lowercase().starts_with("sqlite:") {
-        return "sqlite target".into();
-    }
-
-    if let Ok(url) = url::Url::parse(normalized) {
-        if let Some(host) = url.host_str() {
-            return format!("{}://{}", url.scheme(), host);
-        }
-
-        if let Some(socket_host) = url
-            .query_pairs()
-            .find_map(|(key, value)| (key == "host").then(|| value.into_owned()))
-        {
-            if socket_host.starts_with('/') {
-                return format!("{} via unix socket", url.scheme());
-            }
-        }
-
-        return url.scheme().to_string();
-    }
-
-    "database target".into()
-}
 
 pub(in crate::core) fn summarize_remote_local_dev_database_targets(
     env_files: &[EnvFileSnapshot],
@@ -52,21 +20,20 @@ pub(in crate::core) fn summarize_remote_local_dev_database_targets(
                 continue;
             }
 
-            if is_mysql_database_target(value) {
-                continue;
-            }
-
-            if validate_local_database_target(value).is_err()
+            let summary = if is_mysql_database_target(value) {
+                is_remote_mysql_target(value).then_some("mysql remote host")
+            } else if is_postgres_database_target(value)
+                && validate_local_database_target(value).is_err()
                 && !looks_like_container_service_host(value)
             {
+                Some("postgres remote host")
+            } else {
+                None
+            };
+            if let Some(summary) = summary {
                 findings.push((
                     file,
-                    format!(
-                        "{} defines {} -> {}",
-                        file.relative_path,
-                        key,
-                        summarize_database_target(value)
-                    ),
+                    format!("{} defines {} -> {}", file.relative_path, key, summary),
                 ));
             }
         }
@@ -85,6 +52,34 @@ pub(in crate::core) fn summarize_remote_local_dev_database_targets(
     Some((anchor, summary))
 }
 
+fn is_postgres_database_target(value: &str) -> bool {
+    value
+        .trim()
+        .trim_matches(['"', '\''])
+        .split_once(':')
+        .is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("postgres") || scheme.eq_ignore_ascii_case("postgresql")
+        })
+}
+
+pub(super) fn is_remote_mysql_target(value: &str) -> bool {
+    let normalized = value.trim().trim_matches(['"', '\'']);
+    let Some((_, target)) = normalized.split_once("://") else {
+        return false;
+    };
+    let authority = target.split(['/', '?', '#']).next().unwrap_or_default();
+    let address = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, address)| address);
+    // Parse only the address after discarding userinfo and the rest of the URL.
+    url::Url::parse(&format!("mysql://{address}"))
+        .ok()
+        .is_some_and(|url| {
+            url.host_str()
+                .is_some_and(|host| !is_local_db_host(host) && !is_container_service_host(host))
+        })
+}
+
 /// Recognize single-label container DNS hosts as local infrastructure.
 /// The deep-scan connection gate still requires loopback.
 fn looks_like_container_service_host(value: &str) -> bool {
@@ -92,9 +87,10 @@ fn looks_like_container_service_host(value: &str) -> bool {
     let Ok(url) = url::Url::parse(normalized) else {
         return false;
     };
-    let Some(host) = url.host_str() else {
-        return false;
-    };
+    url.host_str().is_some_and(is_container_service_host)
+}
+
+fn is_container_service_host(host: &str) -> bool {
     !host.is_empty() && !host.contains('.') && !host.contains(':')
 }
 
@@ -117,8 +113,8 @@ mod tests {
         let mut reverse = forward.clone();
         reverse.content = format!("{second}\n{first}");
 
-        let first_summary = ".env.local defines PRIMARY_DATABASE_URL -> postgres://first.example";
-        let second_summary = ".env.local defines REPLICA_DATABASE_URL -> postgres://second.example";
+        let first_summary = ".env.local defines PRIMARY_DATABASE_URL -> postgres remote host";
+        let second_summary = ".env.local defines REPLICA_DATABASE_URL -> postgres remote host";
         for (file, expected) in [
             (forward, format!("{first_summary}; {second_summary}")),
             (reverse, format!("{second_summary}; {first_summary}")),
