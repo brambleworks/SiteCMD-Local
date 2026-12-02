@@ -9,7 +9,7 @@ projection. The connected commands build their payloads from it.
 - `mod.rs`: `Database`, the worker thread that owns the one connection, `open`, and the shared
   types. `execute` and `execute_mut` run a closure on the worker within `DB_OP_TIMEOUT`.
 - `migrations.rs` and `migrations/`: the ordered SQL migrations, embedded with `include_str!`,
-  and the runner. `migrations*_tests.rs` test them. `032_remove_scores.sql` drops the stored
+  and the runner. `migrations*_tests.rs` test them. `migrations/032_remove_scores.sql` drops the stored
   scores; the store keeps issues and severity, never a score.
 - `scan_executions.rs`, `scan_runs.rs`, `scan_run_projection.rs`: scan intent, immutable runs and
   findings, and the work-item projection.
