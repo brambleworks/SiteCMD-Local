@@ -71,7 +71,7 @@ table includes both fields as columns.
 Allowed `category` values, in canonical order, are `security`, `domain_https`,
 `email`, `seo`, `ai_visibility`, `performance`, `accessibility`, `privacy`,
 `polish`, and `reliability`. Their labels are Security, Domain and HTTPS, Email,
-SEO, AI visibility, Performance, Accessibility, Privacy and policies, Polish,
+SEO, AI Visibility, Performance, Accessibility, Privacy and Policies, Polish,
 and Reliability. Web Scan uses the same keys with `sitecmd scan --categories
 security,email` and `sitecmd fix --category email`. Non-null `defaultSeverity`
 values are `critical`, `high`,

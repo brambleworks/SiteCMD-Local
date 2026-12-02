@@ -295,10 +295,10 @@ impl Category {
             Self::DomainHttps => "Domain and HTTPS",
             Self::Email => "Email",
             Self::Seo => "SEO",
-            Self::AiVisibility => "AI visibility",
+            Self::AiVisibility => "AI Visibility",
             Self::Performance => "Performance",
             Self::Accessibility => "Accessibility",
-            Self::Privacy => "Privacy and policies",
+            Self::Privacy => "Privacy and Policies",
             Self::Polish => "Polish",
             Self::Reliability => "Reliability",
         }
@@ -623,14 +623,34 @@ mod category_tests {
                 "Domain and HTTPS",
                 "Email",
                 "SEO",
-                "AI visibility",
+                "AI Visibility",
                 "Performance",
                 "Accessibility",
-                "Privacy and policies",
+                "Privacy and Policies",
                 "Polish",
                 "Reliability"
             ]
         );
+    }
+
+    #[test]
+    fn category_labels_are_title_cased() {
+        for label in Category::ALL.map(Category::label) {
+            for (index, word) in label.split_whitespace().enumerate() {
+                let lowercase = word.to_ascii_lowercase();
+                if index > 0 && matches!(lowercase.as_str(), "and" | "of" | "the" | "for" | "to") {
+                    assert_eq!(
+                        word, lowercase,
+                        "minor words should be lowercase in {label:?}"
+                    );
+                } else {
+                    assert!(
+                        word.starts_with(char::is_uppercase),
+                        "{word:?} should start with an uppercase letter in category label {label:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

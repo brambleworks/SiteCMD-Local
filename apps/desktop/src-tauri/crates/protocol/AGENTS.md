@@ -63,6 +63,8 @@ key, never as source text or paths.
 - `src/vocab.rs` keeps the canonical `Severity` and `Category` helpers, and
   `/apps/desktop/src-tauri/src/core/scan_types.rs` re-exports them:
   `/tools/scripts/lib/guardrail-protocol-vocab-rules.mjs`.
+- Category labels are titles in Title Case, such as "AI Visibility" and "Privacy and Policies":
+  `category_labels_are_title_cased` in `src/vocab.rs`.
 - `CheckResult` carries `IssueConfidence` with a serde default:
   `/tools/scripts/lib/guardrail-protocol-contents-rules.mjs`.
 - `src/sync/wire.rs`, `src/sync/wire_grammar.rs`, `src/manifest.rs`, and `src/route.rs` are
