@@ -216,13 +216,32 @@ fn mapped_loopback_target_is_scanned_locally() {
 }
 
 #[test]
-fn local_category_filter_limits_results_and_scores() {
-    let output = scan_page(&["--categories", "accessibility", "--json"], serve_fixture);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let scan: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(scan["issues"], serde_json::json!([]));
-    assert_eq!(scan["categories"], serde_json::json!([]));
-    assert_eq!(scan["overallScore"], 0);
+fn local_category_filter_limits_results() {
+    let unfiltered = scan_page(&["--json"], serve_finding_fixture);
+    assert!(unfiltered.status.success(), "{unfiltered:?}");
+    let scan: Value = serde_json::from_slice(&unfiltered.stdout).unwrap();
+    assert!(scan["issues"].as_array().unwrap().iter().any(|issue| {
+        issue["category"]
+            .as_str()
+            .is_some_and(|category| category != "accessibility")
+    }));
+
+    let filtered = scan_page(
+        &["--categories", "accessibility", "--json"],
+        serve_finding_fixture,
+    );
+    assert!(filtered.status.success(), "{filtered:?}");
+    let scan: Value = serde_json::from_slice(&filtered.stdout).unwrap();
+    for field in ["issues", "categories"] {
+        assert!(
+            scan[field]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["category"] == "accessibility"),
+            "{scan}"
+        );
+    }
 }
 
 #[test]
@@ -233,11 +252,54 @@ fn local_json_output_keeps_the_pending_line_on_stderr() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     let scan: Value = serde_json::from_str(&stdout).unwrap();
     assert!(scan["issues"].as_array().unwrap().iter().any(is_actionable));
+    assert!(scan.get("overallScore").is_none());
+    let categories = scan["categories"].as_array().unwrap();
+    assert!(!categories.is_empty());
+    assert!(categories
+        .iter()
+        .all(|category| category.get("score").is_none()));
     assert!(!stdout.contains(PENDING), "{stdout}");
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
         format!("{PENDING}\n")
     );
+}
+
+#[test]
+fn standin_check_fail_on_high_exits_one_with_an_open_high_issue() {
+    with_local_page(serve_finding_fixture, |url, directory| {
+        let config = directory.join(".sitecmd");
+        std::fs::create_dir(&config).unwrap();
+        let scan = cli(directory)
+            .args(["scan", "--url", url])
+            .output()
+            .unwrap();
+        assert!(scan.status.success(), "{scan:?}");
+        let path = config.join("last-scan.json");
+        let mut artifact: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let issue = artifact["issues"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|issue| is_actionable(issue))
+            .unwrap();
+        issue["severity"] = serde_json::json!("high");
+        std::fs::write(&path, artifact.to_string()).unwrap();
+        std::fs::write(
+            config.join("config.json"),
+            serde_json::json!({"version": 1, "url": url, "name": "Local site", "fail_on": "high"})
+                .to_string(),
+        )
+        .unwrap();
+        for (args, expected) in [
+            (&["check", "--fail-on", "high"][..], 1),
+            (&["check"][..], 1),
+            (&["check", "--fail-on", "critical"][..], 0),
+        ] {
+            let output = cli(directory).args(args).output().unwrap();
+            assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        }
+    });
 }
 
 #[test]
@@ -489,7 +551,7 @@ fn watch_preserves_a_hosted_artifact() {
         let artifact = write_hosted_artifact(&config, "seo.title");
         let (stderr, status) = watch_until(url, directory, |stderr| stderr.contains(PENDING));
         assert!(status.is_none(), "{status:?}: {stderr}");
-        assert!(stderr.contains("[#1] Baseline - Score:"), "{stderr}");
+        assert!(stderr.contains("[#1] Baseline - Open issues:"), "{stderr}");
         assert_eq!(
             std::fs::read_to_string(config.join("last-scan.json")).unwrap(),
             artifact

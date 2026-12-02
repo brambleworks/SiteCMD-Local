@@ -1,6 +1,5 @@
 use super::*;
-use crate::core::scan_types::{CheckResult, CheckStatus};
-use sitecmd_protocol::score::CategoryScore;
+use crate::core::scan_types::{CategoryIssues, CheckResult, CheckStatus};
 
 fn issue(check_id: &str, severity: Severity, status: CheckStatus) -> CheckResult {
     CheckResult {
@@ -26,9 +25,7 @@ fn scan(issues: Vec<CheckResult>) -> ScanResult {
         url: "https://example.com".to_string(),
         mode: "live".to_string(),
         scan_type: ScanType::Health,
-        overall_score: 80,
         categories: vec![],
-        fix_points: vec![0; issues.len()],
         issues,
         detected_stack: None,
         duration_ms: 100,
@@ -39,7 +36,6 @@ fn scan(issues: Vec<CheckResult>) -> ScanResult {
 fn args() -> ScanArgs {
     ScanArgs {
         url: None,
-        fail_under: None,
         fail_on: None,
         json: false,
         timeout: None,
@@ -48,19 +44,6 @@ fn args() -> ScanArgs {
         env_name: None,
         latest: false,
         connect_origin: None,
-    }
-}
-
-fn bar(category: Category, issues_high: u32) -> CategoryScore {
-    CategoryScore {
-        category,
-        score: 90,
-        issues_total: issues_high,
-        issues_critical: 0,
-        issues_high,
-        issues_medium: 0,
-        issues_low: 0,
-        issues_passed: 0,
     }
 }
 
@@ -86,18 +69,40 @@ fn only_actionable_results_count_in_cli_output() {
     let ranked = crate::cli::impact::rank_issues(&current.issues, None);
     assert_eq!(ranked.len(), 1);
     assert_eq!(ranked[0].issue.check_id, detail);
-    assert_eq!(ranked[0].actionable_index, 0);
+}
+
+#[test]
+fn human_output_lists_open_issues_at_all_four_severities() {
+    let issues = [
+        Severity::Low,
+        Severity::Critical,
+        Severity::Medium,
+        Severity::High,
+    ]
+    .map(|severity| issue(severity.as_str(), severity, CheckStatus::Fail));
+    let mut current = scan(issues.to_vec());
+    current.categories = CategoryIssues::from_results(&current.issues);
+
+    let counts = "1 critical, 1 high, 1 medium, 1 low";
+    assert!(diff_header(&scan(vec![]), &current)
+        .lines()
+        .any(|line| line == format!("Open issues: {counts}")));
+    assert!(category_table(&current).lines().any(|line| {
+        line.strip_prefix("Security")
+            .is_some_and(|row| row.trim_start() == counts)
+    }));
 }
 
 #[test]
 fn the_category_table_prints_labels_in_order() {
     // The terminal prints a Rust variant name as a category.
     let mut result = scan(vec![]);
-    result.categories = vec![
-        bar(Category::Seo, 1),
-        bar(Category::Email, 1),
-        bar(Category::DomainHttps, 1),
-    ];
+    let issues =
+        [Category::Seo, Category::Email, Category::DomainHttps].map(|category| CheckResult {
+            category: Some(category),
+            ..issue(category.key(), Severity::High, CheckStatus::Fail)
+        });
+    result.categories = CategoryIssues::from_results(&issues);
     let table = category_table(&result);
     assert!(
         table.find("Domain and HTTPS").expect("domain label")
@@ -144,7 +149,7 @@ fn diff_gate_counts_only_new_failing_criticals() {
 }
 
 #[test]
-fn diff_exit_code_fails_on_a_new_critical_without_fail_under() {
+fn diff_exit_code_fails_on_a_new_critical_without_a_severity_gate() {
     let args = ScanArgs {
         diff: true,
         ..args()
@@ -211,13 +216,13 @@ fn fail_on_exits_one_for_a_failing_issue_at_or_above_the_severity() {
         ..args()
     };
     let failing_high = scan(vec![issue("a", Severity::High, CheckStatus::Fail)]);
-    assert_eq!(check_threshold(&failing_high, &args), 1);
+    assert_eq!(check_severity_gate(&failing_high, &args), 1);
     let passing_high = scan(vec![issue("a", Severity::High, CheckStatus::Pass)]);
-    assert_eq!(check_threshold(&passing_high, &args), 0);
+    assert_eq!(check_severity_gate(&passing_high, &args), 0);
     let failing_low = scan(vec![issue("b", Severity::Low, CheckStatus::Fail)]);
-    assert_eq!(check_threshold(&failing_low, &args), 0);
+    assert_eq!(check_severity_gate(&failing_low, &args), 0);
     args.fail_on = None;
-    assert_eq!(check_threshold(&failing_high, &args), 0);
+    assert_eq!(check_severity_gate(&failing_high, &args), 0);
 }
 
 #[test]
@@ -247,8 +252,8 @@ fn diff_cache_with_retired_categories_explains_how_to_refresh() {
     // Diff refuses an old category without telling the user how to refresh the cache.
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("last-scan.json"), serde_json::json!({
-        "url": "https://example.com", "mode": "live", "scanType": "health", "overallScore": 90,
-        "categories": [{"category": "compliance", "score": 90, "issuesTotal": 1,
+        "url": "https://example.com", "mode": "live", "scanType": "health",
+        "categories": [{"category": "compliance", "issuesTotal": 1,
             "issuesCritical": 0, "issuesHigh": 1, "issuesMedium": 0, "issuesLow": 0, "issuesPassed": 0}],
         "issues": [], "durationMs": 1, "timestamp": "2026-11-14T00:00:00Z"
     }).to_string()).unwrap();

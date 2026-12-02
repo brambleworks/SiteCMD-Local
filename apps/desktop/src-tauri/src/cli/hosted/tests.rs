@@ -67,7 +67,7 @@ fn page(items: impl Into<Value>, cursor: Option<&str>) -> Reply {
 }
 
 fn site_page() -> Reply {
-    page(json!([{"id": "site_a", "url": TARGET}]), None)
+    site_page_at(None)
 }
 
 fn scan(id: &str, state: &str, finished_at: Option<&str>) -> Value {
@@ -82,15 +82,55 @@ fn started() -> Reply {
     reply(json!({"scan_id": "hs_a"}), "202 Accepted")
 }
 
-fn score(at: &str, overall: u32) -> Reply {
-    ok(json!({
-        "score": {"overall": overall, "perCategory": {
-            "security": 72, "domain_https": 91, "email": 90, "seo": 88, "ai_visibility": 87,
-            "performance": 82, "accessibility": 65, "privacy": 76, "polish": 94,
-            "reliability": 99, "code_quality": 98, "compliance": 97
-        }},
-        "last_scan_at": at
-    }))
+fn site_page_at(at: Option<&str>) -> Reply {
+    page(
+        json!([{"id": "site_a", "url": TARGET, "last_scan_at": at}]),
+        None,
+    )
+}
+
+#[tokio::test]
+async fn hosted_report_refuses_a_site_timestamp_that_changes_during_the_read() {
+    let later = "2026-11-21T16:01:00.000Z";
+    let answers = vec![
+        site_page(),
+        page(json!([applied()]), None),
+        site_page_at(Some("2026-11-21T16:00:00Z")),
+        page(json!([group("seo.title", "seo", "high")]), None),
+        site_page_at(Some(later)),
+    ];
+    let (origin, requests) = respond_in_sequence_with_headers(answers).await;
+    let dir = tempfile::tempdir().unwrap();
+    let flags = ScanArgs {
+        latest: true,
+        ..args()
+    };
+    assert_eq!(
+        run_test(
+            &client(&origin),
+            &flags,
+            Some(dir.path()),
+            &FakeClock::default()
+        )
+        .await,
+        Err(HostedError::RequestFailed)
+    );
+    assert!(!dir.path().join("last-scan.json").exists());
+    assert_eq!(
+        requests
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| request_line(request))
+            .collect::<Vec<_>>(),
+        [
+            "GET /v1/sites HTTP/1.1",
+            "GET /v1/sites/site_a/scans HTTP/1.1",
+            "GET /v1/sites HTTP/1.1",
+            "GET /v1/sites/site_a/groups HTTP/1.1",
+            "GET /v1/sites HTTP/1.1",
+        ]
+    );
 }
 
 fn group(check: &str, category: &str, severity: &str) -> Value {
@@ -101,14 +141,17 @@ fn group(check: &str, category: &str, severity: &str) -> Value {
     })
 }
 
-fn report_pages(at: &str, overall: u32, groups: Value) -> [Reply; 3] {
-    [score(at, overall), page(groups, None), score(at, overall)]
+fn report_pages(at: &str, groups: Value) -> [Reply; 3] {
+    [
+        site_page_at(Some(at)),
+        page(groups, None),
+        site_page_at(Some(at)),
+    ]
 }
 
 pub(super) fn args() -> ScanArgs {
     ScanArgs {
         url: None,
-        fail_under: None,
         fail_on: None,
         json: true,
         timeout: None,
@@ -155,7 +198,7 @@ async fn matches_the_site_on_the_second_page() {
     // Bug: A matching account site is ignored when it appears after the first cursor.
     let replies = vec![
         page(
-            json!([{"id":"site_other","url":"https://other.example"}]),
+            json!([{"id":"site_other","url":"https://other.example","last_scan_at":null}]),
             Some("site_other"),
         ),
         site_page(),
@@ -195,7 +238,7 @@ fn origin_match_ignores_case_and_default_port_but_not_www() {
 async fn http_uses_the_default_https_site_and_stops_paging() {
     // Bug: An HTTP target misses its HTTPS site or reads another page after matching.
     let (origin, requests) = respond_in_sequence_with_headers(vec![page(
-        json!([{"id":"site_a","url":"https://example.com.:443"}]),
+        json!([{"id":"site_a","url":"https://example.com.:443","last_scan_at":null}]),
         Some("site_a"),
     )])
     .await;
@@ -304,7 +347,7 @@ async fn scan_in_progress_waits_on_the_named_scan() {
         ),
         ok(scan("hs_running", "applied", Some(FINISHED))),
     ];
-    answers.extend(report_pages(FINISHED, 80, json!([])));
+    answers.extend(report_pages(FINISHED, json!([])));
     let (origin, requests) = respond_in_sequence_with_headers(answers).await;
     let clock = FakeClock::default();
     assert_eq!(
@@ -347,7 +390,7 @@ async fn poll_honors_retry_after() {
         ),
         ok(applied()),
     ];
-    answers.extend(report_pages(FINISHED, 80, json!([])));
+    answers.extend(report_pages(FINISHED, json!([])));
     let (origin, requests) = respond_in_sequence_with_headers(answers).await;
     let clock = FakeClock::default();
     assert_eq!(
@@ -430,7 +473,7 @@ async fn latest_never_posts() {
         ),
         page(json!([applied()]), None),
     ];
-    answers.extend(report_pages(FINISHED, 80, json!([])));
+    answers.extend(report_pages(FINISHED, json!([])));
     let (origin, requests) = respond_in_sequence_with_headers(answers).await;
     let args = ScanArgs {
         latest: true,
@@ -469,26 +512,24 @@ async fn latest_never_posts() {
 }
 
 #[tokio::test]
-async fn fail_under_and_fail_on_apply_to_hosted_results() {
+async fn fail_on_applies_to_visible_hosted_issues() {
     // Bug: The quality gate counts findings a category filter hides.
     use Category::{Accessibility, Security};
 
-    for (picked, under, on, expected) in [
-        (&[][..], Some(81), None, 1),
-        (&[], Some(80), None, 0),
-        (&[], None, Some(Severity::High), 1),
-        (&[Accessibility], None, Some(Severity::High), 0),
-        (&[Security], Some(80), Some(Severity::High), 1),
-        (&[], Some(101), None, 1),
+    for (picked, on, expected) in [
+        (&[][..], None, 0),
+        (&[], Some(Severity::Critical), 0),
+        (&[], Some(Severity::High), 1),
+        (&[Accessibility], Some(Severity::High), 0),
+        (&[Security], Some(Severity::High), 1),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut answers = vec![site_page(), started(), ok(applied())];
         let groups = json!([group("security.headers", "security", "high")]);
-        answers.extend(report_pages(FINISHED, 80, groups));
+        answers.extend(report_pages(FINISHED, groups));
         let (origin, requests) = respond_in_sequence_with_headers(answers).await;
         let args = ScanArgs {
             categories: (!picked.is_empty()).then(|| picked.to_vec()),
-            fail_under: under,
             fail_on: on,
             ..args()
         };
@@ -507,40 +548,14 @@ async fn fail_under_and_fail_on_apply_to_hosted_results() {
 }
 
 #[tokio::test]
-async fn fail_under_requires_every_selected_hosted_category_to_meet_the_bar() {
-    // Bug: The overall score or a higher category score can mask a selected category below the bar.
-    use Category::{Accessibility, Performance};
-
-    for (picked, threshold, expected) in [
-        (&[][..], 81, 1),
-        (&[], 80, 0),
-        (&[Performance], 81, 0),
-        (&[Performance], 83, 1),
-        (&[Performance, Accessibility], 66, 1),
-        (&[Accessibility, Performance], 66, 1),
-        (&[Performance, Accessibility], 65, 0),
-    ] {
-        let mut answers = vec![site_page(), started(), ok(applied())];
-        answers.extend(report_pages(FINISHED, 80, json!([])));
-        let (origin, requests) = respond_in_sequence_with_headers(answers).await;
-        let args = ScanArgs {
-            categories: (!picked.is_empty()).then(|| picked.to_vec()),
-            fail_under: Some(threshold),
-            ..args()
-        };
-        assert_eq!(
-            run_test(&client(&origin), &args, None, &FakeClock::default()).await,
-            Ok(expected),
-            "{picked:?} at {threshold}"
-        );
-        requests.await.unwrap();
-    }
-}
-
-#[tokio::test]
 async fn saves_hosted_groups_without_fix_guides() {
     let dir = tempfile::tempdir().unwrap();
-    let mut answers = vec![site_page(), started(), ok(applied()), score(FINISHED, 80)];
+    let mut answers = vec![
+        site_page(),
+        started(),
+        ok(applied()),
+        site_page_at(Some(FINISHED)),
+    ];
     answers.extend([
         page(
             json!([group("security.headers~hsts", "security", "high")]),
@@ -553,7 +568,7 @@ async fn saves_hosted_groups_without_fix_guides() {
             ]),
             None,
         ),
-        score(FINISHED, 80),
+        site_page_at(Some(FINISHED)),
     ]);
     let config_dir = dir.path().join(".sitecmd");
     std::fs::create_dir(&config_dir).unwrap();
@@ -573,7 +588,6 @@ async fn saves_hosted_groups_without_fix_guides() {
         Ok(0)
     );
     let artifact = report::read_artifact(&config_dir).unwrap();
-    assert_eq!(artifact.hosted.score(), 80);
     let issues = &artifact.hosted.issues;
     assert_eq!(issues.len(), 3);
     assert_eq!(issues[0].check_id.as_str(), "security.headers~hsts");
@@ -607,7 +621,12 @@ async fn saves_hosted_groups_without_fix_guides() {
     assert_eq!(json["issues"][1]["id"], "security.headers.csp");
     assert_eq!(json["issues"][1]["verify"], csp_verify);
     assert_eq!(json["issues"][2]["id"], "seo.title");
-    assert_eq!(json["score"], 80);
+    assert!(json.get("score").is_none());
+    assert_eq!(json["categories"][0]["issues"], 2);
+    assert!(json["categories"][0].get("score").is_none());
+    assert!(saved["hosted"].get("overallScore").is_none());
+    assert!(saved["hosted"].get("categoryScores").is_none());
+    assert!(!markdown.contains("Score:"));
     assert!(json.get("recoverable_points").is_none());
     let requests = requests.await.unwrap();
     assert_eq!(
@@ -631,7 +650,7 @@ async fn a_retried_post_reuses_its_idempotency_key() {
         started(),
         ok(applied()),
     ];
-    answers.extend(report_pages(FINISHED, 80, json!([])));
+    answers.extend(report_pages(FINISHED, json!([])));
     let (origin, requests) = respond_in_sequence_with_headers(answers).await;
     let clock = FakeClock::default();
     assert_eq!(
@@ -691,13 +710,11 @@ async fn fresh_diff_compares_two_distinct_finished_scans() {
     let mut answers = vec![site_page(), page(json!([old.clone()]), None)];
     answers.extend(report_pages(
         PREVIOUS,
-        80,
         json!([group("seo.title", "seo", "low")]),
     ));
     answers.extend([started(), ok(applied())]);
     answers.extend(report_pages(
         FINISHED,
-        60,
         json!([
             group("security.headers", "security", "critical"),
             group("operations.example", "operations", "critical")
@@ -723,8 +740,12 @@ async fn fresh_diff_compares_two_distinct_finished_scans() {
     let previous = artifact
         .baseline_for(&artifact.hosted, &Identifier::try_from("hs_old").unwrap())
         .unwrap();
-    assert_eq!(previous.score(), 80);
-    assert_eq!(artifact.hosted.score(), 60);
+    assert_eq!(previous.issues[0].check_id, "seo.title");
+    let output = report::json_view_for_test(&artifact.hosted, previous, &args);
+    assert!(output.get("overallScore").is_none());
+    assert!(output["diff"].get("previousScore").is_none());
+    assert_eq!(output["diff"]["fixed"][0]["checkId"], "seo.title");
+    assert_eq!(output["diff"]["introduced"].as_array().unwrap().len(), 2);
     requests.await.unwrap();
     if let Some(path) = std::env::var_os("SITECMD_CAPTURE_HOSTED_ARTIFACT") {
         std::fs::copy(dir.path().join("last-scan.json"), path).unwrap();
@@ -778,17 +799,16 @@ async fn latest_diff_uses_only_the_cached_immediate_predecessor() {
     ];
     answers.extend(report_pages(
         PREVIOUS,
-        80,
         json!([group("seo.title", "seo", "low")]),
     ));
     answers.extend([site_page(), page(json!([applied()]), None)]);
-    answers.extend(report_pages(FINISHED, 85, json!([])));
+    answers.extend(report_pages(FINISHED, json!([])));
     answers.push(page(
         json!([applied(), scan("hs_old", "applied", Some(PREVIOUS))]),
         None,
     ));
     answers.extend([site_page(), page(json!([applied()]), None)]);
-    answers.extend(report_pages(FINISHED, 85, json!([])));
+    answers.extend(report_pages(FINISHED, json!([])));
     answers.push(page(
         json!([applied(), scan("hs_different", "applied", Some(PREVIOUS))]),
         None,
@@ -845,7 +865,7 @@ fn hosted_output_keeps_reports_and_sends_notices_to_stderr() {
             let mut answers = vec![site_page()];
             if mode == "diff" {
                 answers.push(page(json!([old]), None));
-                answers.extend(report_pages(PREVIOUS, 70, json!([])));
+                answers.extend(report_pages(PREVIOUS, json!([])));
             } else if !filtered {
                 answers.push(page(json!([]), None));
             }
@@ -858,7 +878,17 @@ fn hosted_output_keeps_reports_and_sends_notices_to_stderr() {
             ]);
             let mut code_only = group("code_scan.example", "reliability", "critical");
             code_only["sources"] = json!(["code"]);
-            answers.extend(report_pages(FINISHED, 80, json!([code_only])));
+            let mut groups = vec![code_only];
+            if matches!(mode.as_str(), "text" | "filtered") {
+                groups.extend(Category::ALL.map(|category| {
+                    group(
+                        &format!("fixture.{}", category.key()),
+                        category.key(),
+                        "high",
+                    )
+                }));
+            }
+            answers.extend(report_pages(FINISHED, json!(groups)));
             let history = if mode == "diff" {
                 json!([applied(), old])
             } else {
@@ -926,33 +956,30 @@ fn hosted_output_keeps_reports_and_sends_notices_to_stderr() {
             usize::from(!matches!(mode, "diff" | "filtered"))
         );
         if mode == "diff" {
-            assert!(stdout.contains("Score: 70 \u{2192} 80 (+10)"));
+            assert!(stdout.contains("Previous open issues: 0 critical, 0 high, 0 medium, 0 low"));
+            assert!(stdout.contains("\nOpen issues: 0 critical, 0 high, 0 medium, 0 low"));
             assert!(stdout.contains("No issues in either scan."));
         } else if mode == "filtered" {
-            assert!(stdout.contains("Score: 72/100 (health scan)"));
-            assert!(stdout.contains("No issues found."));
+            assert!(
+                stdout.contains("Open issues: 0 critical, 1 high, 0 medium, 0 low (health scan)")
+            );
             assert!(stdout.contains("Security"));
             assert!(!stdout.contains("Performance"));
         } else if mode == "text" {
             let positions = Category::ALL.map(|category| stdout.find(category.label()).unwrap());
             assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
-            assert!(stdout.contains("Score: 80/100 (health scan)"));
-            assert!(stdout.contains("No issues found."));
+            assert!(
+                stdout.contains("Open issues: 0 critical, 10 high, 0 medium, 0 low (health scan)")
+            );
             assert!(stdout.contains("Tip: Add to CLAUDE.md:"));
         } else {
             let start = stdout.find('{').unwrap();
             let end = stdout.rfind('}').unwrap();
             let report: Value = serde_json::from_str(&stdout[start..=end]).unwrap();
-            assert_eq!(report["overallScore"], json!(80));
+            assert!(report.get("overallScore").is_none());
             assert_eq!(report["issues"], json!([]));
             assert!(report.get("diff").is_none());
-            let categories: Vec<_> = report["categories"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| row["category"].as_str().unwrap())
-                .collect();
-            assert_eq!(categories, Category::ALL.map(Category::key));
+            assert_eq!(report["categories"], json!([]));
         }
         assert_eq!(
             stderr.contains("Warning: failed to export scan results:"),

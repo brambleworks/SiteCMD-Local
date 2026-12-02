@@ -18,13 +18,12 @@ const read = (file) => fs.readFileSync(path.join(ROOT, file), "utf8");
 
 describe("sitecmd-gate action inputs", () => {
   const action = read(".github/actions/sitecmd-gate/action.yml");
-  it("accepts fail-on and keeps threshold as a deprecated alias", () => {
-    expect(action).toMatch(/^ {2}fail-on:\n {4}description:/m);
-    expect(action).toMatch(
-      /^ {2}threshold:\n {4}description: >-\n {6}Deprecated alias of fail-on/m,
-    );
+  it("defaults fail-on to high and uses it as the severity input", () => {
+    const inputs = children(workflowFields(action).get("inputs"));
+    expect(scalar(children(inputs.get("fail-on")).get("default"))).toBe("high");
+    expect(inputs.has("threshold")).toBe(false);
+    expect(action).toContain("SITECMD_FAIL_ON: ${{ inputs.fail-on }}");
     expect(action).toMatch(/--fail-on "\$SITECMD_FAIL_ON"/);
-    expect(action).not.toMatch(/--threshold "\$SITECMD_THRESHOLD"/);
   });
 });
 

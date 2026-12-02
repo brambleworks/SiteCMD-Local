@@ -39,7 +39,7 @@ fn check_and_watch_exit_2_with_the_refusal_code() {
     std::fs::create_dir(&config).unwrap();
     std::fs::write(
         config.join("config.json"),
-        r#"{"version":1,"url":"https://93.184.215.14","name":"Public site","fail_under":80}"#,
+        r#"{"version":1,"url":"https://93.184.215.14","name":"Public site","fail_on":"high"}"#,
     )
     .unwrap();
     for command in ["check", "watch"] {
@@ -141,8 +141,8 @@ fn hosted_fix_ignores_a_guide_in_an_old_cache() {
     std::fs::write(
         config.join("last-scan.json"),
         r#"{"hosted":{"connectOrigin":"https://connect.invalid","siteId":"site_a",
-            "scanId":"hs_a","url":"https://example.com","overallScore":80,
-            "timestamp":"2026-11-21T16:00:00.000Z","categoryScores":{},
+            "scanId":"hs_a","url":"https://example.com",
+            "timestamp":"2026-11-21T16:00:00.000Z",
             "issues":[{"checkId":"security.headers","title":"Missing headers",
             "category":"security","severity":"high","occurrences":4,
             "fixGuide":{"steps":["Outdated instructions"]}}]}}"#,

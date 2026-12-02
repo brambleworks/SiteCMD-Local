@@ -1467,17 +1467,10 @@ Field notes:
 - `severity` uses the existing closed set
   (`critical | high | medium | low`). `confidence` is the desktop's
   existing optional `IssueConfidence`
-  (`confirmed | high | needs_review`; absent means a full-weight
-  deterministic observation, exactly as `scoring::dedup` treats it).
-  It rides the wire because the hosted report's score is computed by
-  the same extracted scorer the desktop uses (hosted scanner spec's
-  tier-one artifact), and that scorer's confidence weighting, cap
-  eligibility, and dedup are functions of these fields; without them
-  the hosted score would be a second implementation, which is
-  forbidden. Group wire state supplies the scorer's active-set
-  predicate (dismissed and verified groups excluded, `regressed`
-  counts), and check category resolves through the capability
-  manifest, not per occurrence. Occurrence `provenance.kind` is a
+  (`confirmed | high | needs_review`; absent means a deterministic
+  observation). Severity and confidence describe the observed finding.
+  Group wire state determines which issues count as open. The
+  capability manifest supplies the category for each check. Occurrence `provenance.kind` is a
   discriminated union with one authority per kind: `exact` is
   server-assigned on the CI door when the OIDC constraints hold;
   `unattested` is server-assigned to every other CI submission
@@ -2882,6 +2875,16 @@ destination_in_use` while any site references it, exactly as the
 All three ride export as registry record types and erase in the
 cascade.
 
+## Hosted scan freshness
+
+Each item in the paginated `GET /v1/sites` response has a required
+`SitePage.items[].last_scan_at` field. Its value is the `finished_at`
+of the latest applied scan in `GET /v1/sites/{site}/scans`, as an RFC 3339
+string, or null if no scan has applied. Connect takes the maximum
+`committed_at` among scans with status `applied`. The CLI reads the
+account's site list before and after reading the site's open Web Scan
+issue groups. Both reads must identify the same applied scan timestamp.
+
 ## Report registry
 
 Hosted reports are registry rows first, links second:
@@ -2906,8 +2909,7 @@ Hosted reports are registry rows first, links second:
   browser), so
   a shared link never silently changes underneath the client it was
   shared with, a revoked-then-erased report has nothing left to
-  render, and the score shown was computed once, at creation, by the
-  shared scorer.
+  render, and the stored counts reflect the open issue groups at creation.
   The projection rides export with the row. Retention follows the
   retention table, with rows retained for the life of the site and
   links bounded by their TTL.
@@ -2923,12 +2925,6 @@ Hosted reports are registry rows first, links second:
   `Cache-Control: no-store`, `X-Robots-Tag: noindex`, a strict CSP,
   no third-party assets, and `Referrer-Policy: no-referrer`. What a
   report may contain at each toggle is the delivery spec's contract.
-- The report's score is computed by the shared scorer artifact
-  (hosted scanner spec, tier one) from the score inputs this
-  protocol carries - occurrence severity and confidence, group state
-  for the active-set predicate, manifest category. An independent
-  reimplementation of the score in worker TypeScript is forbidden by
-  the parity contract.
 
 ## Transient projections at ingest
 
@@ -3356,9 +3352,8 @@ storage contract specifies:
   retires there is nothing left to unwrap with: a restore to
   before the re-wrap resurrects the old wrapped value, and replay
   overwrites it with the archived new envelope), and destroy
-  (removing: replays) - because a registry
-  outside the journal was a live-site outage one legitimate PITR
-  away. Destruction removes the wrapped
+  (removing: replays). A registry outside the journal could cause a
+  site outage after a legitimate PITR. Destruction removes the wrapped
   material for **every historical generation** of the scope,
   advances the key generation so every cached unwrapped key dies
   with the epoch check already on each claim, and is journaled.
@@ -3461,8 +3456,8 @@ storage contract specifies:
   that still works cryptographically, so a fixture that tested
   raw decryption under "the retired KEK" would be testing the
   hygiene, not the guarantee. Actual store deletion is tested
-  separately, as the hygiene it is. Live-site restore (key legitimately survives,
-  replayed from the journal),
+  separately, as the hygiene it is. Restoring a site before erasure
+  (the key survives and is replayed from the journal),
   erased-site restore (re-destroyed pre-serving), lost-key
   (fail-closed alarm), and partial-destruction fixtures pin the
   remaining edges.
@@ -3524,13 +3519,13 @@ slot before taking a new slot. It cancels the retention clock, restores
 the phase from the retained markers, and records the transition.
 A webhook secret revoked by disconnect is reminted and shown once on the
 transition; CI tokens remain revoked and require new minting. An expired
-site answers `404` and must be connected again. If another live site in
+site answers `404` and must be connected again. If another connected site in
 the account has taken its domain, reconnect answers `409 site_exists`
 without changing it. Reminting requires configured webhook signing keys;
 if they are unavailable, reconnect succeeds and the secret remains
 revoked in the token list.
 
-A retry on an already-live site converges with
+A retry on an already connected site converges with
 `200 { "phase": "...", "reconnected": true }` and mints no new secret.
 This path returns before checking subscription entitlement.
 

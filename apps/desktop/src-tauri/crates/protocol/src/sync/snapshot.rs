@@ -47,8 +47,7 @@ pub struct WireCoverage {
     pub exceptions: Vec<WireCoverageException>,
 }
 
-/// Web finding identity plus the severity and confidence inputs required by
-/// the shared scorer for weighting, caps, and deduplication.
+/// Web finding identity and its observed severity and confidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebOccurrence {
     pub check: CheckId,
@@ -134,7 +133,7 @@ impl CodeBasisKind {
     }
 }
 
-/// Code finding identity, multiplicity, provenance, and score inputs.
+/// Code finding identity, multiplicity, provenance, severity, and confidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeOccurrence {
     pub check: CheckId,

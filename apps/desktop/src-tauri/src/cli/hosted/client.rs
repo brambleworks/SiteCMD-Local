@@ -1,6 +1,6 @@
 //! Connect routes and response projections for hosted findings and scans.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::hash::Hash;
 
 use reqwest::Method;
@@ -20,10 +20,13 @@ struct Page<T, C = Identifier> {
     next_cursor: Option<C>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Site {
     id: Identifier,
     url: Url,
+    /// The finish time of the latest applied scan, or null before the first one.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    last_scan_at: Option<Timestamp>,
 }
 
 #[derive(Debug)]
@@ -72,19 +75,6 @@ pub(super) struct Scan {
 #[derive(Deserialize)]
 struct Acknowledgment {
     scan_id: Identifier,
-}
-
-#[derive(Deserialize)]
-pub(super) struct SiteScore {
-    pub(super) score: Score,
-    pub(super) last_scan_at: Option<Timestamp>,
-}
-
-#[derive(Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Score {
-    pub(super) overall: u32,
-    pub(super) per_category: BTreeMap<String, u32>,
 }
 
 #[derive(Deserialize)]
@@ -158,6 +148,25 @@ pub(super) async fn read_site(
     target: &Url,
     observe_date: &mut impl FnMut(Option<jiff::Timestamp>),
 ) -> Result<(Identifier, Url), ReadError> {
+    let site = find_site_entry(client, observe_date, |sites| {
+        sites
+            .iter()
+            .find(|site| same_origin(&site.url, target))
+            .or_else(|| {
+                sites
+                    .iter()
+                    .find(|site| uses_default_https(&site.url, target))
+            })
+    })
+    .await?;
+    Ok((site.id, site.url))
+}
+
+async fn find_site_entry(
+    client: &ConnectedServiceClient,
+    observe_date: &mut impl FnMut(Option<jiff::Timestamp>),
+    select: impl Fn(&[Site]) -> Option<&Site>,
+) -> Result<Site, ReadError> {
     let mut cursor = None;
     let mut seen = HashSet::new();
     loop {
@@ -166,17 +175,8 @@ pub(super) async fn read_site(
             url = url.with_cursor(cursor);
         }
         let page: Page<Site> = client.get_with_date(url, &mut *observe_date).await?;
-        if let Some(site) = page
-            .items
-            .iter()
-            .find(|site| same_origin(&site.url, target))
-            .or_else(|| {
-                page.items
-                    .iter()
-                    .find(|site| uses_default_https(&site.url, target))
-            })
-        {
-            return Ok((site.id.clone(), site.url.clone()));
+        if let Some(site) = select(&page.items) {
+            return Ok(site.clone());
         }
         if !advance(&mut cursor, page.next_cursor, &mut seen)? {
             return Err(HostedError::SiteNotInAccount.into());
@@ -357,12 +357,19 @@ pub(super) async fn poll(
     client.request_at(Method::GET, url, None, now).await
 }
 
-pub(super) async fn score(
+pub(super) async fn last_scan_at(
     client: &ConnectedServiceClient,
     site: &Identifier,
-) -> Result<SiteScore, HostedError> {
-    let url = client.url(&["v1", "sites", site, "score"])?;
-    Ok(client.request(Method::GET, url, None, NO_BODY).await?)
+) -> Result<Option<jiff::Timestamp>, HostedError> {
+    let entry = find_site_entry(client, &mut |_| {}, |sites| {
+        sites.iter().find(|entry| entry.id == *site)
+    })
+    .await
+    .map_err(|error| error.error)?;
+    entry
+        .last_scan_at
+        .map(|at| at.parse().map_err(|_| RequestFailed))
+        .transpose()
 }
 
 pub(super) async fn groups(

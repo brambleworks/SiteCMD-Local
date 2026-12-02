@@ -50,11 +50,13 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   linked parents. Both baseline reads and report writes refuse a linked file name.
 - **Check.** Installed pre-push hooks run when the work-tree root has a .sitecmd directory. Strict
   local checks start a new baseline when a native artifact has no matching URL digest.
+  The severity gate uses `--fail-on` or the project config’s `fail_on` value.
 - **Fix.** For a local finding, `fix.rs` prints the engine module's prompt. For a hosted finding,
   it reads that one check's guide from the connected service when it runs; hosted reports save
   issues without guides.
 - **Watch.** Hosted polling tracks waiting and running scans. An unfinished scan holds the
-  pagination cutoff for up to 24 hours from its request time.
+  pagination cutoff for up to 24 hours from its request time. Local polling reports changes
+  to the open check IDs or their severity counts.
 - **Connected and gate.** Connected submissions use the local store in `../db/`. `--dry-run`
   prints the exact serialized submission without sending it. `gate` sends a candidate built
   from the checkout audit and provenance in memory to grade against the site's baseline.

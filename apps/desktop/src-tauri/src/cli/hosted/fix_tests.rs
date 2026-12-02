@@ -33,7 +33,7 @@ async fn fix_output(status: &'static str, body: Value) -> (String, Vec<String>) 
         std::fs::create_dir(&config).unwrap();
         let cache = json!({"hosted": {
             "connectOrigin": origin, "siteId": "site_a", "scanId": "hs_a",
-            "url": "https://example.com", "overallScore": 80, "categoryScores": {},
+            "url": "https://example.com",
             "timestamp": "2026-11-21T16:00:00.000Z",
             "issues": [
                 {"checkId": "seo.title", "title": "Missing title", "category": "seo",

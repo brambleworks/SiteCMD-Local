@@ -26,7 +26,6 @@ const EXECUTION_COLUMNS: &str = "
     request_fingerprint,
     started_at,
     completed_at,
-    score_snapshot_id,
     failure_summary,
     web_status,
     web_detail,
@@ -69,7 +68,6 @@ fn execution_from_row(row: &Row<'_>) -> rusqlite::Result<ScanExecutionRecord> {
         request_fingerprint: row.get("request_fingerprint")?,
         started_at: row.get("started_at")?,
         completed_at: row.get("completed_at")?,
-        score_snapshot_id: row.get("score_snapshot_id")?,
         failure_summary: row.get("failure_summary")?,
         web_status: parse_optional_enum_required(
             19,

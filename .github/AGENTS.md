@@ -20,7 +20,8 @@ the settings contracts that tooling checks against the live repository.
 - `actions/setup-sitecmd/`: installs an exact CLI release after verifying its updater-key
   signature (`actions/setup-sitecmd/install.sh`, `actions/setup-sitecmd/updater-public-key.pub`).
 - `actions/sitecmd-gate/`: fails a pull request on code findings that are new against the
-  connected baseline, by running `sitecmd gate`.
+  connected baseline, by running `sitecmd gate`. Its `fail-on` input sets the severity that
+  fails, `high` by default; there is no score threshold.
 - `scripts/release/`: the build, signing, and verification steps the release workflow calls.
 - `scripts/install-minisign.sh`, `scripts/report-advisory-failure.sh`: CI helpers.
 - `updater-signer/` and `updater-verifier/`: the pinned updater signer package and the secretless

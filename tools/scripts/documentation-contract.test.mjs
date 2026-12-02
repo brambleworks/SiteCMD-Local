@@ -273,7 +273,7 @@ describe("maintained CLI documentation", () => {
   // Bug: The public guidance can send detector developers to a private file.
   it("keeps the detector walkthrough out of public guidance", () => {
     const guide = prose(`${NATIVE}/AGENTS.md`);
-    expect(guide).toContain("The engine module owns check verdicts, coverage, and scoring.");
+    expect(guide).toContain("The engine module owns check verdicts, coverage, and severity.");
     expect(guide).not.toContain("detector walkthrough");
     expect(guide).not.toContain("The public walkthrough");
   });

@@ -92,6 +92,7 @@ static MIGRATIONS: &[(u32, &str)] = &[
         31,
         include_str!("migrations/031_not_applicable_verdicts.sql"),
     ),
+    (32, include_str!("migrations/032_remove_scores.sql")),
 ];
 
 pub(crate) const UNIFIED_SCAN_CUTOVER_VERSION: u32 = 13;

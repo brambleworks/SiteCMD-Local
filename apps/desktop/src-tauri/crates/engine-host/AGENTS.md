@@ -73,8 +73,8 @@ synthetic module with the same ABI that tests and CI use in place of the real on
   16 MiB cap per file. `src/wants.rs` refuses a request before I/O when its file would exceed
   the remaining dependency allowance. `/tools/scripts/lib/guardrail-update-rules.mjs` checks
   that the host applies both limits.
-- The stand-in answers every case in `standin/corpus.json` the way the host expects:
-  `tests/standin_corpus.rs`.
+- The stand-in answers every case in `standin/corpus.json` the way the host expects, its local
+  site answers carrying results only, with no score: `tests/standin_corpus.rs`.
 
 ## Testing
 

@@ -17,7 +17,7 @@ redaction. Its production code does no I/O and reads no clock.
   index facts), answers, and
   reports; `src/engine_abi/frame.rs` encodes and decodes messages; `src/engine_abi/guest.rs` holds
   the module-side helpers the stand-in uses; `src/engine_abi/fixes.rs` and
-  `src/engine_abi/local_site_wire.rs` hold fix and local page messages.
+  `src/engine_abi/local_site_wire.rs` hold fix and local page messages. Local page answers contain only check results.
 - `src/sync/`: the connected payload. `src/sync/wire.rs` and `src/sync/wire_grammar.rs` hold
   validated wire identifiers; `src/sync/payload.rs` and `src/sync/snapshot.rs` hold the submission
   shapes; `src/sync/fingerprint.rs` holds the project fingerprint key and its one-way digests.
@@ -31,7 +31,7 @@ redaction. Its production code does no I/O and reads no clock.
 - `src/log_sanitizer.rs` and `src/log_sanitizer/`: redaction of credentials and secrets in logs
   and evidence.
 - `src/time.rs` and `src/time/`: timestamp and calendar types for wire and stored data.
-- The other files in `src/` each hold one shared concern: scores, coverage, capability manifests,
+- The other files in `src/` each hold one shared concern: coverage, capability manifests,
   release provenance, page facts, stacks, skipped scopes, header lines, scanner
   identity, brief copy, dotenv database declarations, and project path lookup.
 - `tests/time_compatibility.rs`: timestamp formatting compatibility.

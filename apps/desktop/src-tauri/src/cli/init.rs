@@ -230,7 +230,7 @@ fn print_summary(url: &str, name: &str, framework: Option<&str>, sitecmd_dir: &s
     println!("Next steps:");
     println!("  sitecmd scan        Run a Web Scan");
     println!("  sitecmd check       Check for issues inline");
-    println!("  sitecmd watch       Watch for score regressions");
+    println!("  sitecmd watch       Watch for changes to open issues");
 }
 
 fn read_line() -> Result<String, String> {

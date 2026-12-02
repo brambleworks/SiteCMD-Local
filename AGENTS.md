@@ -6,14 +6,13 @@ lists every guide.
 
 ## Product contract
 
-- **Web Scan** runs live-site checks. The CLI accepts the ten product category
+- **Web Scan** runs site checks. The CLI accepts the ten product category
   keys through `--categories`. Internal scan profiles use `scan_type`.
 - **Code Scan** audits a linked source tree and returns `CodeScanReport` and
   `CodeIssue` data. It is separate from Web Scan.
 - Local scans, issue detail, fix guides, prompts, and reports are free.
   Paid entitlement is enforced by the connected service.
-- Product surfaces show one SiteCMD Score. Source-specific scores are
-  historical engine data.
+- Product surfaces show issues by severity. There is no score.
 
 The CLI ships as `sitecmd` and runs Web Scan and the full Code Scan audit. SiteCMD's checks run
 in the sandboxed engine module, which is not in this repository; the CLI embeds the module that
@@ -93,7 +92,7 @@ hook or guardrail without explicit permission.
 
 ## Architecture boundaries
 
-### Data and scoring
+### Data
 
 - SQLite runs on its dedicated worker thread (convention, not checked), and database closures
   must be `Send + 'static`, which the compiler enforces. No mutex guard is held across `.await`:

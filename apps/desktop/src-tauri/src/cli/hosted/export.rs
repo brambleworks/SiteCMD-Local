@@ -11,7 +11,6 @@ use crate::core::scan_types::Category;
 
 pub(super) fn write(dir: &Path, report: &Report) -> Result<(), String> {
     let url = clean(report.url.as_str());
-    let score = report.score();
     let timestamp = &report.timestamp;
     let mut findings: Vec<_> = report
         .issues
@@ -20,9 +19,8 @@ pub(super) fn write(dir: &Path, report: &Report) -> Result<(), String> {
         .collect();
     findings.sort_by_key(|(issue, _)| issue.severity.sort_rank());
 
-    let mut markdown = format!(
-        "# SiteCMD - {url}\nScore: {score}/100 | Scanned: {timestamp}\nRescan: `sitecmd scan --diff`\n\n"
-    );
+    let mut markdown =
+        format!("# SiteCMD - {url}\nScanned: {timestamp}\nRescan: `sitecmd scan --diff`\n\n");
     let _ = writeln!(markdown, "## Fixes\n");
     if findings.is_empty() {
         let _ = writeln!(markdown, "No issues found.");
@@ -53,16 +51,14 @@ pub(super) fn write(dir: &Path, report: &Report) -> Result<(), String> {
     let categories: Vec<_> = Category::ALL
         .into_iter()
         .filter_map(|category| {
-            let score = report.category_scores.get(category.key());
             let count = findings
                 .iter()
                 .filter(|(issue, _)| issue.category == Some(category))
                 .count();
-            (score.is_some() || count > 0).then(|| {
+            (count > 0).then(|| {
                 json!({
                     "key": category.key(),
                     "name": category.label(),
-                    "score": score,
                     "issues": count,
                 })
             })
@@ -70,7 +66,6 @@ pub(super) fn write(dir: &Path, report: &Report) -> Result<(), String> {
         .collect();
     let json = serde_json::to_string_pretty(&json!({
         "url": url,
-        "score": score,
         "scanned_at": timestamp,
         "issues": issues,
         "categories": categories,

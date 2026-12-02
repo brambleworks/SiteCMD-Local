@@ -1,6 +1,6 @@
 //! sitecmd watch command
 //!
-//! Follows hosted completions or prints local score diffs at a fixed interval.
+//! Follows hosted completions or reports changes to local open issues at a fixed interval.
 
 use std::collections::HashSet;
 use std::io::{self, Write};
@@ -81,30 +81,24 @@ fn write_iteration_summary(
     previous: Option<&ScanResult>,
     current: &ScanResult,
 ) -> io::Result<()> {
+    use super::scan::{open_counts, severity_summary};
+
+    let counts = open_counts(current);
+    let summary = severity_summary(counts);
     let Some(previous) = previous else {
-        let count = actionable(&current.issues).count();
-        return writeln!(
-            output,
-            "[#{iteration}] Baseline - Score: {}/100, {count} issues",
-            current.overall_score
-        );
+        return writeln!(output, "[#{iteration}] Baseline - Open issues: {summary}");
     };
 
-    let old_score = previous.overall_score;
-    let new_score = current.overall_score;
-    let delta = i64::from(new_score) - i64::from(old_score);
-    if delta == 0 {
-        return writeln!(output, "[#{iteration}] No change (score: {new_score})");
-    }
-    writeln!(
-        output,
-        "[#{iteration}] Score: {old_score} \u{2192} {new_score} ({delta:+})"
-    )?;
-
+    let previous_counts = open_counts(previous);
     let previous: Vec<_> = actionable(&previous.issues).collect();
     let current: Vec<_> = actionable(&current.issues).collect();
     let previous_ids: HashSet<_> = previous.iter().map(|row| row.check_id.as_str()).collect();
     let current_ids: HashSet<_> = current.iter().map(|row| row.check_id.as_str()).collect();
+    if previous_counts == counts && previous_ids == current_ids {
+        return writeln!(output, "[#{iteration}] No change (open issues: {summary})");
+    }
+
+    writeln!(output, "[#{iteration}] Open issues: {summary}")?;
     for row in previous
         .iter()
         .filter(|row| !current_ids.contains(row.check_id.as_str()))
@@ -157,9 +151,10 @@ fn resolve_url(args: &WatchArgs) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::scan_types::Severity;
 
     #[test]
-    fn watch_counts_and_lists_only_actionable_results() {
+    fn watch_reports_open_issue_changes() {
         // A covered summary can inflate counts and appear in the watch diff.
         let detail = "security.env_leak";
         let issues = [
@@ -182,7 +177,6 @@ mod tests {
             "url": "https://example.com/",
             "mode": "live",
             "scanType": "health",
-            "overallScore": 70,
             "categories": [],
             "issues": issues,
             "durationMs": 100,
@@ -191,15 +185,32 @@ mod tests {
         .unwrap();
         let mut baseline = scan.clone();
         baseline.issues.clear();
-        baseline.overall_score = 90;
 
         let mut output = Vec::new();
         write_iteration_summary(&mut output, 1, None, &scan).unwrap();
         write_iteration_summary(&mut output, 2, Some(&baseline), &scan).unwrap();
         write_iteration_summary(&mut output, 3, Some(&scan), &baseline).unwrap();
-        assert_eq!(
-            String::from_utf8(output).unwrap(),
-            format!("[#1] Baseline - Score: 70/100, 1 issues\n[#2] Score: 90 \u{2192} 70 (-20)\n  \u{2717} {detail} - Environment leak\n[#3] Score: 70 \u{2192} 90 (+20)\n  \u{2713} {detail} - Environment leak\n")
+        let mut regraded = scan.clone();
+        regraded.issues[1].severity = Severity::High;
+        write_iteration_summary(&mut output, 4, Some(&scan), &regraded).unwrap();
+        let mut replacement = regraded.clone();
+        replacement.issues[1].check_id = "replacement".into();
+        write_iteration_summary(&mut output, 5, Some(&regraded), &replacement).unwrap();
+        write_iteration_summary(&mut output, 6, Some(&replacement), &replacement).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert!(
+            output.contains(&format!("\u{2717} {detail} - Environment leak")),
+            "{output}"
         );
+        assert!(
+            output.contains(&format!("\u{2713} {detail} - Environment leak")),
+            "{output}"
+        );
+        assert!(output.contains("[#4] Open issues: 0 critical, 1 high, 0 medium, 0 low"));
+        assert!(output.contains("[#5] Open issues: 0 critical, 1 high, 0 medium, 0 low"));
+        assert!(output.contains("\u{2717} replacement - Environment leak"));
+        assert!(output.contains("[#6] No change"));
+        assert!(!output.to_lowercase().contains("score"), "{output}");
+        assert!(!output.contains("summary"), "{output}");
     }
 }

@@ -96,17 +96,13 @@ fn a_code_run_is_stamped_with_the_modules_manifest_digest() {
     );
     assert_eq!(stamp.execution.layers_run, ["code"]);
 
-    let (score, checks): (Option<i64>, i64) = db
+    let checks: i64 = db
         .execute(move |conn| {
-            conn.query_row(
-                "SELECT raw_score, (SELECT COUNT(*) FROM engine_release_checks)
-             FROM scan_runs WHERE id = ?1",
-                [run_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
+            conn.query_row("SELECT COUNT(*) FROM engine_release_checks", [], |row| {
+                row.get(0)
+            })
             .unwrap()
         })
         .unwrap();
-    assert_eq!(score, None);
     assert_eq!(checks, 0);
 }

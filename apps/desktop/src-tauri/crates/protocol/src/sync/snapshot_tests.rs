@@ -124,7 +124,7 @@ fn measurement_units_accept_only_the_manifest_vocabulary() {
         )
         .is_ok());
     }
-    for unit in ["webkit", "Next.js", "bytes", "score", "dns"] {
+    for unit in ["webkit", "Next.js", "bytes", "rating", "dns"] {
         assert!(serde_json::from_value::<MeasurementSample>(
             json!({"check":"performance.lcp", "value":1.0, "unit":unit})
         )

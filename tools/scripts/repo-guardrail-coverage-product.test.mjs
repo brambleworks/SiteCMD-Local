@@ -281,7 +281,7 @@ describe.concurrent(
         writeFixtureFile(
           fixtureRoot,
           scriptPath,
-          `${source}\n// needle "${emDash} Score:" allow-em-dash\n`,
+          `${source}\n// needle "${emDash} Open issues:" allow-em-dash\n`,
         );
       });
       expect(reported).not.toContain(`${scriptPath}:`);

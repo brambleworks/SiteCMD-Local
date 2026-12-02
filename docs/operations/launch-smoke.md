@@ -29,7 +29,7 @@ sitecmd audit . --format summary
 Confirm:
 
 - the reported version matches the release tag
-- the web scan returns findings and a score
+- the web scan returns findings and counts by severity
 - the code audit walks only the selected repository
 - text, JSON, and GitHub output formats remain machine-readable where selected
 - `--fail-on` returns the documented nonzero status against a controlled

@@ -1,7 +1,6 @@
 //! Shared Web Scan results and profile vocabulary.
 
 use serde::{Deserialize, Serialize};
-use sitecmd_protocol::score::CategoryScore;
 pub use sitecmd_protocol::vocab::{
     Category, CheckResult, CheckStatus, IssueConfidence, ScanType, Severity,
 };
@@ -12,15 +11,66 @@ pub struct ScanResult {
     pub url: String,
     pub mode: String, // "live" | "predeploy"
     pub scan_type: ScanType,
-    pub overall_score: u32,
-    pub categories: Vec<CategoryScore>,
+    pub categories: Vec<CategoryIssues>,
     pub issues: Vec<CheckResult>,
-    /// Score gains aligned to actionable issues in scan order.
-    #[serde(skip)]
-    pub fix_points: Vec<u32>,
     pub detected_stack: Option<serde_json::Value>,
     pub duration_ms: u64,
     pub timestamp: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryIssues {
+    pub category: Category,
+    pub issues_total: usize,
+    pub issues_critical: usize,
+    pub issues_high: usize,
+    pub issues_medium: usize,
+    pub issues_low: usize,
+    pub issues_passed: usize,
+}
+
+impl CategoryIssues {
+    pub(crate) fn from_results(results: &[CheckResult]) -> Vec<Self> {
+        Category::ALL
+            .into_iter()
+            .filter(|category| {
+                results
+                    .iter()
+                    .any(|result| result.category == Some(*category))
+            })
+            .map(|category| {
+                let [issues_critical, issues_high, issues_medium, issues_low] = severity_counts(
+                    actionable(results)
+                        .filter(|result| result.category == Some(category))
+                        .map(|result| result.severity),
+                );
+                let issues_passed = results
+                    .iter()
+                    .filter(|result| {
+                        result.category == Some(category) && result.status == CheckStatus::Pass
+                    })
+                    .count();
+                Self {
+                    category,
+                    issues_total: issues_critical + issues_high + issues_medium + issues_low,
+                    issues_critical,
+                    issues_high,
+                    issues_medium,
+                    issues_low,
+                    issues_passed,
+                }
+            })
+            .collect()
+    }
+}
+
+pub(crate) fn severity_counts(severities: impl Iterator<Item = Severity>) -> [usize; 4] {
+    let mut counts = [0; 4];
+    for severity in severities {
+        counts[usize::from(severity.sort_rank())] += 1;
+    }
+    counts
 }
 
 /// Failed and warning results in scan order, omitting covered summaries.

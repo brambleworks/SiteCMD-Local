@@ -52,7 +52,8 @@ struct LocalPageCase {
     path: String,
     check_id: String,
     title: String,
-    category: serde_json::Value,
+    category: sitecmd_protocol::vocab::Category,
+    severity: sitecmd_protocol::vocab::Severity,
 }
 
 impl HostIo for AuditCase {
@@ -299,14 +300,8 @@ fn replay_local_page(engine: &Engine, page: &LocalPageCase) {
     assert_eq!(result.status, CheckStatus::Fail);
     assert_eq!(result.fix_prompt, None);
     assert_eq!(result.manual_fix, None);
-    assert_eq!(local.score.low_count, 1);
-    assert_eq!(local.score.overall, 100.0);
-    assert_eq!(local.fix_points, [0]);
-    assert_eq!(local.score.computed_at, request.now_ms);
-    assert_eq!(
-        serde_json::to_value(local.categories.unwrap()).unwrap(),
-        serde_json::json!([page.category])
-    );
+    assert_eq!(result.category, Some(page.category));
+    assert_eq!(result.severity, page.severity);
 }
 
 fn local_request(page: &str) -> LocalSiteRequest {

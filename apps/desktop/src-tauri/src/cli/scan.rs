@@ -1,6 +1,8 @@
 //! Web Scan CLI command.
 
-use crate::core::scan_types::{actionable, Category, ScanResult, ScanType, Severity};
+use crate::core::scan_types::{
+    actionable, severity_counts, Category, ScanResult, ScanType, Severity,
+};
 
 use super::hosted::{self, HostedError};
 use super::lane::{self, Lane, LOCAL_CHECKS_NOTICE};
@@ -9,7 +11,6 @@ pub(super) const NO_EARLIER_SCAN: &str = "There was no earlier finished scan to 
 
 pub struct ScanArgs {
     pub url: Option<String>,
-    pub fail_under: Option<u32>,
     pub fail_on: Option<Severity>,
     pub json: bool,
     pub timeout: Option<u64>,
@@ -76,7 +77,7 @@ async fn run_standard(target: lane::Target, args: ScanArgs) -> Result<u8, String
         print_claude_snippet(&sitecmd_dir);
     }
 
-    Ok(check_threshold(&scan, &args))
+    Ok(check_severity_gate(&scan, &args))
 }
 
 /// Write `.sitecmd/` artifacts for a full scan outside JSON mode.
@@ -142,11 +143,9 @@ fn load_diff_baseline(sitecmd_dir: &std::path::Path) -> Result<Option<ScanResult
     })
 }
 
-/// Exit code for --diff mode: the --fail-under gate first, then the
-/// regression gate the docs promise - a new critical fails the diff even
-/// without --fail-under.
+/// Apply the severity gate before checking for new critical issues.
 fn diff_exit_code(old: &ScanResult, new: &ScanResult, args: &ScanArgs) -> u8 {
-    let exit_code = check_threshold(new, args);
+    let exit_code = check_severity_gate(new, args);
     if exit_code != 0 {
         return exit_code;
     }
@@ -219,40 +218,38 @@ fn resolve_url(args: &ScanArgs) -> Result<String, String> {
     Err("No URL provided. Use --url or run `sitecmd init` first.".into())
 }
 
-fn check_threshold(scan: &ScanResult, args: &ScanArgs) -> u8 {
-    threshold_exit_code(
-        Some(scan.overall_score),
-        actionable(&scan.issues).map(|issue| &issue.severity),
-        args,
+fn check_severity_gate(scan: &ScanResult, args: &ScanArgs) -> u8 {
+    severity_exit_code(
+        actionable(&scan.issues).map(|issue| issue.severity),
+        args.fail_on,
     )
 }
 
-pub(super) fn threshold_exit_code<'a>(
-    score: Option<u32>,
-    severities: impl Iterator<Item = &'a Severity>,
-    args: &ScanArgs,
+pub(super) fn severity_gate_failure(
+    severities: impl Iterator<Item = Severity>,
+    fail_on: Option<Severity>,
+) -> Option<String> {
+    let minimum = fail_on?;
+    let hits = severities
+        .filter(|severity| severity.sort_rank() <= minimum.sort_rank())
+        .count();
+    (hits > 0).then(|| {
+        let suffix = if hits == 1 { "" } else { "s" };
+        format!("Failed: {hits} open issue{suffix} at or above {minimum}")
+    })
+}
+
+pub(super) fn severity_exit_code(
+    severities: impl Iterator<Item = Severity>,
+    fail_on: Option<Severity>,
 ) -> u8 {
-    if let (Some(score), Some(threshold)) = (score, args.fail_under) {
-        if score < threshold {
-            eprintln!("\nFailed: score {} is below threshold {}", score, threshold,);
-            return 1;
+    match severity_gate_failure(severities, fail_on) {
+        Some(message) => {
+            eprintln!("\n{message}");
+            1
         }
+        None => 0,
     }
-    if let Some(minimum) = args.fail_on {
-        let hits = severities
-            .filter(|severity| severity.sort_rank() <= minimum.sort_rank())
-            .count();
-        if hits > 0 {
-            eprintln!(
-                "\nFailed: {} failing issue{} at or above {}",
-                hits,
-                if hits == 1 { "" } else { "s" },
-                minimum
-            );
-            return 1;
-        }
-    }
-    0
 }
 
 fn print_json(scan: &ScanResult) {
@@ -278,8 +275,8 @@ pub fn print_text(result: &ScanResult) {
     eprintln!(); // clear progress line
     println!("SiteCMD - {}", result.url);
     println!(
-        "Score: {}/100 ({} scan, {:.1}s)\n",
-        result.overall_score,
+        "Open issues: {} ({} scan, {:.1}s)\n",
+        severity_summary(open_counts(result)),
         result.scan_type,
         result.duration_ms as f64 / 1000.0,
     );
@@ -306,75 +303,73 @@ pub fn print_text(result: &ScanResult) {
 
 /// The category bars in canonical order, each under its display label.
 pub(crate) fn category_table(result: &ScanResult) -> String {
-    let mut table = format!("{:<20} {:>5}  Issues\n", "Category", "Score");
-    table.push_str(&format!("{}\n", "\u{2500}".repeat(50)));
-    for category in Category::ALL {
-        let Some(cat) = result
-            .categories
-            .iter()
-            .find(|bar| bar.category == category)
-        else {
-            continue;
-        };
+    let mut table = category_header();
+    for cat in &result.categories {
         table.push_str(&category_line(
-            category.label(),
-            Some(cat.score),
+            cat.category.label(),
             [
-                cat.issues_critical as usize,
-                cat.issues_high as usize,
-                cat.issues_medium as usize,
-                cat.issues_low as usize,
+                cat.issues_critical,
+                cat.issues_high,
+                cat.issues_medium,
+                cat.issues_low,
             ],
         ));
     }
     table
 }
 
-pub(super) fn print_category(name: &str, score: Option<u32>, counts: [usize; 4]) {
-    print!("{}", category_line(name, score, counts));
+pub(super) fn category_header() -> String {
+    format!(
+        "{:<20} Open issues\n{}\n",
+        "Category",
+        "\u{2500}".repeat(50)
+    )
 }
 
-fn category_line(name: &str, score: Option<u32>, counts: [usize; 4]) -> String {
-    let counts = counts
-        .into_iter()
-        .zip(["critical", "high", "medium", "low"])
-        .filter(|(count, _)| *count > 0)
-        .map(|(count, severity)| format!("{count} {severity}"))
-        .collect::<Vec<_>>();
-    let score = score.map_or_else(|| "-".to_owned(), |score| score.to_string());
-    let issues = if counts.is_empty() {
+pub(super) fn category_line(name: &str, counts: [usize; 4]) -> String {
+    let issues = if counts == [0; 4] {
         "-".to_owned()
     } else {
-        counts.join(", ")
+        severity_labels(counts)
+            .filter(|(_, count)| *count > 0)
+            .map(|(severity, count)| format!("{count} {severity}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     };
-    format!("{name:<20} {score:>5}   {issues}\n")
+    format!("{name:<20} {issues}\n")
+}
+
+fn severity_labels(counts: [usize; 4]) -> impl Iterator<Item = (Severity, usize)> {
+    Severity::ALL.into_iter().zip(counts)
+}
+
+pub(super) fn severity_summary(counts: [usize; 4]) -> String {
+    severity_labels(counts)
+        .map(|(severity, count)| format!("{count} {severity}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub(super) fn open_counts(scan: &ScanResult) -> [usize; 4] {
+    severity_counts(actionable(&scan.issues).map(|issue| issue.severity))
 }
 
 pub(super) fn print_issue(severity: &Severity, check: &str, title: &str) {
     println!("  {} {check} - {title}", severity_label(severity));
 }
 
-/// The lines above a diff's issue lists: what the score did.
-///
-/// A comparison is only meaningful between two scans that ran the same checks.
-fn diff_header(old: &ScanResult, new: &ScanResult, delta: &str) -> String {
+fn diff_header(old: &ScanResult, new: &ScanResult) -> String {
     format!(
-        "SiteCMD diff - {}\nScore: {} \u{2192} {} ({})\n\n",
-        new.url, old.overall_score, new.overall_score, delta
+        "SiteCMD diff - {}\nPrevious open issues: {}\nOpen issues: {}\n\n",
+        new.url,
+        severity_summary(open_counts(old)),
+        severity_summary(open_counts(new)),
     )
 }
 
 fn print_diff(old: &ScanResult, new: &ScanResult) {
     eprintln!(); // clear progress line
-
-    let score_delta = new.overall_score as i32 - old.overall_score as i32;
-    let delta_str = if score_delta >= 0 {
-        format!("+{}", score_delta)
-    } else {
-        format!("{}", score_delta)
-    };
-
-    print!("{}", diff_header(old, new, &delta_str));
+    print!("{}", diff_header(old, new));
 
     // Build sets of check IDs from failing issues
     let old_failing = failing_check_ids(old);

@@ -7,7 +7,7 @@ use sitecmd_runtime::cli::fix::{self, FixArgs};
 use sitecmd_runtime::cli::init::{self, InitArgs};
 use sitecmd_runtime::cli::scan::{self, ScanArgs};
 use sitecmd_runtime::cli::watch::{self, WatchArgs};
-use sitecmd_runtime::core::scan_types::Category;
+use sitecmd_runtime::core::scan_types::{Category, Severity};
 use sitecmd_runtime::deployment_input::{DeploymentInput, PublishOrderingInput};
 use std::process::ExitCode;
 
@@ -23,9 +23,7 @@ mod validators;
 use audit_dispatch::dispatch_audit;
 use autofix_dispatch::dispatch_autofix;
 use help::*;
-use validators::{
-    parse_categories, parse_category, parse_positive_seconds, parse_score, warn_deprecated_flag,
-};
+use validators::{parse_categories, parse_category, parse_fail_on, parse_positive_seconds};
 
 fn parse_init_args(mut args: impl Iterator<Item = String>) -> Result<InitArgs, String> {
     let mut url: Option<String> = None;
@@ -62,8 +60,7 @@ fn parse_init_args(mut args: impl Iterator<Item = String>) -> Result<InitArgs, S
 
 fn parse_scan_args(mut args: impl Iterator<Item = String>) -> Result<ScanArgs, String> {
     let mut url: Option<String> = None;
-    let mut fail_under: Option<u32> = None;
-    let mut fail_on: Option<sitecmd_runtime::core::scan_types::Severity> = None;
+    let mut fail_on: Option<Severity> = None;
     let mut json = false;
     let mut timeout: Option<u64> = None;
     let mut categories: Option<Vec<Category>> = None;
@@ -81,16 +78,8 @@ fn parse_scan_args(mut args: impl Iterator<Item = String>) -> Result<ScanArgs, S
             "--url" => {
                 url = Some(next_value(&mut args, "--url")?);
             }
-            "--fail-under" => {
-                let value = next_value(&mut args, "--fail-under")?;
-                fail_under = Some(parse_score(&value, "--fail-under")?);
-            }
             "--fail-on" => {
-                let value = next_value(&mut args, "--fail-on")?;
-                fail_on =
-                    Some(value.parse().map_err(|_| {
-                        "--fail-on must be critical, high, medium, or low".to_string()
-                    })?);
+                fail_on = Some(parse_fail_on(&next_value(&mut args, "--fail-on")?)?);
             }
             "--json" => {
                 json = true;
@@ -137,7 +126,6 @@ fn parse_scan_args(mut args: impl Iterator<Item = String>) -> Result<ScanArgs, S
 
     Ok(ScanArgs {
         url,
-        fail_under,
         fail_on,
         json,
         timeout,
@@ -230,7 +218,7 @@ fn parse_watch_args(mut args: impl Iterator<Item = String>) -> Result<WatchArgs,
 fn parse_check_args(mut args: impl Iterator<Item = String>) -> Result<CheckArgs, String> {
     let mut install = false;
     let mut strict = false;
-    let mut threshold: Option<u32> = None;
+    let mut fail_on = None;
 
     while let Some(token) = args.next() {
         match token.as_str() {
@@ -244,14 +232,8 @@ fn parse_check_args(mut args: impl Iterator<Item = String>) -> Result<CheckArgs,
             "--strict" => {
                 strict = true;
             }
-            "--fail-under" => {
-                let value = next_value(&mut args, "--fail-under")?;
-                threshold = Some(parse_score(&value, "--fail-under")?);
-            }
-            "--threshold" => {
-                warn_deprecated_flag("--threshold", "--fail-under");
-                let value = next_value(&mut args, "--threshold")?;
-                threshold = Some(parse_score(&value, "--threshold")?);
+            "--fail-on" => {
+                fail_on = Some(parse_fail_on(&next_value(&mut args, "--fail-on")?)?);
             }
             t if t.starts_with('-') => {
                 return Err(format!("Unknown option: {}", t));
@@ -265,7 +247,7 @@ fn parse_check_args(mut args: impl Iterator<Item = String>) -> Result<CheckArgs,
     Ok(CheckArgs {
         install,
         strict,
-        threshold,
+        fail_on,
     })
 }
 
@@ -492,11 +474,8 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
                     return Err("--token-env cannot be empty".into());
                 }
             }
-            "--fail-on" | "--threshold" => {
-                if token == "--threshold" {
-                    warn_deprecated_flag("--threshold", "--fail-on");
-                }
-                threshold = next_value(&mut args, &token)?;
+            "--fail-on" => {
+                threshold = next_value(&mut args, "--fail-on")?;
                 if !matches!(threshold.as_str(), "critical" | "high" | "medium" | "low") {
                     return Err("--fail-on must be critical, high, medium, or low".into());
                 }

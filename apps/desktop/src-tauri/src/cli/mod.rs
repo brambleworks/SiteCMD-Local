@@ -160,9 +160,9 @@ pub struct CliConfig {
     pub url: String,
     /// Human-readable project name.
     pub name: String,
-    /// Optional minimum score threshold. CI fails if score < fail_under.
+    /// Fail checks on open issues at or above this severity.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fail_under: Option<u32>,
+    pub fail_on: Option<crate::core::scan_types::Severity>,
     /// Named environments mapping name → URL (e.g. `"staging"` → `"https://staging.example.com"`).
     #[serde(default)]
     pub environments: HashMap<String, String>,
@@ -178,7 +178,7 @@ impl CliConfig {
             version: CONFIG_VERSION,
             url: url.into(),
             name: name.into(),
-            fail_under: None,
+            fail_on: None,
             environments: HashMap::new(),
             code_scan: CodeScanConfig::default(),
         }

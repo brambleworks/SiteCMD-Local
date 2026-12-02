@@ -14,7 +14,7 @@ behavior lives in the runtime; see `../../src/cli/AGENTS.md`.
   the runtime or needs its own file. Autofix dispatch includes the separate prepare, build, and
   publish stages used by GitHub Actions.
 - `src/help.rs`: the main and per-command help text.
-- `src/validators.rs`: shared value parsers for scores, seconds, and category keys.
+- `src/validators.rs`: shared value parsers for severity, seconds, and category keys.
 - `src/tests.rs`: unit tests of the parsers.
 - `tests/`: integration tests that run the built binary; `tests/support/` holds their helpers,
   including local site and page servers for local scans.
@@ -41,7 +41,7 @@ behavior lives in the runtime; see `../../src/cli/AGENTS.md`.
 Exit codes:
 
 - 0: success.
-- 1: a threshold such as `--fail-on` failed or the gate blocked; or, in `login` and `connect`,
+- 1: a severity or regression gate failed; or, in `login` and `connect`,
   the approval was denied or expired (and in `login`, the account already holds its maximum of
   personal tokens). The `failure_exit_code` functions in `../../src/cli/login.rs` and
   `../../src/cli/connect.rs` decide this.

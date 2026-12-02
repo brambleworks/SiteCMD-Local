@@ -46,7 +46,7 @@ editing that crate.
 2. `crates/cli` parses arguments and calls command functions in `sitecmd_runtime::cli`. Those use
    `src/core/` for Code Scan, `src/db/` for the local store, and `src/connected_service.rs` for the
    connected service.
-3. The engine module owns check verdicts, coverage, and scoring. Callers supply evaluation time
+3. The engine module owns check verdicts, coverage, and severity. Callers supply evaluation time
    and typed facts. The module has no clock, filesystem, network, or environment access; it sees
    only what the host hands it.
 

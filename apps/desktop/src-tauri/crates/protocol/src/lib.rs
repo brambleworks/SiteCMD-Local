@@ -16,7 +16,6 @@ pub mod page;
 pub mod project_paths;
 pub mod release;
 pub mod route;
-pub mod score;
 pub mod skipped_scopes;
 pub mod stack;
 pub mod storable;

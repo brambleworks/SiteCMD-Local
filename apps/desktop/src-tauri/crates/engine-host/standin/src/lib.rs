@@ -13,7 +13,6 @@ use sitecmd_protocol::engine_abi::{
     FixUnavailable, FixerInfo, LocalSiteAnswer, LocalSiteRequest, Patch, RelPath, SessionBegin,
     SessionContinue, Step, Task, Want, WantAnswer, ENGINE_ABI_VERSION,
 };
-use sitecmd_protocol::score::{CategoryScore, ScoreBreakdown, ScoreSnapshot};
 use sitecmd_protocol::vocab::{Category, CheckResult, CheckStatus, Severity};
 
 const RULE: &str = "standin.rule";
@@ -252,7 +251,6 @@ pub unsafe extern "C" fn local_site_evaluate(ptr: *mut u8, len: u32) -> *const u
             .as_ref()
             .is_none_or(|categories| categories.contains(&RULE_CATEGORY));
     answer(&LocalSiteAnswer {
-        fix_points: selected.then_some(0).into_iter().collect(),
         results: selected
             .then(|| CheckResult {
                 covered: false,
@@ -272,38 +270,6 @@ pub unsafe extern "C" fn local_site_evaluate(ptr: *mut u8, len: u32) -> *const u
             })
             .into_iter()
             .collect(),
-        score: ScoreSnapshot {
-            overall: if selected { 100.0 } else { 0.0 },
-            per_category: selected
-                .then(|| (RULE_CATEGORY.key().into(), 100.0))
-                .into_iter()
-                .collect(),
-            critical_count: 0,
-            high_count: 0,
-            medium_count: 0,
-            low_count: usize::from(selected),
-            exploitable_capped: false,
-            breakdown: ScoreBreakdown {
-                base: 100.0,
-                ..Default::default()
-            },
-            computed_at: input.now_ms,
-        },
-        categories: Some(
-            selected
-                .then_some(CategoryScore {
-                    category: RULE_CATEGORY,
-                    score: 100,
-                    issues_total: 1,
-                    issues_critical: 0,
-                    issues_high: 0,
-                    issues_medium: 0,
-                    issues_low: 1,
-                    issues_passed: 0,
-                })
-                .into_iter()
-                .collect(),
-        ),
     })
 }
 

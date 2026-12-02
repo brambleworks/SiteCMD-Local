@@ -77,8 +77,7 @@ pub(super) fn export_native_scan(sitecmd_dir: &Path, scan: &ScanResult, requeste
 mod tests {
     use super::*;
     use crate::core::scan_types::ScanResult;
-    use crate::core::scan_types::{Category, CheckResult, CheckStatus, Severity};
-    use sitecmd_protocol::score::CategoryScore;
+    use crate::core::scan_types::{Category, CategoryIssues, CheckResult, CheckStatus, Severity};
 
     #[test]
     fn scan_result_preserves_stored_and_exported_json() {
@@ -87,10 +86,8 @@ mod tests {
             "url": "https://example.com/",
             "mode": "live",
             "scanType": "security",
-            "overallScore": 98,
             "categories": [{
                 "category": "security",
-                "score": 98,
                 "issuesTotal": 0,
                 "issuesCritical": 0,
                 "issuesHigh": 0,
@@ -116,13 +113,11 @@ mod tests {
                 .unwrap(),
             serde_json::json!({
                 "url": "https://example.com/",
-                "score": 98,
                 "scan_type": "security",
                 "detected_stack": {},
                 "scanned_at": "2026-11-21T12:00:00Z",
-                "recoverable_points": 0,
                 "issues": [],
-                "categories": [{"key": "security", "name": "Security", "score": 98, "issues": 0}],
+                "categories": [{"key": "security", "name": "Security", "issues": 0}],
             }),
         );
     }
@@ -152,30 +147,12 @@ mod tests {
         }
     }
 
-    fn make_category_score(category: Category, score: u32) -> CategoryScore {
-        CategoryScore {
-            category,
-            score,
-            issues_total: 0,
-            issues_critical: 0,
-            issues_high: 0,
-            issues_medium: 0,
-            issues_low: 0,
-            issues_passed: 0,
-        }
-    }
-
     fn make_scan_result(issues: Vec<CheckResult>) -> ScanResult {
         ScanResult {
             url: "https://example.com".to_string(),
             mode: "live".to_string(),
             scan_type: crate::core::scan_types::ScanType::Health,
-            overall_score: 67,
-            categories: vec![
-                make_category_score(Category::Security, 45),
-                make_category_score(Category::Performance, 80),
-            ],
-            fix_points: vec![0; issues.len()],
+            categories: CategoryIssues::from_results(&issues),
             issues,
             detected_stack: Some(serde_json::json!({
                 "summary": "Next.js / Vercel",
@@ -184,15 +161,6 @@ mod tests {
             duration_ms: 1200,
             timestamp: "2024-01-15T10:30:00Z".to_string(),
         }
-    }
-
-    #[test]
-    fn issues_json_omits_unused_points_basis() {
-        // issues.json emits an unused explanation field outside its supported shape.
-        let result = make_scan_result(vec![]);
-        let json: serde_json::Value =
-            serde_json::from_str(&build_issues_json(&result).unwrap()).unwrap();
-        assert!(json.get("points_basis").is_none());
     }
 
     #[test]
@@ -205,11 +173,14 @@ mod tests {
             Severity::High,
             CheckStatus::Fail,
         );
-        let mut result = make_scan_result(vec![spf]);
-        result.categories = vec![
-            make_category_score(Category::Email, 88),
-            make_category_score(Category::DomainHttps, 90),
-        ];
+        let https = make_check_result(
+            "domain_https.certificate",
+            "Certificate",
+            Category::DomainHttps,
+            Severity::Medium,
+            CheckStatus::Pass,
+        );
+        let result = make_scan_result(vec![spf, https]);
         let json: serde_json::Value =
             serde_json::from_str(&build_issues_json(&result).expect("issues JSON"))
                 .expect("valid JSON");
@@ -221,12 +192,12 @@ mod tests {
     }
 
     #[test]
-    fn issues_md_header_contains_url_and_score() {
+    fn issues_md_header_contains_url_stack_and_time() {
         let result = make_scan_result(vec![]);
         let md = build_issues_md(&result);
 
         assert!(md.contains("https://example.com"), "should contain URL");
-        assert!(md.contains("67/100"), "should contain score");
+        assert!(!md.contains("Score:"));
         assert!(
             md.contains("Next.js / Vercel"),
             "should contain stack summary"
@@ -264,7 +235,10 @@ mod tests {
         let parsed: serde_json::Value =
             serde_json::from_str(&json_str).expect("should parse as JSON");
 
-        assert_eq!(parsed["score"], 67);
+        assert!(parsed.get("score").is_none());
+        assert!(parsed.get("recoverable_points").is_none());
+        assert!(parsed["categories"][0].get("score").is_none());
+        assert!(parsed["issues"][0].get("points").is_none());
         assert_eq!(parsed["url"], "https://example.com");
         assert!(!parsed["issues"].as_array().unwrap().is_empty());
     }

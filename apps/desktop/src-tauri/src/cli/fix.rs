@@ -184,10 +184,10 @@ impl FixScan {
         }
     }
 
-    fn context(&self) -> (u32, &str, Option<&serde_json::Value>) {
+    fn context(&self) -> (&str, Option<&serde_json::Value>) {
         match self {
-            Self::Local(scan) => (scan.overall_score, &scan.url, scan.detected_stack.as_ref()),
-            Self::Hosted(artifact) => (artifact.hosted.score(), artifact.hosted.url.as_str(), None),
+            Self::Local(scan) => (&scan.url, scan.detected_stack.as_ref()),
+            Self::Hosted(artifact) => (artifact.hosted.url.as_str(), None),
         }
     }
 }
@@ -231,10 +231,10 @@ pub async fn run(args: FixArgs) -> Result<(), String> {
     let scan = read_scan(&sitecmd_dir)?;
 
     let ranked = scan.issues();
-    let (score, url, detected_stack) = scan.context();
+    let (url, detected_stack) = scan.context();
 
     if ranked.is_empty() {
-        println!("No issues found. Score: {score}/100.");
+        println!("No issues found.");
         return Ok(());
     }
 
@@ -270,7 +270,7 @@ pub async fn run(args: FixArgs) -> Result<(), String> {
     let filtered = filtered(&ranked, type_filter.as_ref(), args.category);
 
     if filtered.is_empty() {
-        println!("No issues match the given filters. Score: {}/100.", score);
+        println!("No issues match the given filters.");
         return Ok(());
     }
 
@@ -318,7 +318,7 @@ impl FixScanHarness {
         &self,
         module: impl FnOnce(FixTextTarget) -> Result<String, String>,
     ) -> Result<String, String> {
-        let (_, url, stack) = self.0.context();
+        let (url, stack) = self.0.context();
         let FindingData::Local(issue) = self.0.issues()[0].data else {
             return Err("Hosted fix text requires a Connect request.".into());
         };
@@ -351,8 +351,8 @@ mod tests {
     fn incompatible_cache_explains_how_to_refresh_it() {
         // An old cache fails to parse without saying how to replace it.
         let error = match super::FixScan::parse(&serde_json::json!({
-            "url": "https://example.com", "mode": "live", "scanType": "health", "overallScore": 90,
-            "categories": [{"category": "compliance", "score": 90, "issuesTotal": 1,
+            "url": "https://example.com", "mode": "live", "scanType": "health",
+            "categories": [{"category": "compliance", "issuesTotal": 1,
                 "issuesCritical": 0, "issuesHigh": 1, "issuesMedium": 0, "issuesLow": 0, "issuesPassed": 0}],
             "issues": [], "durationMs": 1, "timestamp": "2026-11-14T00:00:00Z"
         }).to_string()) {
@@ -367,16 +367,19 @@ mod tests {
     #[test]
     fn fix_category_keeps_only_that_category() {
         // fix --category matches by name fragment instead of the category key.
-        let scan = super::FixScan::parse(&serde_json::json!({
-            "url": "https://example.com", "mode": "live", "scanType": "health", "overallScore": 90,
-            "categories": [], "durationMs": 1, "timestamp": "2026-11-14T00:00:00Z",
-            "issues": [
-                {"checkId": "security.dns.spf", "category": "email", "title": "SPF",
-                    "description": "", "status": "fail", "severity": "high"},
-                {"checkId": "security.csp", "category": "security", "title": "CSP",
-                    "description": "", "status": "fail", "severity": "high"}
-            ]
-        }).to_string())
+        let scan = super::FixScan::parse(
+            &serde_json::json!({
+                "url": "https://example.com", "mode": "live", "scanType": "health",
+                "categories": [], "durationMs": 1, "timestamp": "2026-11-14T00:00:00Z",
+                "issues": [
+                    {"checkId": "security.dns.spf", "category": "email", "title": "SPF",
+                        "description": "", "status": "fail", "severity": "high"},
+                    {"checkId": "security.csp", "category": "security", "title": "CSP",
+                        "description": "", "status": "fail", "severity": "high"}
+                ]
+            })
+            .to_string(),
+        )
         .unwrap();
         let ranked = scan.issues();
         let email = Some(crate::core::scan_types::Category::Email);
@@ -400,8 +403,7 @@ mod tests {
     fn standin_prints_fix_text_for_a_synthetic_local_finding() {
         // The local fix command can discard the module's text or send the wrong finding context.
         let scan = super::FixScanHarness::parse(r#"{
-            "url":"http://localhost:8080/","mode":"predeploy","scanType":"health",
-            "overallScore":100,"categories":[],"detectedStack":{"framework":"Fixture"},
+            "url":"http://localhost:8080/","mode":"predeploy","scanType":"health","categories":[],"detectedStack":{"framework":"Fixture"},
             "issues":[{"checkId":"standin.rule","category":"reliability","status":"fail","severity":"low",
                 "title":"Sample finding","description":"Fixture"}],
             "durationMs":0,"timestamp":"2026-01-01T00:00:00Z"
