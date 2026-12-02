@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { formatAuditFinding } from "./format-rust-audit-finding.mjs";
 
 // Accepted advisories require a reason and a recent manual review date.
 const REVIEW_WARN_DAYS = 120;
@@ -133,9 +134,7 @@ if (
   if (unexpectedVulnerabilities.length > 0) {
     console.error("Rust dependency vulnerabilities found:");
     for (const finding of unexpectedVulnerabilities) {
-      console.error(
-        `- ${finding.advisory.id} ${finding.package.name}@${finding.package.version}: ${finding.advisory.title}`,
-      );
+      console.error(`- ${formatAuditFinding(finding, "vulnerability")}`);
     }
   }
 
@@ -150,11 +149,9 @@ if (
   }
 
   if (unexpectedWarnings.length > 0) {
-    console.error("Unexpected Rust dependency advisory warnings found:");
+    console.error("Unexpected Rust dependency warnings found:");
     for (const finding of unexpectedWarnings) {
-      console.error(
-        `- ${finding.advisory.id} ${finding.package.name}@${finding.package.version}: ${finding.advisory.title}`,
-      );
+      console.error(`- ${formatAuditFinding(finding, "warning")}`);
     }
   }
 
