@@ -91,6 +91,44 @@ async fn connect_audit_creates_no_database() {
     );
 }
 
+mod standin_coverage {
+    use super::*;
+    use serde_json::{json, Value};
+
+    async fn submit_coverage(root: PathBuf, head: &str, variable_prefix: &str) -> Value {
+        let workspace = tempfile::tempdir().unwrap();
+        let args = SubmitArgs {
+            dry_run: true,
+            ..live_submit_args(workspace.path(), variable_prefix, Some(root), head)
+        };
+        let payload: Value = serde_json::from_str(&run_submit(args).await.unwrap()).unwrap();
+        payload["snapshot"]["coverage"].clone()
+    }
+
+    #[tokio::test]
+    async fn a_refused_file_makes_the_snapshot_incomplete() {
+        let (_repo, root, head) = clean_checkout();
+        std::fs::File::create(root.join("oversized.txt"))
+            .unwrap()
+            .set_len(sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES + 1)
+            .unwrap();
+        let coverage = submit_coverage(root, &head, "SITECMD_TEST_REFUSED_COVERAGE").await;
+        assert_eq!(coverage["complete"], false, "{coverage}");
+        assert_eq!(
+            coverage["exceptions"],
+            json!([{ "checks_not_run": coverage["checks"], "reason": "session_incomplete" }])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_clean_audit_stays_complete() {
+        let (_repo, root, head) = clean_checkout();
+        let coverage = submit_coverage(root, &head, "SITECMD_TEST_CLEAN_COVERAGE").await;
+        assert_eq!(coverage["complete"], true, "{coverage}");
+        assert!(coverage.get("exceptions").is_none());
+    }
+}
+
 mod standin_snapshots {
     use super::*;
     use crate::cli::connected::{run_gate_with, GateArgs};

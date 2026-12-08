@@ -416,3 +416,45 @@ async fn connect_empty_baseline_detail_uses_the_owner_approved_sentence() {
     assert_eq!(harness.run().await.0.unwrap_err(), "SiteCMD couldn't save this repository's first scan. Nothing was written to example-org/example-site. Try the same command again.");
     assert_eq!(harness.routes().len(), 3);
 }
+
+mod standin_coverage {
+    use super::*;
+
+    #[tokio::test]
+    async fn connect_with_incomplete_coverage_names_the_skipped_reasons() {
+        let mut replies = success(1);
+        replies[2] = Reply::json(
+            409,
+            json!({"code": "rotation_incomplete", "detail": "A complete project snapshot is required."}),
+        );
+        let harness = Harness::new(replies).await;
+        let root = harness.args.path.as_ref().unwrap();
+        let oversized = "private-oversized.txt";
+        let non_text = "private-nontext.txt";
+        std::fs::File::create(root.join(oversized))
+            .unwrap()
+            .set_len(sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES + 1)
+            .unwrap();
+        std::fs::write(root.join(non_text), [0xff]).unwrap();
+
+        let (result, stderr) = harness.run().await;
+        assert!(result
+            .unwrap_err()
+            .contains("A complete project snapshot is required."));
+        assert!(stderr.contains("Affected inputs (2)"), "{stderr}");
+        assert!(
+            stderr.contains("file exceeds the size limit (1)"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("file is not text (1)"), "{stderr}");
+        assert_eq!(harness.routes().len(), 3);
+        let requests = harness.requests.lock().unwrap();
+        let baseline: Value = serde_json::from_str(&requests[2].body).unwrap();
+        assert_eq!(baseline["snapshot"]["coverage"]["complete"], false);
+        for request in requests.iter() {
+            for path in [root.to_str().unwrap(), "app.js", oversized, non_text] {
+                assert!(!request.route.contains(path) && !request.body.contains(path));
+            }
+        }
+    }
+}

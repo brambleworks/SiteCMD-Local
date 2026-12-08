@@ -15,8 +15,8 @@ mod report_format;
 mod report_views;
 
 pub(crate) use publication::{published_issue, published_report};
-pub(crate) use report_format::escape_terminal_text;
 pub use report_format::format_report;
+pub(crate) use report_format::{coverage_notes, escape_terminal_text};
 pub use report_views::CodeScanReportFormat;
 pub(crate) use report_views::{CodeIssueView, CodeScanReportView};
 pub use sitecmd_protocol::code_domain::CodeScanDomain;

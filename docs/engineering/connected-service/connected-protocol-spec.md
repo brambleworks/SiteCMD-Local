@@ -1157,9 +1157,9 @@ A snapshot updates only what its coverage proves, at pair granularity:
 web snapshot covering three routes updates the web occurrences of exactly
 the pairs its coverage claims and does not except; occurrences on
 uncovered routes, and occurrences whose pair is excepted, persist
-untouched with their existing evidence. A code snapshot with `project`
-coverage covers the code partition; with `rule_set` coverage it covers
-only those rules' pairs. Absence resolution respects pair coverage;
+untouched with their existing evidence. A code snapshot with complete,
+unexcepted `project` coverage covers the code partition. With `rule_set`
+coverage it covers only those rules' pairs. Absence resolution respects pair coverage;
 presence needs only the pair's own successful execution; and there is no
 route-level wholesale replacement.
 

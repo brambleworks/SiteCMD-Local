@@ -112,3 +112,49 @@ fn project_coverage_with_a_route_exception_is_incomplete() {
     });
     assert_incomplete_coverage(coverage);
 }
+
+#[test]
+fn unsuccessful_project_coverage_records_a_session_incomplete_exception() {
+    let coverage = ScanCoverageManifest {
+        successful: false,
+        ..ScanCoverageManifest::declared(ScanCoverageKind::Project, vec![], vec![CHECK.into()])
+    };
+    assert_incomplete_coverage(coverage);
+}
+
+#[test]
+fn an_unencodable_occurrence_does_not_repeat_the_incomplete_coverage_exception() {
+    let engine = sitecmd_engine_host::load().unwrap();
+    let rule = &engine.info().code_rules[0];
+    let coverage = ScanCoverageManifest {
+        successful: false,
+        ..ScanCoverageManifest::declared(
+            ScanCoverageKind::Project,
+            vec![],
+            vec![rule.check_id.clone()],
+        )
+    };
+    let occurrence = ObservedOccurrence {
+        identity: OccurrenceIdentity {
+            check_id: "code_scan.bad id".into(),
+            rule: rule.id.clone(),
+            path: "src/a.ts".into(),
+            instance_count: 1,
+        },
+        severity: Severity::High,
+        confidence: IssueConfidence::Confirmed,
+    };
+    let snapshot = build_code_snapshot(
+        Timestamp::UNIX_EPOCH,
+        &CodeCheckoutProvenance::default(),
+        None,
+        &[occurrence],
+        &ProjectFingerprintKey::from_bytes([7; 32]),
+        1,
+        coverage,
+    )
+    .unwrap();
+    assert!(!snapshot.coverage.complete);
+    assert!(snapshot.occurrences.is_empty());
+    assert_eq!(snapshot.coverage.exceptions.len(), 1);
+}

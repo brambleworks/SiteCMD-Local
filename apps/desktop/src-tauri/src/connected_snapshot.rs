@@ -153,7 +153,7 @@ fn canonical_coverage(manifest: ScanCoverageManifest) -> WireCoverage {
             })
             .collect(),
     };
-    if omitted {
+    if !manifest.successful || omitted {
         incomplete_coverage(&mut coverage);
     }
     coverage
@@ -266,7 +266,7 @@ pub(crate) fn build_code_snapshot(
             encoded_occurrences.push(encoded);
         }
     }
-    if encoded_occurrences.len() != occurrences.len() {
+    if coverage.complete && encoded_occurrences.len() != occurrences.len() {
         incomplete_coverage(&mut coverage);
     }
     Ok(CodeSnapshot {

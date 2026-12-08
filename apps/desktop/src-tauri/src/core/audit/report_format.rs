@@ -58,7 +58,7 @@ pub fn format_report(
     }
 }
 
-fn coverage_notes(report: &CodeScanReport) -> Vec<String> {
+pub(crate) fn coverage_notes(report: &CodeScanReport) -> Vec<String> {
     let mut notes = Vec::new();
     if !report.coverage.is_empty() {
         let mut counts = BTreeMap::new();

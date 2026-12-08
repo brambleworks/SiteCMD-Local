@@ -15,7 +15,7 @@ use crate::connected_export::{
 };
 use crate::connected_service::ConnectedServiceClient;
 use crate::connected_snapshot::{build_code_snapshot, ObservedOccurrence};
-use crate::core::audit::connected_audit_at;
+use crate::core::audit::{connected_audit_at, coverage_notes};
 use crate::core::code_provenance::CodeCheckoutProvenance;
 use crate::core::normalized_scan::code_coverage;
 
@@ -179,6 +179,7 @@ pub(super) struct CheckoutAudit {
     occurrences: Vec<ObservedOccurrence>,
     provenance: CodeCheckoutProvenance,
     coverage: ScanCoverageManifest,
+    pub(super) coverage_notes: Vec<String>,
     pub(super) suppressions: CheckoutSuppressions,
 }
 
@@ -206,7 +207,8 @@ pub(super) fn audit_checkout(project_path: Option<&Path>) -> Result<CheckoutAudi
         observed_at,
         occurrences,
         provenance,
-        coverage: code_coverage(engine.info()),
+        coverage: code_coverage(engine.info(), &audit.report),
+        coverage_notes: coverage_notes(&audit.report),
         suppressions,
     })
 }

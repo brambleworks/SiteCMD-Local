@@ -192,10 +192,17 @@ async fn connect_with(
             .map_err(|_| "SiteCMD returned an unexpected connection approval")?,
         snapshot,
     };
-    let receipt = client
-        .connect_baseline(&connection_token, &body)
-        .await
-        .map_err(|error| baseline_refusal(&error, &display_repository))?;
+    let receipt = match client.connect_baseline(&connection_token, &body).await {
+        Ok(receipt) => receipt,
+        Err(error) => {
+            if error.code_refusal() == Some(CodeRefusal::RotationIncomplete) {
+                for line in &audit.coverage_notes {
+                    notice(stderr, line)?;
+                }
+            }
+            return Err(baseline_refusal(&error, &display_repository));
+        }
+    };
     if receipt.key_version != i64::from(connection.fingerprint_key_version) {
         return Err("SiteCMD returned an unexpected baseline key version".into());
     }
