@@ -10,6 +10,7 @@ struct InterruptedSave {
     interrupt: Interrupt,
     commits: bool,
     deletion_fails: bool,
+    concurrent_sign_in: Option<StoredToken>,
 }
 
 impl LoginStore for InterruptedSave {
@@ -23,16 +24,24 @@ impl LoginStore for InterruptedSave {
     ) -> Result<StoreLocation, String> {
         self.interrupt.trigger();
         if self.commits {
-            self.store.save(token, &|_| {})
+            let location = self.store.save(token, &|_| {})?;
+            if let Some(newer) = &self.concurrent_sign_in {
+                self.store.reopen_for_test().save(newer, &|_| {})?;
+            }
+            Ok(location)
         } else {
             Err("could not save to the system credential store".into())
         }
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        location: &StoreLocation,
+        expected: &StoredToken,
+    ) -> Result<Removal, String> {
         if self.deletion_fails {
             Err("could not remove stored SiteCMD credentials".into())
         } else {
-            self.store.delete()
+            self.store.remove_stored_location(location, expected)
         }
     }
 }
@@ -70,6 +79,7 @@ async fn login_interrupt_before_save_finishes_retires_the_minted_token() {
             interrupt: interrupt.clone(),
             commits,
             deletion_fails,
+            concurrent_sign_in: None,
         };
         let error = login_with_interrupt(
             &double.origin,
@@ -100,6 +110,53 @@ async fn login_interrupt_before_save_finishes_retires_the_minted_token() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn login_interrupt_cleanup_keeps_a_concurrently_saved_bearer() {
+    let double = ConnectDouble::serve(
+        vec![
+            fixture("issued"),
+            fixture("login"),
+            (String::new(), "204 No Content"),
+        ],
+        None,
+        &["new-bearer"],
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(CredentialStore::for_test(
+        &double.origin,
+        OriginSource::Command,
+        None,
+        Some(dir.path().join("credentials.json")),
+    ));
+    let interrupt = Interrupt::new();
+    let wrapped = InterruptedSave {
+        store: store.clone(),
+        interrupt: interrupt.clone(),
+        commits: true,
+        deletion_fails: false,
+        concurrent_sign_in: Some(stored("new-bearer")),
+    };
+
+    let error = login_with_interrupt(
+        &double.origin,
+        &wrapped,
+        &mut Vec::new(),
+        |_| Box::pin(async {}),
+        &interrupt,
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(failure_exit_code(&error), 130);
+    let bearer = store.read_stored().unwrap().map(|token| token.token);
+    assert_eq!(bearer.as_deref().map(String::as_str), Some("new-bearer"));
+    let requests = double.captured.await.unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[2].contains("Bearer sitecmd_pat_FIXTURE"));
+    assert_eq!(*double.live.lock().unwrap(), ["new-bearer".into()].into());
 }
 
 #[tokio::test]
@@ -193,7 +250,11 @@ impl LoginStore for BlockedSave {
             .store(*released, std::sync::atomic::Ordering::SeqCst);
         Err("could not save to the system credential store".into())
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        _: &StoreLocation,
+        _: &StoredToken,
+    ) -> Result<Removal, String> {
         panic!("save never committed")
     }
 }

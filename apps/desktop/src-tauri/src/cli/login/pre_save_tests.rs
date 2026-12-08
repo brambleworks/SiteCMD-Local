@@ -23,7 +23,11 @@ impl LoginStore for NoSaveStore {
         self.saves.fetch_add(1, Ordering::SeqCst);
         Err("save was not expected".into())
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        _: &StoreLocation,
+        _: &StoredToken,
+    ) -> Result<Removal, String> {
         self.deletes.fetch_add(1, Ordering::SeqCst);
         Err("delete was not expected".into())
     }
@@ -183,7 +187,11 @@ impl LoginStore for ImmediateFailure {
         self.interrupt.trigger();
         Err(self.reason.into())
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        _: &StoreLocation,
+        _: &StoredToken,
+    ) -> Result<Removal, String> {
         panic!("failed save cannot delete an earlier sign-in")
     }
 }

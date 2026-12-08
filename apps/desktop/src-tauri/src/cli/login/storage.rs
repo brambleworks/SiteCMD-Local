@@ -1,6 +1,6 @@
 //! Persisted-token custody independent of an environment override.
 
-use super::{CredentialStore, StoreLocation, StoredToken};
+use super::{CredentialStore, Removal, StoreLocation, StoredToken};
 use crate::cli::credential_store::revoke_token;
 
 pub(super) trait LoginStore: Clone + Send + Sync + 'static {
@@ -10,7 +10,11 @@ pub(super) trait LoginStore: Clone + Send + Sync + 'static {
         token: &StoredToken,
         on_commit: &dyn Fn(&StoreLocation),
     ) -> Result<StoreLocation, String>;
-    fn delete(&self) -> Result<Option<StoreLocation>, String>;
+    fn remove_stored_location(
+        &self,
+        location: &StoreLocation,
+        expected: &StoredToken,
+    ) -> Result<Removal, String>;
 }
 
 impl LoginStore for std::sync::Arc<CredentialStore> {
@@ -24,8 +28,12 @@ impl LoginStore for std::sync::Arc<CredentialStore> {
     ) -> Result<StoreLocation, String> {
         self.as_ref().save(token, on_commit)
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
-        self.as_ref().delete()
+    fn remove_stored_location(
+        &self,
+        location: &StoreLocation,
+        expected: &StoredToken,
+    ) -> Result<Removal, String> {
+        self.as_ref().remove_stored_location(location, expected)
     }
 }
 

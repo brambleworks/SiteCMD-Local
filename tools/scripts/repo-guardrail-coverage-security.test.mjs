@@ -171,13 +171,21 @@ describe.concurrent(
     });
 
     it.each([
-      ["open_project_file(&parent, name)", "std::fs::File::open(name)"],
-      ["open_project_file(&parent, &wal_path(name))", "std::fs::File::open(wal_path(name))"],
+      [
+        "let database = open_project_file(parent, name)",
+        "let database = std::fs::File::open(name)",
+      ],
+      [
+        "let wal = match open_project_file(parent, name)",
+        "let wal = match std::fs::File::open(name)",
+      ],
       ["source.take(*remaining + 1)", "source"],
       [
         "copy_sqlite_file(wal, temporary.path(), &mut remaining)",
         "copy_wal_without_charging_budget(wal)",
       ],
+      ["read_wal_generation(copy.as_file_mut())? != Some(expected)", "false"],
+      ["current_generation != copied_generation", "false"],
     ])("fails when SQLite inspection drops %s", (original, replacement) => {
       expectGuardrailFailure(
         codeScanSecurityFailures,

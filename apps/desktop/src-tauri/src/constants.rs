@@ -96,7 +96,7 @@ pub const SQLITE_INSPECTION_MAX_BYTES: u64 = 50_000_000;
 pub const CREDENTIAL_LOCK_TEST_WAIT: Duration = Duration::from_millis(500);
 
 #[cfg(all(test, unix))]
-pub const AUDIT_FIFO_TEST_WAIT: Duration = Duration::from_millis(500);
+pub const AUDIT_FIFO_TEST_WAIT: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
 mod tests {

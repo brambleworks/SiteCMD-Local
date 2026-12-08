@@ -9,7 +9,8 @@ export function sqliteInspectionFailures(read) {
   const filesystem = read(`${core}/safe_fs.rs`);
   const tests = read(`${core}/engine_io_tests.rs`);
   const candidate = rustFunctionBody(targets, "sqlite_candidate_path") ?? "";
-  const inspect = rustFunctionBody(inspection, "inspect_local_sqlite_file") ?? "";
+  const inspect = rustFunctionBody(inspection, "inspect_local_sqlite_file_with_hook") ?? "";
+  const snapshot = rustFunctionBody(inspection, "copy_sqlite_snapshot") ?? "";
   const copy = rustFunctionBody(inspection, "copy_sqlite_file") ?? "";
 
   if (
@@ -30,15 +31,15 @@ export function sqliteInspectionFailures(read) {
       "open_file_nofollow(&parent, name, false)",
     ) &&
     inspect.includes("open_project_parent(project.directory(), relative)") &&
-    orderedBefore(inspect, "open_project_file(&parent, name)", "copy_sqlite_file(database,") &&
-    orderedBefore(
-      inspect,
-      "copy_sqlite_file(database,",
-      "open_project_file(&parent, &wal_path(name))",
-    ) &&
-    inspect.includes("let mut remaining = SQLITE_INSPECTION_MAX_BYTES") &&
-    inspect.includes("copy_sqlite_file(wal, temporary.path(), &mut remaining)") &&
-    inspect.includes(".persist_noclobber(wal_path(&path))") &&
+    orderedBefore(snapshot, "open_project_file(parent, name)", "copy_sqlite_file(database,") &&
+    functionBodyContains(inspection, "open_live_wal", "open_project_file(parent, name)") &&
+    orderedBefore(snapshot, "read_wal_generation(&mut wal)", "copy_sqlite_file(database,") &&
+    orderedBefore(snapshot, "copy_sqlite_file(database,", "copy_sqlite_file(wal,") &&
+    snapshot.includes("let mut remaining = SQLITE_INSPECTION_MAX_BYTES") &&
+    snapshot.includes("copy_sqlite_file(wal, temporary.path(), &mut remaining)") &&
+    snapshot.includes("read_wal_generation(copy.as_file_mut())? != Some(expected)") &&
+    snapshot.includes(".persist_noclobber(wal_path(&path))") &&
+    snapshot.includes("current_generation != copied_generation") &&
     copy.includes("!metadata.is_file() || metadata.len() > *remaining") &&
     copy.includes("source.take(*remaining + 1)") &&
     copy.includes(".checked_sub(copied)") &&
@@ -50,6 +51,9 @@ export function sqliteInspectionFailures(read) {
     targets.includes("security_regression_rejects_absolute_sqlite_paths_outside_project") &&
     targets.includes("security_regression_rejects_sqlite_symlinks_that_escape_project") &&
     inspection.includes("sqlite_inspection_sees_schema_committed_only_to_the_wal") &&
+    inspection.includes(
+      "sqlite_inspection_retries_a_restarted_wal_and_refuses_repeated_restarts",
+    ) &&
     tests.includes("sqlite_inspection_reads_the_verified_file_not_a_swapped_link")
   ) {
     return [];

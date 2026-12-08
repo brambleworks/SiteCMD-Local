@@ -42,9 +42,13 @@ impl LoginStore for LateSave {
         self.resolved.store(true, Ordering::SeqCst);
         result
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        location: &StoreLocation,
+        expected: &StoredToken,
+    ) -> Result<Removal, String> {
         self.deletes.fetch_add(1, Ordering::SeqCst);
-        self.store.delete()
+        self.store.remove_stored_location(location, expected)
     }
 }
 

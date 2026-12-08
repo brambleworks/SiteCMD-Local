@@ -3,47 +3,40 @@ use crate::core::database_snapshot::drizzle::{DrizzleMigrations, DEFAULT_TABLE};
 use crate::core::database_snapshot::schema::{schema, Table};
 use crate::core::project_listing::ProjectListing;
 use crate::core::safe_fs::{open_project_file, open_project_parent};
-use cap_std::fs::File;
+use cap_std::fs::{Dir, File};
 use rusqlite::Connection;
 use sitecmd_protocol::engine_abi::{
     SchemaIndex, SchemaIndexExpression, SchemaSnapshot, SchemaSource,
 };
 use std::collections::HashSet;
 use std::io;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+
+const WAL_GENERATION_OFFSET: u64 = 12;
+type WalGeneration = [u8; 12];
 
 pub(in crate::core) fn inspect_local_sqlite_file(
     project: &ProjectListing,
     relative: &Path,
     drizzle: &DrizzleMigrations,
 ) -> Option<SchemaSnapshot> {
+    inspect_local_sqlite_file_with_hook(project, relative, drizzle, || {})
+}
+
+fn inspect_local_sqlite_file_with_hook(
+    project: &ProjectListing,
+    relative: &Path,
+    drizzle: &DrizzleMigrations,
+    mut after_main_copy: impl FnMut(),
+) -> Option<SchemaSnapshot> {
     let (parent, name) = open_project_parent(project.directory(), relative).ok()?;
     let name = Path::new(name);
-    let database = open_project_file(&parent, name).ok()?;
-    let builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    let builder = {
-        use std::os::unix::fs::PermissionsExt;
-        let mut builder = builder;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-        builder
+    let mut copy = || copy_sqlite_snapshot(&parent, name, &mut after_main_copy);
+    let (_temporary, path) = match copy().ok()? {
+        Some(snapshot) => snapshot,
+        None => copy().ok()??,
     };
-    let temporary = builder.tempdir().ok()?;
-    let mut remaining = SQLITE_INSPECTION_MAX_BYTES;
-    let path = copy_sqlite_file(database, temporary.path(), &mut remaining)
-        .ok()?
-        .into_temp_path();
-    match open_project_file(&parent, &wal_path(name)) {
-        Ok(wal) => {
-            copy_sqlite_file(wal, temporary.path(), &mut remaining)
-                .ok()?
-                .persist_noclobber(wal_path(&path))
-                .ok()?;
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(_) => return None,
-    }
 
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -196,6 +189,87 @@ pub(in crate::core) fn inspect_local_sqlite_file(
     ))
 }
 
+/// Return `None` when a WAL generation change makes the pair unsafe to inspect.
+fn copy_sqlite_snapshot(
+    parent: &Dir,
+    name: &Path,
+    after_main_copy: &mut impl FnMut(),
+) -> io::Result<Option<(tempfile::TempDir, tempfile::TempPath)>> {
+    let database = open_project_file(parent, name)?;
+    let wal_name = wal_path(name);
+    let live_wal = match open_live_wal(parent, &wal_name)? {
+        Some(mut wal) => {
+            let Some(generation) = read_wal_generation(&mut wal)? else {
+                return Ok(None);
+            };
+            wal.rewind()?;
+            Some((wal, generation))
+        }
+        None => None,
+    };
+
+    let builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::PermissionsExt;
+        let mut builder = builder;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+        builder
+    };
+    let temporary = builder.tempdir()?;
+    let mut remaining = SQLITE_INSPECTION_MAX_BYTES;
+    let path = copy_sqlite_file(database, temporary.path(), &mut remaining)?.into_temp_path();
+    after_main_copy();
+    let copied_generation = if let Some((wal, expected)) = live_wal {
+        let mut copy = copy_sqlite_file(wal, temporary.path(), &mut remaining)?;
+        if read_wal_generation(copy.as_file_mut())? != Some(expected) {
+            return Ok(None);
+        }
+        copy.persist_noclobber(wal_path(&path))?;
+        Some(expected)
+    } else {
+        None
+    };
+
+    let current_generation = match open_live_wal(parent, &wal_name)? {
+        Some(mut wal) => {
+            let Some(generation) = read_wal_generation(&mut wal)? else {
+                return Ok(None);
+            };
+            Some(generation)
+        }
+        None => None,
+    };
+    if current_generation != copied_generation {
+        return Ok(None);
+    }
+    Ok(Some((temporary, path)))
+}
+
+fn open_live_wal(parent: &Dir, name: &Path) -> io::Result<Option<File>> {
+    let wal = match open_project_file(parent, name) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let metadata = wal.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok((metadata.len() != 0).then_some(wal))
+}
+
+fn read_wal_generation(wal: &mut (impl Read + Seek)) -> io::Result<Option<WalGeneration>> {
+    // The checkpoint sequence and both salts identify the WAL generation.
+    wal.seek(SeekFrom::Start(WAL_GENERATION_OFFSET))?;
+    let mut generation = WalGeneration::default();
+    match wal.read_exact(&mut generation) {
+        Ok(()) => Ok(Some(generation)),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn wal_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push("-wal");
@@ -237,7 +311,9 @@ fn quote_sqlite_identifier(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::core::database_snapshot::sqlite::inspect_local_sqlite_file;
+    use crate::core::database_snapshot::sqlite::{
+        inspect_local_sqlite_file, inspect_local_sqlite_file_with_hook,
+    };
     use crate::core::database_snapshot::DrizzleMigrations;
     use crate::core::project_listing::list_project;
     use rusqlite::Connection;
@@ -250,6 +326,80 @@ mod tests {
             Path::new("local.db"),
             &DrizzleMigrations::default(),
         )
+    }
+
+    #[test]
+    fn sqlite_inspection_retries_a_restarted_wal_and_refuses_repeated_restarts() {
+        for repeat in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let writer = Connection::open(temp.path().join("local.db")).unwrap();
+            writer
+                .execute_batch(
+                    "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;
+                     CREATE TABLE live_schema (id INTEGER);
+                     CREATE TABLE _prisma_migrations (migration_name TEXT);
+                     INSERT INTO _prisma_migrations VALUES ('0001_live');",
+                )
+                .unwrap();
+            let listing = list_project(temp.path()).unwrap();
+            let mut copies = 0;
+            let result = inspect_local_sqlite_file_with_hook(
+                &listing,
+                Path::new("local.db"),
+                &DrizzleMigrations::default(),
+                || {
+                    copies += 1;
+                    if repeat || copies == 1 {
+                        let busy = writer
+                            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                                row.get::<_, u32>(0)
+                            })
+                            .unwrap();
+                        assert_eq!(busy, 0);
+                        writer
+                            .execute(
+                                "INSERT INTO _prisma_migrations VALUES (?1)",
+                                [format!("restart_{copies}")],
+                            )
+                            .unwrap();
+                    }
+                },
+            );
+            assert_eq!(copies, 2, "a WAL restart must discard the first copy");
+            if repeat {
+                assert!(result.is_none(), "both copies raced a WAL restart");
+            } else {
+                let snapshot = result.unwrap();
+                assert!(snapshot.tables.iter().any(|table| table == "live_schema"));
+                assert_eq!(
+                    snapshot.migration_names.prisma.unwrap(),
+                    ["0001_live", "restart_1"]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sqlite_inspection_retries_when_the_live_wal_disappears() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut writer = Some(Connection::open(temp.path().join("local.db")).unwrap());
+        writer
+            .as_ref()
+            .unwrap()
+            .execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE live_schema (id INTEGER);")
+            .unwrap();
+        assert!(temp.path().join("local.db-wal").is_file());
+        let listing = list_project(temp.path()).unwrap();
+        let result = inspect_local_sqlite_file_with_hook(
+            &listing,
+            Path::new("local.db"),
+            &DrizzleMigrations::default(),
+            || {
+                drop(writer.take());
+                assert!(!temp.path().join("local.db-wal").exists());
+            },
+        );
+        assert_eq!(result.unwrap().tables, ["live_schema"]);
     }
 
     #[test]

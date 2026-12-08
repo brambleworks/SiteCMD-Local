@@ -87,6 +87,41 @@ fn removing_one_origin_holds_the_credential_lock_for_the_shared_file() {
 }
 
 #[test]
+fn logout_comparison_and_removal_wait_for_the_credential_lock() {
+    use std::sync::{mpsc, Barrier};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("credentials.json");
+    let store = CredentialStore::with_store("https://connect.example", None, Some(path.clone()));
+    let expected = token();
+    let location = store.save(&expected, &|_| {}).unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .open(dir.path().join("credentials.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let ready = Barrier::new(2);
+    let (finished, removal) = mpsc::channel();
+
+    let early = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            ready.wait();
+            let result = store.remove_stored_location(&location, &expected);
+            finished
+                .send(matches!(result, Ok(Removal::Removed)))
+                .unwrap();
+        });
+        ready.wait();
+        let early = removal.recv_timeout(crate::constants::CREDENTIAL_LOCK_TEST_WAIT);
+        drop(lock);
+        early
+    });
+    assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+    assert!(removal.recv().unwrap());
+    assert!(!path.exists());
+}
+
+#[test]
 fn file_round_trip_is_private_and_delete_removes_it() {
     // Bug: a saved CLI token can be readable by other users.
     let dir = tempfile::tempdir().unwrap();

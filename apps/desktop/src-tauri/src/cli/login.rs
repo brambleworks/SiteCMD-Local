@@ -238,6 +238,9 @@ async fn logout_with(
                 }
                 Ok(Removal::Removed | Removal::Missing) if revoked => signed_out.push(name),
                 Ok(Removal::Removed | Removal::Missing) => removed_without_revocation.push(name),
+                Err(error) if revoked => errors.push(format!(
+                    "{error}\nThe token was revoked. Run sitecmd logout again to remove the local copy."
+                )),
                 Err(error) => errors.push(error),
             }
         }

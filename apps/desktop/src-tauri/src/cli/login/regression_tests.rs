@@ -337,6 +337,67 @@ async fn logout_preserves_the_bearer_saved_while_revoking_an_older_one() {
     }
 }
 
+#[tokio::test]
+async fn logout_removes_the_keychain_bearer_without_a_configured_storage_directory() {
+    let double = ConnectDouble::serve(
+        vec![(String::new(), "204 No Content")],
+        None,
+        &["old-bearer"],
+    )
+    .await;
+    let store = Arc::new(CredentialStore::for_test(
+        &double.origin,
+        OriginSource::Command,
+        Some(keyring_core::mock::Store::new().unwrap()),
+        None,
+    ));
+    store.save(&stored("old-bearer"), &|_| {}).unwrap();
+
+    let result = logout_with(&double.origin, &store, &mut Vec::new()).await;
+
+    assert_eq!(
+        result.unwrap(),
+        "Signed out. The token is revoked and removed from your system's keychain."
+    );
+    assert!(store.read_stored().unwrap().is_none());
+    assert_eq!(double.captured.await.unwrap().len(), 1);
+    assert!(double.live.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn logout_reports_revocation_and_retry_when_the_credential_lock_fails() {
+    let double = ConnectDouble::serve(
+        vec![(String::new(), "204 No Content")],
+        None,
+        &["old-bearer"],
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(CredentialStore::for_test(
+        &double.origin,
+        OriginSource::Command,
+        None,
+        Some(dir.path().join("credentials.json")),
+    ));
+    store.save(&stored("old-bearer"), &|_| {}).unwrap();
+    let lock = dir.path().join("credentials.lock");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(lock).unwrap();
+
+    let error = logout_with(&double.origin, &store, &mut Vec::new())
+        .await
+        .unwrap_err();
+
+    assert!(double.live.lock().unwrap().is_empty());
+    assert!(store.read_stored().unwrap().is_some());
+    assert!(error.contains("The token was revoked"), "{error}");
+    assert!(
+        error.contains("Run sitecmd logout again to remove the local copy"),
+        "{error}"
+    );
+    assert_eq!(double.captured.await.unwrap().len(), 1);
+}
+
 #[test]
 fn login_audit_entry_is_written_before_return() {
     const CHILD: &str = "SITECMD_LOGIN_AUDIT_TEST_CHILD";
@@ -409,7 +470,11 @@ impl LoginStore for RefusesWithEarlier {
     ) -> Result<StoreLocation, String> {
         Err("could not save to the system credential store".into())
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        _: &StoreLocation,
+        _: &StoredToken,
+    ) -> Result<Removal, String> {
         panic!("earlier token must remain stored")
     }
 }

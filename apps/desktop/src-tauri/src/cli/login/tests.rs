@@ -167,7 +167,11 @@ impl LoginStore for RefusingStore {
     ) -> Result<StoreLocation, String> {
         Err("could not save to the system credential store".into())
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        _: &StoreLocation,
+        _: &StoredToken,
+    ) -> Result<Removal, String> {
         panic!("no saved token")
     }
 }

@@ -81,7 +81,9 @@ access, and the Web Scan vocabulary.
 - SQLite resolves scoped paths through the opened project directory after refusing network and
   device prefixes. Inspection opens the database and any adjacent WAL without following links,
   copies both into a private directory under one byte limit, and inspects the copy read-only.
-  It removes the copies when inspection ends. Regression tests live in `database_targets.rs`,
+  It checks the WAL generation before copying and after staging. It retries once if the WAL
+  changes generation or disappears, then skips inspection if the retry is unstable. It removes
+  the copies when inspection ends. Regression tests live in `database_targets.rs`,
   `database_snapshot/sqlite.rs`, and `engine_io_tests.rs`.
 - Path-kind probes resolve links through the opened project directory. The
   `path_classification_refuses_absolute_symlink_targets` test in `project_listing_tests.rs`

@@ -95,9 +95,7 @@ impl CredentialStore {
         location: &StoreLocation,
         expected: &StoredToken,
     ) -> Result<Removal, String> {
-        let _lock = self
-            .lock_file()?
-            .ok_or("private credential locking is unavailable")?;
+        let _lock = self.lock_file()?;
         match location {
             StoreLocation::Keyring => self.remove_matching_keyring_record(expected),
             StoreLocation::File(_) => self.remove_file_record(Some(expected)),
