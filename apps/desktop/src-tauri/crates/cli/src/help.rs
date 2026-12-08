@@ -136,12 +136,11 @@ Options:\n  \
   --token-env <NAME>      Read the CI token from this environment variable\n                          (default: SITECMD_CI_TOKEN)\n  \
   --deployment-id <ID>    The provider's own identity for this deployment\n  \
   --commit <SHA>          The commit this deployment carries\n  \
-  --ref <REF>             The ref it was deployed from\n  \
   --previous-sha <SHA>    The commit it replaced\n  \
-  --target <NAME>         The provider's deployment target\n  \
+  --target <NAME>         production, preview, staging, or development\n  \
   --deployed-at <TIME>    When the provider created the deployment\n  \
   --published             Explicitly assert this deployment reached production\n  \
-  --ordering-authority <ID>\n                          Override the automatically read publish namespace\n  \
+  --ordering-authority <ID>\n                          The site's github:<repository id>:<hash> publish authority\n  \
   --ordering-epoch <N>    Override the automatically read authority epoch\n  \
   --publish-sequence <N>  Ordinal allocated when publication succeeded\n  \
   --predecessor-deployment-id <ID>\n                          Exact deployment this publication replaced\n  \
@@ -175,12 +174,11 @@ Options:\n  \
   --token-env <NAME>      Read the CI token from this environment variable\n                          (default: SITECMD_CI_TOKEN)\n  \
   --deployment-id <ID>    The provider's own identity for this deployment\n  \
   --commit <SHA>          The commit this deployment carries\n  \
-  --ref <REF>             The ref it was deployed from\n  \
   --previous-sha <SHA>    The commit it replaced\n  \
-  --target <NAME>         The provider's deployment target\n  \
+  --target <NAME>         production, preview, staging, or development\n  \
   --deployed-at <TIME>    When the provider created the deployment\n  \
   --published             Explicitly assert this deployment reached production\n  \
-  --ordering-authority <ID>\n                          Override the automatically read publish namespace\n  \
+  --ordering-authority <ID>\n                          The site's github:<repository id>:<hash> publish authority\n  \
   --ordering-epoch <N>    Override the automatically read authority epoch\n  \
   --publish-sequence <N>  Ordinal allocated when publication succeeded\n  \
   --predecessor-deployment-id <ID>\n                          Exact deployment this publication replaced\n  \

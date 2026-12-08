@@ -44,7 +44,6 @@ fn facts() -> DeploymentFacts {
     DeploymentFacts {
         provider_deployment_id: "run-42".parse().expect("fixture identifier"),
         commit_sha: "c0ffee1".parse().expect("fixture identifier"),
-        git_ref: None,
         target: None,
         previous_sha: None,
         provider_created_at: None,
@@ -53,14 +52,15 @@ fn facts() -> DeploymentFacts {
     }
 }
 
+const ORDERING_AUTHORITY_ID: &str =
+    "github:1296269:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
 fn deployment_head(current: Option<&str>) -> CiDeploymentHead {
     CiDeploymentHead {
         current_deployment_id: current.map(str::to_string),
         submission_attestation: CiSubmissionAttestation::GithubOidc,
         ordering_authority: Some(ConnectedOrderingAuthority {
-            authority_id: "github:1296269:authority"
-                .parse()
-                .expect("fixture identifier"),
+            authority_id: ORDERING_AUTHORITY_ID.into(),
             current_deployment_id: current.map(str::to_string),
             epoch: 3,
             kind: "publish_attestation".parse().expect("fixture identifier"),
@@ -306,9 +306,7 @@ fn the_first_ci_publish_advances_the_authoritys_seeded_sequence() {
     assert_eq!(
         deployment.ordering,
         Some(PublishOrdering {
-            authority_id: "github:1296269:authority"
-                .parse()
-                .expect("fixture identifier"),
+            authority_id: ORDERING_AUTHORITY_ID.parse().expect("fixture identifier"),
             epoch: 3,
             kind: "publish_sequence".parse().expect("fixture identifier"),
             predecessor_deployment_id: None,
@@ -330,6 +328,21 @@ fn a_later_ci_publish_names_the_exact_current_deployment_as_predecessor() {
         Some("run-41")
     );
     assert_eq!(ordering.publish_sequence, None);
+}
+
+#[test]
+fn deployment_ordering_refuses_free_text_from_the_head() {
+    let mut head = deployment_head(None);
+    head.ordering_authority.as_mut().unwrap().authority_id = "jane@example.com".into();
+    let invalid_authority = apply_publish_ordering_from_head(&head, &mut facts());
+
+    let head = deployment_head(Some("run@example.com"));
+    let invalid_predecessor = apply_publish_ordering_from_head(&head, &mut facts());
+
+    assert_eq!(
+        [invalid_authority.is_err(), invalid_predecessor.is_err()],
+        [true, true]
+    );
 }
 
 #[test]

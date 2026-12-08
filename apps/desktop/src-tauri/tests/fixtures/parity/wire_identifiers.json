@@ -3,8 +3,11 @@
   "rules": {
     "authority_id": "Engine AuthorityId: 1 to 256 ASCII characters, alphanumeric or underscore first, then alphanumeric or _.:@/+-",
     "canonical_values": "Canonical wire values are preserved without Connect transforms: /caf%C3%A9 is the engine canonical resource for authored /café (canonicalizer v3).",
+    "deployment_id": "1 to 128 ASCII characters, alphanumeric or underscore first, then alphanumeric or _.:/+-",
+    "deployment_target": "Exactly production, preview, staging, or development",
     "git_ref": "Git check-ref-format with allow-onelevel, no shorthand expansion, no leading dash, and at most 256 UTF-16 code units",
     "manifest_digest": "Engine capability manifest document_digest: first 16 lowercase SHA-256 hex digits, exactly 16 characters",
+    "ordering_authority_id": "github: followed by 1 to 20 ASCII digits, a colon, and 64 lowercase hexadecimal digits",
     "route_path": "Canonical path with non-ASCII, ASCII controls, and space, double quote, #, <, >, ^, backtick, ?, {, } encoded as uppercase UTF-8 percent escapes; tabs and newlines removed, backslashes folded to slashes; no URL query or fragment, at most 2048 UTF-16 code units"
   },
   "sources": [
@@ -79,16 +82,20 @@
         "contains space",
         "\nsecret",
         "/first",
+        "run@example.com",
+        "github:owner/repo@42",
+        "release+canary@run/42",
         "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       ],
       "valid": [
         "dpl_7Gw5ZMBpQA8h9GF832KGp7nwbuh3",
         "66f17a5e4f42d900087d1234",
         "a7b8c9d0-1234-5678-90ab-123456789abc",
-        "github:owner/repo@42",
+        "github:owner/repo+42.1",
         "run-42",
-        "release+canary@run/42",
-        "123456789"
+        "12345",
+        "dpl_9xYz",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       ]
     },
     "deployment_target": {
@@ -96,17 +103,19 @@
         "",
         "a b",
         "/first",
+        "Production",
+        "deploy-preview",
+        "branch-deploy",
+        "qa@example.com",
+        "team/staging@2",
+        "prod+canary",
         "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       ],
       "valid": [
         "production",
         "preview",
-        "development",
-        "deploy-preview",
-        "branch-deploy",
         "staging",
-        "team/staging@2",
-        "prod+canary"
+        "development"
       ]
     },
     "digest": {
@@ -208,6 +217,26 @@
         "Owner/Repo",
         "owner/repo.name-1",
         "owner/repo_name"
+      ]
+    },
+    "ordering_authority_id": {
+      "invalid": [
+        "",
+        "jane@example.com",
+        "github:test:deploy",
+        "github::0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "github:123456789012345678901:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "github:１２３:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "github:123:123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "github:123:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0",
+        "github:123:0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
+        "github:123:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:extra",
+        "gitlab:123:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      ],
+      "valid": [
+        "github:1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "github:123:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "github:12345678901234567890:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
       ]
     },
     "route_path": {

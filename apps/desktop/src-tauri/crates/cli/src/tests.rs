@@ -196,26 +196,22 @@ fn scan_accepts_fail_on() {
 }
 
 #[test]
-fn i3_provider_flags_survive_the_deploy_and_submit_parsers() {
-    // I3: accepted provider refs and targets became empty wire values.
-    for (reference, target) in [
-        ("main", "deploy-preview"),
-        ("refs/pull/12/merge", "branch-deploy"),
-        ("refs/heads/renovate/@types-node-20.x", "staging"),
-    ] {
+fn deployment_ids_and_targets_survive_both_parsers() {
+    for target in ["production", "preview", "staging", "development"] {
         let flags = [
             "--deployment-id",
-            "github:owner/repo@42",
+            "github:owner/repo+42",
             "--commit",
             "c0ffee1",
-            "--ref",
-            reference,
             "--target",
             target,
         ];
         let deploy =
             parse_deploy_args(flags.into_iter().map(str::to_string)).expect("provider flags");
-        assert_eq!(deploy.deployment.git_ref.as_deref(), Some(reference));
+        assert_eq!(
+            deploy.deployment.provider_deployment_id.as_str(),
+            "github:owner/repo+42"
+        );
         assert_eq!(deploy.deployment.target.as_deref(), Some(target));
         let submit = parse_connected_args(
             ["--submit", "--connection-export", "site.sitecmd"]
@@ -226,9 +222,9 @@ fn i3_provider_flags_survive_the_deploy_and_submit_parsers() {
         .expect("provider submit flags");
         assert_eq!(
             submit.deployment.provider_deployment_id.as_str(),
-            "github:owner/repo@42"
+            "github:owner/repo+42"
         );
-        assert_eq!(submit.deployment.git_ref.as_deref(), Some(reference));
+        assert_eq!(submit.deployment.target.as_deref(), Some(target));
     }
 }
 
@@ -245,24 +241,6 @@ fn i4_uppercase_sha_reports_case_instead_of_lost_length() {
         error,
         "--commit must be lowercase; the service matches deployment SHAs exactly"
     );
-}
-
-#[test]
-fn i4_oversized_ref_reports_length_instead_of_empty_input() {
-    // I4: the oversized ref assertion passed on an unrelated empty-value error.
-    let error = parse_deploy_args(
-        [
-            "--deployment-id".into(),
-            "run-42".into(),
-            "--commit".into(),
-            "c0ffee1".into(),
-            "--ref".into(),
-            "r".repeat(257),
-        ]
-        .into_iter(),
-    )
-    .expect_err("length error");
-    assert_eq!(error, "--ref must be at most 256 characters");
 }
 
 #[test]

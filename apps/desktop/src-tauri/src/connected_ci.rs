@@ -4,7 +4,8 @@
 //! service assigns provenance and applies presence only; retries use idempotency.
 
 use sitecmd_protocol::sync::wire::{
-    AuthorityId, CommitSha, DeploymentTarget, GitRef, Identifier, OrderingKind, Timestamp,
+    CommitSha, DeploymentId, DeploymentTarget, Identifier, OrderingAuthorityId, OrderingKind,
+    Timestamp,
 };
 
 use serde::{Deserialize, Serialize};
@@ -88,20 +89,18 @@ struct GitHubActionsOidcResponse {
 pub struct PublishOrdering {
     /// Closed wire vocabulary validated before submission.
     pub kind: OrderingKind,
-    pub authority_id: AuthorityId,
+    pub authority_id: OrderingAuthorityId,
     pub epoch: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub publish_sequence: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub predecessor_deployment_id: Option<Identifier>,
+    pub predecessor_deployment_id: Option<DeploymentId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeploymentFacts {
-    pub provider_deployment_id: Identifier,
+    pub provider_deployment_id: DeploymentId,
     pub commit_sha: CommitSha,
-    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
-    pub git_ref: Option<GitRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<DeploymentTarget>,
     #[serde(skip_serializing_if = "Option::is_none")]

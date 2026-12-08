@@ -248,7 +248,6 @@ fn collect_connected_outputs(root: &Path, outputs: &mut Vec<(String, String)>) {
             &DeploymentFacts {
                 provider_deployment_id: "run_canary".parse().unwrap(),
                 commit_sha: "a".repeat(40).parse().unwrap(),
-                git_ref: None,
                 target: None,
                 previous_sha: None,
                 provider_created_at: None,

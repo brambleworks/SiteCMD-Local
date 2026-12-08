@@ -16,11 +16,11 @@ const trusted = new Map([
   ],
   [
     `${BASE}crates/protocol/src/sync/wire.rs`,
-    "d6daa05386e5401ff4e9f239ebf003ef726627a6dbab05a151ac515f6b8bcec0",
+    "962466080f008573d06b8de5838c3e2c732f54d3ca46d4704e3153cd8138e25e",
   ],
   [
     `${BASE}crates/protocol/src/sync/wire_grammar.rs`,
-    "995a0f9799e29458cb66672b7f5cd7b94ace8b79278a88d9c3624f0b09fb23b6",
+    "513452d27f2301d72c5568e286f0980a7dcd4e927b266f1694c20c6da0f02c2e",
   ],
   [
     `${BASE}crates/protocol/src/manifest.rs`,

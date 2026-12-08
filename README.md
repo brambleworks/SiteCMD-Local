@@ -115,6 +115,11 @@ which findings are new against the site's baseline, and only those: a repository
 that has carried a finding for a year doesn't start failing because someone
 touched an unrelated file. Both need a site connected to the connected service.
 
+For `sitecmd deploy` and `sitecmd connected --submit`, identify the deployment
+with the provider-issued `--deployment-id` and the source revision with its
+`--commit` SHA. Set `--target` to `production`, `preview`, `staging`, or
+`development` when the pipeline has a deployment target.
+
 ## Where your data lives
 
 Source-processing code in this repository runs on the execution host: your

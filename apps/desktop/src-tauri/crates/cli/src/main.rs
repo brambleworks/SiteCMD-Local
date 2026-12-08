@@ -267,7 +267,6 @@ fn take_deployment_flag(
     match token {
         "--deployment-id" => facts.provider_deployment_id = next_value(args, "--deployment-id")?,
         "--commit" => facts.commit_sha = next_value(args, "--commit")?,
-        "--ref" => facts.git_ref = Some(next_value(args, "--ref")?),
         "--previous-sha" => facts.previous_sha = Some(next_value(args, "--previous-sha")?),
         "--target" => facts.target = Some(next_value(args, "--target")?),
         "--deployed-at" => facts.provider_created_at = Some(next_value(args, "--deployed-at")?),

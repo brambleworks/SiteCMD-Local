@@ -1,6 +1,7 @@
 //! Connected CI wire-contract tests.
 
 use super::*;
+use crate::deployment_input::{DeploymentInput, PublishOrderingInput};
 use serde_json::Value;
 
 use sitecmd_protocol::coverage::ScanCoverageKind;
@@ -57,7 +58,6 @@ fn facts() -> DeploymentFacts {
     DeploymentFacts {
         provider_deployment_id: "run-42".parse().expect("fixture identifier"),
         commit_sha: "c0ffee1".parse().expect("fixture identifier"),
-        git_ref: None,
         target: None,
         previous_sha: None,
         provider_created_at: None,
@@ -311,7 +311,6 @@ fn deployment_facts_omit_what_the_caller_did_not_state() {
     assert_eq!(members, ["commit_sha", "provider_deployment_id"]);
 
     let full = serde_json::to_value(DeploymentFacts {
-        git_ref: Some("refs/heads/main".parse().expect("fixture identifier")),
         target: Some("production".parse().expect("fixture identifier")),
         previous_sha: Some("beef123".parse().expect("fixture identifier")),
         provider_created_at: Some(
@@ -322,10 +321,125 @@ fn deployment_facts_omit_what_the_caller_did_not_state() {
         ..facts()
     })
     .expect("encode");
-    // Deployment refs are constrained identifiers, and targets use a closed vocabulary.
-    assert_eq!(full["ref"], "refs/heads/main");
     assert_eq!(full["target"], "production");
     assert_eq!(full["provider_created_at"], "2026-08-09T00:00:00.000Z");
+}
+
+#[test]
+fn deployment_facts_never_serialize_a_ref() {
+    let facts: DeploymentFacts = serde_json::from_value(serde_json::json!({
+        "provider_deployment_id": "run-42",
+        "commit_sha": "c0ffee1",
+        "ref": "refs/heads/support/customer@example.com"
+    }))
+    .unwrap();
+    let body = serde_json::to_value(facts).unwrap();
+    assert!(body.get("ref").is_none(), "{body}");
+}
+
+fn deployment_input() -> DeploymentInput {
+    DeploymentInput {
+        provider_deployment_id: "run-42".into(),
+        commit_sha: "c0ffee1".into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn target_accepts_only_the_four_environments() {
+    let parse_target = |target: &str| {
+        DeploymentInput {
+            target: Some(target.into()),
+            ..deployment_input()
+        }
+        .finish()
+    };
+    for target in ["production", "preview", "staging", "development"] {
+        assert_eq!(
+            parse_target(target).unwrap().target.as_deref(),
+            Some(target)
+        );
+    }
+    for target in [
+        "Production",
+        "deploy-preview",
+        "branch-deploy",
+        "qa@example.com",
+        "",
+    ] {
+        assert_eq!(
+            parse_target(target).unwrap_err(),
+            "--target must be one of production, preview, staging, or development"
+        );
+    }
+}
+
+#[test]
+fn deployment_id_refuses_an_at_sign() {
+    let parse_ids = |id: &str, predecessor: &str| {
+        DeploymentInput {
+            provider_deployment_id: id.into(),
+            published: true,
+            ordering: Some(PublishOrderingInput {
+                authority_id: format!("github:123:{}", "a".repeat(64)),
+                epoch: 1,
+                predecessor_deployment_id: Some(predecessor.into()),
+                ..Default::default()
+            }),
+            ..deployment_input()
+        }
+        .finish()
+    };
+    let facts = parse_ids("12345", "dpl_9xYz").unwrap();
+    assert_eq!(facts.provider_deployment_id.as_str(), "12345");
+    assert_eq!(
+        facts.ordering.unwrap().predecessor_deployment_id.as_deref(),
+        Some("dpl_9xYz")
+    );
+    let errors = [
+        parse_ids("run@example.com", "dpl_9xYz").err(),
+        parse_ids("12345", "run@example.com").err(),
+    ];
+    assert_eq!(
+        errors.each_ref().map(|error| error.as_deref()),
+        [
+            Some("--deployment-id must be 1 to 128 ASCII characters starting with a letter, digit, or underscore, using only letters, digits, and _ . : / + -"),
+            Some("--predecessor-deployment-id must be 1 to 128 ASCII characters starting with a letter, digit, or underscore, using only letters, digits, and _ . : / + -"),
+        ]
+    );
+}
+
+#[test]
+fn ordering_authority_must_be_a_github_authority() {
+    let parse_authority = |authority_id: &str| {
+        DeploymentInput {
+            published: true,
+            ordering: Some(PublishOrderingInput {
+                authority_id: authority_id.into(),
+                epoch: 1,
+                publish_sequence: Some(1),
+                ..Default::default()
+            }),
+            ..deployment_input()
+        }
+        .finish()
+    };
+    let authority = format!("github:123:{}", "a".repeat(64));
+    assert_eq!(
+        parse_authority(&authority)
+            .unwrap()
+            .ordering
+            .unwrap()
+            .authority_id
+            .as_str(),
+        authority
+    );
+    for value in ["jane@example.com", "github:test:deploy", ""] {
+        assert_eq!(
+            parse_authority(value).unwrap_err(),
+            "--ordering-authority must be the github:<repository id>:<hash> authority SiteCMD named for this site"
+        );
+    }
 }
 
 #[test]
@@ -342,14 +456,6 @@ fn deployment_facts_are_refused_here_with_the_flag_that_names_them() {
         parse_flag::<CommitSha>("--commit", "C0FFEE1").unwrap_err(),
         "--commit must be lowercase; the service matches deployment SHAs exactly"
     );
-    assert_eq!(
-        parse_flag::<GitRef>("--ref", &"r".repeat(257)).unwrap_err(),
-        "--ref must be at most 256 characters"
-    );
-    assert_eq!(
-        parse_flag::<DeploymentTarget>("--target", "").unwrap_err(),
-        "--target was given with an empty value; omit it instead"
-    );
     let error = DeploymentFacts {
         published: true,
         ..facts()
@@ -362,9 +468,10 @@ fn deployment_facts_are_refused_here_with_the_flag_that_names_them() {
         published: true,
         ordering: Some(PublishOrdering {
             kind: "publish_sequence".parse().expect("fixture identifier"),
-            authority_id: "github:octo/app:deploy"
-                .parse()
-                .expect("fixture identifier"),
+            authority_id:
+                "github:123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    .parse()
+                    .expect("fixture identifier"),
             epoch: 2,
             publish_sequence: Some(17),
             predecessor_deployment_id: None,
@@ -383,7 +490,7 @@ fn both_doors_report_creation_though_they_place_it_differently() {
     let deployment: DeploymentReceipt = serde_json::from_str(
         r#"{"created": true, "deployment": {"provider": "ci",
             "provider_deployment_id": "run-42", "commit_sha": "c0ffee1",
-            "ref": null, "previous_sha": null, "target": null,
+            "previous_sha": null, "target": null,
             "ordering": "unknown", "provider_created_at": null,
             "received_at": "2026-08-10T00:00:00.000Z"}}"#,
     )

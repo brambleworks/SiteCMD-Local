@@ -28,3 +28,50 @@ fn connected_rejects_the_database_option() {
     let stderr = String::from_utf8(result.stderr).unwrap();
     assert!(stderr.contains("Unknown option: --db"), "{stderr}");
 }
+
+fn assert_ref_is_unknown(args: &[&str]) {
+    let result = Command::new(cli_binary())
+        .args(args)
+        .args(["--deployment-id", "run-42", "--commit", "c0ffee1"])
+        .env_remove("SITECMD_CI_TOKEN")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(stderr.contains("Unknown option: --ref"), "{stderr}");
+}
+
+#[test]
+fn deploy_refuses_the_ref_flag() {
+    assert_ref_is_unknown(&["deploy", "--ref", "main", "--site", "site_42"]);
+}
+
+#[test]
+fn connected_submit_refuses_the_ref_flag() {
+    assert_ref_is_unknown(&[
+        "connected",
+        "--submit",
+        "--dry-run",
+        "--ref",
+        "main",
+        "--connection-export",
+        "site.sitecmd",
+    ]);
+}
+
+#[test]
+fn deployment_help_lists_environments_without_a_ref_flag() {
+    for command in ["deploy", "connected"] {
+        let result = Command::new(cli_binary())
+            .args([command, "--help"])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert!(!stderr.contains("--ref "), "{stderr}");
+        assert!(
+            stderr.contains("production, preview, staging, or development"),
+            "{stderr}"
+        );
+    }
+}

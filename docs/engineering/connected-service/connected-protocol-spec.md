@@ -3537,13 +3537,20 @@ respectively; the desktop does not send them to Connect.
 A deployment record is keyed
 `(site_id, provider, provider_deployment_id)` and stores the
 pipeline's deployment facts: target, provider creation time, commit SHA
-and ref, previous SHA when the submitter supplies it, and receipt time.
+as the source revision, previous SHA when the submitter supplies it, and
+receipt time.
 Rebuilds and rollbacks are ordinary records: the same SHA deployed twice
 is two records, because each publication has its own deployment identity.
 Records are created by `POST /v1/hooks/{site}/deploy`, by
 `POST /v1/sites/{site}/deployments`, or embedded in a CI submission. All
 three use the `ci` namespace in the `provider` field and converge on the
 same identity key.
+
+When supplied, `target` is exactly one of `production`, `preview`,
+`staging`, or `development`. Both `provider_deployment_id` and
+`predecessor_deployment_id` are 1 to 128 ASCII bytes. The first character
+is a letter, digit, or underscore. The remaining characters are letters,
+digits, or one of `_ . : / + -`.
 
 Redelivery for a known deployment identity with matching facts succeeds.
 When neither deployment facts nor the head changes, the CI deployments
@@ -3554,7 +3561,7 @@ a new event id follows create-or-match.
 Optional facts omitted by one delivery can be supplied by another and
 enrich the record. Every accepted record stores `immutable_facts_hash`,
 SHA-256 over its complete known canonical fact set: provider, provider
-deployment id, commit SHA, ref, previous SHA, target, and provider creation
+deployment id, commit SHA, previous SHA, target, and provider creation
 time, including explicit nulls. Enrichment updates the hash under
 compare-and-swap. A disagreement about a mutually stated immutable fact,
 a conflicting ordering upgrade, or a causal ordering position claimed by
@@ -3599,8 +3606,11 @@ the strongest fact it carries as `ordering`:
 namespaces have independent watermarks and cannot share the head.
 The authority is a concrete identity:
 `{ "kind": "publish_attestation", "authority_id": "…", "epoch": n }`,
-where `authority_id` pins one attestation namespace and `epoch` increments
-on every transition. Exactly one authority is active per environment,
+where `authority_id` pins one attestation namespace. Its format is
+`github:<repository id>:<hash>`, with 1 to 20 ASCII digits for the
+repository ID and exactly 64 lowercase hexadecimal digits for the
+SHA-256 hash. The `epoch` increments on every transition.
+Exactly one authority is active per environment,
 stored as environment state independent of the deployment head, because a
 site may select its authority before its first deployment ever happens.
 The transition is its own operation,
@@ -3692,14 +3702,14 @@ deployment as if it were current.
 Deployment records share the 90-day event retention, with one deliberate
 exception: the **current deployment head** - the **complete current
 deployment record**, enumerated: provider, provider deployment id,
-target, commit SHA, ref, `previous_sha`, provider creation time,
+target, commit SHA, `previous_sha`, provider creation time,
 receipt time, its ordering fact, and the immutable-facts hash; plus the
 publish-attestation watermarks (publish ordinal and predecessor chain
 head), the active ordering
 authority `{ kind, authority_id, epoch }`, and the applied-snapshot
 markers - is durable site state, retained for the life of the connected
 site. The immutable fields are provider, provider deployment id,
-target, commit SHA, ref, `previous_sha`, and provider creation time;
+target, commit SHA, `previous_sha`, and provider creation time;
 `immutable_facts_hash` is SHA-256 over exactly those fields in the
 repository's canonical serialization (sorted keys, the catalog packer's
 convention; exact spelling in the OpenAPI document). Ordering facts,
