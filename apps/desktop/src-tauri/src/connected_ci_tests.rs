@@ -1,8 +1,11 @@
 //! Connected CI wire-contract tests.
 
 use super::*;
-use crate::connected_service::test_double::{read_request, respond_during};
+use crate::connected_service::test_double::{
+    read_request, respond_during, respond_during_with_headers,
+};
 use crate::connected_service::{GatePolicy, GateRequest};
+use crate::constants::HTTP_CLIENT_TIMEOUT;
 use crate::deployment_input::{DeploymentInput, PublishOrderingInput};
 use serde_json::Value;
 
@@ -127,6 +130,36 @@ async fn transient_failures_are_retried_with_the_same_idempotency_key() {
 }
 
 #[tokio::test]
+async fn a_submission_retry_waits_out_request_in_progress() {
+    let body = ci_submission_body(SITE_ID, &snapshot(), &facts()).unwrap();
+    let in_progress = r#"{"code":"request_in_progress"}"#;
+    let responses = vec![
+        (String::new(), "bad", &[][..]),
+        (in_progress.into(), "409 Conflict", &["Retry-After: 5"][..]),
+        (
+            in_progress.into(),
+            "409 Conflict",
+            &["Retry-After: 600"][..],
+        ),
+        (CI_ACCEPTED.into(), "200 OK", &[][..]),
+    ];
+    let delays = RefCell::new(Vec::new());
+    let (result, requests) = respond_during_with_headers(responses, async |origin| {
+        test_client(&origin)
+            .submit_ci_evidence(SITE_ID, &body, None, |delay| {
+                delays.borrow_mut().push(delay.as_secs());
+                Box::pin(async {})
+            })
+            .await
+    })
+    .await;
+
+    assert_eq!(result.unwrap().event_sequence, Some(1));
+    assert_eq!(*delays.borrow(), [2, 5, 30]);
+    assert_eq!(requests.len(), 4);
+}
+
+#[tokio::test]
 async fn refusals_are_not_retried() {
     let body = ci_submission_body(SITE_ID, &snapshot(), &facts()).unwrap();
     for (code, status) in [
@@ -197,7 +230,8 @@ async fn slow_response(
         let (mut stream, _) = listener.accept().await.unwrap();
         read_request(&mut stream).await;
         tokio::time::pause();
-        tokio::time::sleep(Duration::from_secs(31)).await;
+        let delay = HTTP_CLIENT_TIMEOUT.max(API_TIMEOUT_SHORT) + Duration::from_secs(1);
+        tokio::time::sleep(delay).await;
         tokio::time::resume();
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

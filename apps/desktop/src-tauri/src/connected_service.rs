@@ -60,7 +60,12 @@ pub struct ConnectedServiceError {
 
 impl ConnectedServiceError {
     pub(crate) fn is_transient(&self) -> bool {
-        matches!(self.status, 0 | 429 | 500..=599)
+        matches!(
+            (self.status, self.code.as_str()),
+            (0, "transport_failed" | "response_failed")
+                | (409, "request_in_progress")
+                | (429 | 500..=599, _)
+        )
     }
 
     pub(crate) fn retry_delay(&self, fallback: Duration) -> Duration {

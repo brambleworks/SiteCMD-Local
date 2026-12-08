@@ -393,8 +393,7 @@ async fn hosted_wait_keeps_polling_through_a_transport_error() {
 }
 
 #[tokio::test]
-async fn poll_honors_retry_after() {
-    // Bug: Polling ignores either form of Retry-After or polls sooner than five seconds.
+async fn hosted_wait_honors_and_caps_retry_after() {
     let dir = tempfile::tempdir().unwrap();
     let mut answers = vec![
         site_page(),
@@ -414,6 +413,11 @@ async fn poll_honors_retry_after() {
             "503 Service Unavailable",
             &["Retry-After: 1"][..],
         ),
+        (
+            json!({"code": "rate_limited"}).to_string(),
+            "429 Too Many Requests",
+            &["Retry-After: 600"][..],
+        ),
         ok(applied()),
     ];
     answers.extend(report_pages(FINISHED, json!([])));
@@ -423,23 +427,21 @@ async fn poll_honors_retry_after() {
         run_test(&client(&origin), &args(), Some(dir.path()), &clock).await,
         Ok(0)
     );
-    assert_eq!(*clock.sleeps.borrow(), [5, 20, 13, 5]);
-    assert_eq!(requests.await.unwrap().len(), 9);
+    assert_eq!(*clock.sleeps.borrow(), [5, 20, 13, 5, 30]);
+    assert_eq!(requests.await.unwrap().len(), 10);
 }
 
 #[tokio::test]
 async fn gives_up_after_twenty_minutes_without_an_unknown_dashboard_link() {
     // Bug: Retry-After extends the wait past 20 minutes or loses the scan link.
-    let (origin, requests) = respond_in_sequence_with_headers(vec![
-        site_page(),
-        started(),
-        (
-            json!({"code": "rate_limited"}).to_string(),
-            "429 Too Many Requests",
-            &["Retry-After: 7200"][..],
-        ),
-    ])
-    .await;
+    let mut answers = vec![site_page(), started()];
+    let rate_limited = (
+        json!({"code": "rate_limited"}).to_string(),
+        "429 Too Many Requests",
+        &["Retry-After: 7200"][..],
+    );
+    answers.extend(std::iter::repeat_n(rate_limited, 40));
+    let (origin, requests) = respond_in_sequence_with_headers(answers).await;
     let clock = FakeClock::default();
     let error = run_test(&client(&origin), &args(), None, &clock)
         .await
@@ -448,7 +450,7 @@ async fn gives_up_after_twenty_minutes_without_an_unknown_dashboard_link() {
     assert_eq!(HostedError::EXIT_CODE, 2);
     assert_eq!(error.to_string(), TIMEOUT);
     assert_eq!(clock.elapsed.get().as_secs(), 1200);
-    assert_eq!(requests.await.unwrap().len(), 3);
+    assert_eq!(requests.await.unwrap().len(), 42);
 }
 
 #[test]

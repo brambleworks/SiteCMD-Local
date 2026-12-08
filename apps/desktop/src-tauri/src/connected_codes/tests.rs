@@ -114,6 +114,25 @@ async fn approval_wait_survives_a_failed_poll() {
 }
 
 #[tokio::test]
+async fn local_refusals_are_not_retried() {
+    let mut malformed = fixture("slow-down");
+    malformed["body"]
+        .as_object_mut()
+        .unwrap()
+        .remove("interval");
+    let (client, captured) = server_wires(vec![malformed]).await;
+
+    let error = wait_for_approval(&client, &authorization(), |_| {
+        panic!("a malformed slow_down must not schedule another poll");
+    })
+    .await
+    .unwrap_err();
+
+    assert_eq!(error, "code approval failed (malformed_response)");
+    assert_eq!(captured.await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn polling_obeys_pending_and_slow_down_intervals() {
     // Bug: the CLI can poll faster than Connect permits after slow_down.
     let (client, captured) = server(&["pending", "slow-down", "pending", "login"]).await;

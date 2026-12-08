@@ -4896,14 +4896,15 @@ secrets and ends its connection token. The CLI prints the written-secrets
 confirmation and exits 0 for either boolean. When `provisioned` is false it
 also prints "SiteCMD could not write SITECMD_CI_TOKEN yet. It tries again on its
 own." It does not request a new approval or rotate otherwise valid keys.
-A `503 unavailable` report is retryable within this invocation: at most three
-attempts, waiting the `Retry-After` delay when supplied or one second otherwise.
-A delay above 30 seconds stops rather than imposing an unbounded wait. The
-report body and its actual revoke result are unchanged across retries.
+Within this invocation the report is retryable on a transport or response-read
+failure, `409 request_in_progress`, `429`, or `5xx`. The CLI makes at most four
+attempts. It waits the `Retry-After` delay when supplied, capped at 30 seconds.
+The fallback delays for the three retries are 2, 4, and 8 seconds. Connect
+accepts one report per connection, so retries are safe. The report body and
+its actual revoke result are unchanged across retries.
 Provisioned-door refusals use the same six-code detail allowlist and suspension
 instruction as the secrets-token door. Everything else, including unauthorized
-and exhausted unavailable retries, uses the connection recovery sentence. A transport failure is not automatically
-retried because its delivery may already have committed.
+and exhausted retries, uses the connection recovery sentence.
 The final success line follows the report's `workflow_state`: `installed`
 confirms the workflow is in place, `setup_pr_closed` explains that fixes await
 its workflow, and `setup_pending`, `setup_pr_open` or an unknown state use the

@@ -277,8 +277,8 @@ impl Clock for SystemClock {
     }
 }
 
-async fn pause(clock: &impl Clock, deadline: Instant, retry_after: Option<u64>) -> bool {
-    let delay = HOSTED_SCAN_POLL_INTERVAL.max(Duration::from_secs(retry_after.unwrap_or(0)));
+async fn pause(clock: &impl Clock, deadline: Instant, delay: Duration) -> bool {
+    let delay = HOSTED_SCAN_POLL_INTERVAL.max(delay);
     clock
         .sleep(delay.min(deadline.saturating_duration_since(clock.now())))
         .await;
@@ -307,7 +307,13 @@ async fn start(
             match result {
                 Ok(id) => return Ok(id),
                 Err(error) if error.status == 409 && error.code == "request_in_progress" => {
-                    if !pause(clock, deadline, error.retry_after).await {
+                    if !pause(
+                        clock,
+                        deadline,
+                        error.retry_delay(HOSTED_SCAN_POLL_INTERVAL),
+                    )
+                    .await
+                    {
                         return Err(timeout());
                     }
                 }
@@ -347,10 +353,10 @@ async fn wait(
         dashboard_url: dashboard_url(&client.origin(), site_id, scan_id),
     };
     tokio::time::timeout_at(deadline, async {
-        let mut retry_after = None;
+        let mut delay = HOSTED_SCAN_POLL_INTERVAL;
         let mut state = ScanState::Waiting;
         eprintln!("{QUEUED}");
-        while pause(clock, deadline, retry_after).await {
+        while pause(clock, deadline, delay).await {
             let result = client::poll(client, site_id, scan_id, || clock.wall_time()).await;
             if clock.now() >= deadline {
                 break;
@@ -359,12 +365,12 @@ async fn wait(
                 Ok(scan) if scan.id == *scan_id => scan,
                 Ok(_) => return Err(HostedError::RequestFailed),
                 Err(error) if error.is_transient() => {
-                    retry_after = error.retry_after;
+                    delay = error.retry_delay(HOSTED_SCAN_POLL_INTERVAL);
                     continue;
                 }
                 Err(error) => return Err(error.into()),
             };
-            retry_after = None;
+            delay = HOSTED_SCAN_POLL_INTERVAL;
             if scan.state != state {
                 state = scan.state;
                 let message = match state {
