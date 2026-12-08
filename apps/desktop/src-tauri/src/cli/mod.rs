@@ -42,6 +42,13 @@ use crate::connected_service::{
 
 pub use audit_suppressions::CodeScanConfig;
 
+/// Restore the Unix default SIGPIPE action before the binary writes output.
+#[cfg(unix)]
+pub fn restore_default_sigpipe() {
+    // SAFETY: SIG_DFL is a valid disposition for SIGPIPE.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+}
+
 /// Why a command that reaches Connect stopped before its answer.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ConnectStop {

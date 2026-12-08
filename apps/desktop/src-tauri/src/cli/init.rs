@@ -236,10 +236,13 @@ fn print_summary(url: &str, name: &str, framework: Option<&str>, sitecmd_dir: &s
 fn read_line() -> Result<String, String> {
     let stdin = std::io::stdin();
     let mut line = String::new();
-    stdin
+    let bytes_read = stdin
         .lock()
         .read_line(&mut line)
         .map_err(|e| format!("failed to read input: {}", e))?;
+    if bytes_read == 0 {
+        return Err("No URL given. Run sitecmd init <url> --yes.".to_string());
+    }
     Ok(line.trim().to_string())
 }
 

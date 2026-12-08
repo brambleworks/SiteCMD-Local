@@ -6,7 +6,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 
 ## Code map
 
-- `mod.rs`: reading and writing the project's .sitecmd/config.json, and `ConnectStop`, which turns a Connect refusal into a command result.
+- `mod.rs`: project .sitecmd/config.json reads and writes, Unix `SIGPIPE` setup for the binary,
+  and `ConnectStop`, which turns a Connect refusal into a command result.
 - `scan.rs`, `lane.rs`, `local_redirects.rs`: `sitecmd scan`. `lane.rs` picks the local or hosted
   lane and confines local fetches to loopback.
 - `hosted/`: the account, request, polling, and report flow for public sites on the hosted scanner.
@@ -37,6 +38,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 
 ## How it works
 
+- **Init.** The URL prompt returns a usage error at end of input and directs the caller to
+  `sitecmd init <url> --yes`.
 - **Scan.** `lane::Target::resolve` resolves the URL. A local-development origin whose addresses
   are all loopback takes the local lane: the page is fetched through the loopback client and the
   engine module evaluates it. Anything else takes the hosted lane, which needs a signed-in token

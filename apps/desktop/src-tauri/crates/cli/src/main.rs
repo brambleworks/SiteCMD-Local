@@ -497,11 +497,23 @@ fn report_preview(outcome: Result<String, String>) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    sitecmd_runtime::cli::restore_default_sigpipe();
+
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
         .target(env_logger::Target::Stderr)
         .init();
 
-    let mut argv = std::env::args().skip(1).peekable();
+    let Ok(args) = std::env::args_os()
+        .skip(1)
+        .map(std::ffi::OsString::into_string)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return report(Err(
+            "Command-line arguments must be valid Unicode.".to_string()
+        ));
+    };
+    let mut argv = args.into_iter();
 
     // No arguments → print help
     let Some(first) = argv.next() else {

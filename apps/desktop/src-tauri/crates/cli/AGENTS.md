@@ -30,8 +30,10 @@ behavior lives in the runtime; see `../../src/cli/AGENTS.md`.
 
 ## How it works
 
-1. `main` reads `std::env::args`, initializes `env_logger` on stderr at `warn` by default, and
-   matches the first argument.
+1. On Unix, `main` restores the default `SIGPIPE` action before any output so a closed pipe
+   terminates the binary without a panic. It initializes `env_logger` on stderr at `warn` by
+   default, reads `std::env::args_os`, rejects non-Unicode arguments with exit 2, and matches the
+   first argument.
 2. The parser for that command builds the runtime's argument struct, such as
    `sitecmd_runtime::cli::scan::ScanArgs`. `--help` and `-h` print help and exit 0.
 3. Asynchronous commands run on one Tokio runtime from `build_runtime` in `src/main.rs`.
