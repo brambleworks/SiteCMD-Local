@@ -1,12 +1,13 @@
 //! Shared pooled HTTP clients, including a narrowly scoped localhost variant.
 
-use hyper_util::client::proxy::matcher::{Intercept, Matcher};
+use hyper_util::client::proxy::matcher::Intercept;
 use reqwest::{Client, ClientBuilder, Proxy};
 use std::fmt;
 use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 mod loopback_tls;
+mod system_proxy;
 
 const REDIRECT_LIMIT: usize = 10;
 
@@ -219,15 +220,18 @@ fn credentialed_builder() -> ClientBuilder {
         .user_agent(crate::constants::USER_AGENT.as_str())
 }
 
-/// Non-redirecting client with strict DNS policy for GitHub requests.
-pub fn credentialed_service_client() -> &'static Client {
-    static CLIENT: LazyLock<Client> = LazyLock::new(|| {
-        credentialed_builder()
-            .dns_resolver(crate::dns_cache::external_callback_resolver())
-            .build()
-            .expect("Failed to build credentialed service HTTP client")
-    });
-    &CLIENT
+fn direct_credentialed_client() -> Result<&'static Client, CredentialedTransportError> {
+    static DIRECT: OnceLock<reqwest::Result<Client>> = OnceLock::new();
+    DIRECT
+        .get_or_init(|| {
+            credentialed_builder()
+                .https_only(true)
+                .no_proxy()
+                .dns_resolver(crate::dns_cache::external_callback_resolver())
+                .build()
+        })
+        .as_ref()
+        .map_err(|_| CredentialedTransportError::ClientUnavailable)
 }
 
 pub(crate) fn credentialed_loopback_client() -> &'static Client {
@@ -241,56 +245,84 @@ pub(crate) fn credentialed_loopback_client() -> &'static Client {
     &CLIENT
 }
 
-pub(crate) struct ConnectedTransport {
+pub(crate) struct CredentialedTransport {
     pub(crate) client: &'static Client,
-    pub(crate) via_proxy: bool,
+    via_proxy: bool,
 }
 
-pub(crate) fn connected_transport_for_url(
+impl CredentialedTransport {
+    pub(crate) async fn validate_url(
+        &self,
+        url: &url::Url,
+        policy: crate::network_policy::UrlPolicy,
+    ) -> Result<(), String> {
+        crate::network_policy::validate_credentialed_url(url, policy, self.via_proxy).await
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CredentialedTransportError {
+    InvalidProxy(&'static str),
+    ClientUnavailable,
+}
+
+impl CredentialedTransportError {
+    pub(crate) fn message(self, unavailable: &str) -> String {
+        match self {
+            Self::InvalidProxy(source) => {
+                format!("Invalid proxy configuration in {source}. Use an HTTP or HTTPS proxy URL.")
+            }
+            Self::ClientUnavailable => unavailable.to_owned(),
+        }
+    }
+}
+
+pub(crate) fn credentialed_transport_for_url(
     url: &url::Url,
-) -> Result<ConnectedTransport, &'static reqwest::Error> {
+) -> Result<CredentialedTransport, CredentialedTransportError> {
     if crate::core::localhost::is_strict_localhost(url) {
-        return Ok(ConnectedTransport {
+        return Ok(CredentialedTransport {
             client: credentialed_loopback_client(),
             via_proxy: false,
         });
     }
 
-    // Use the system matcher reqwest delegates to for both routing and DNS policy.
-    static SYSTEM_PROXY: LazyLock<Matcher> = LazyLock::new(Matcher::from_system);
-    static DIRECT: OnceLock<reqwest::Result<Client>> = OnceLock::new();
-    static PROXIED: OnceLock<reqwest::Result<Client>> = OnceLock::new();
+    static SYSTEM_PROXY: LazyLock<system_proxy::SystemProxy> =
+        LazyLock::new(system_proxy::SystemProxy::new);
+    static PROXIED: OnceLock<Result<Client, CredentialedTransportError>> = OnceLock::new();
 
-    let proxy = url
-        .as_str()
-        .parse()
-        .ok()
-        .and_then(|uri| SYSTEM_PROXY.intercept(&uri));
-    let (client, via_proxy) = match proxy {
-        Some(proxy) => (PROXIED.get_or_init(|| build_proxied_client(&proxy)), true),
-        None => (
-            DIRECT.get_or_init(|| {
-                credentialed_builder()
-                    .no_proxy()
-                    .dns_resolver(crate::dns_cache::external_callback_resolver())
-                    .build()
-            }),
-            false,
-        ),
+    let (client, via_proxy) = match SYSTEM_PROXY
+        .intercept(url)
+        .map_err(CredentialedTransportError::InvalidProxy)?
+    {
+        Some(proxy) => {
+            let client = PROXIED
+                .get_or_init(|| build_proxied_client(&proxy, || SYSTEM_PROXY.source(url, &proxy)));
+            (client.as_ref().map_err(|error| *error)?, true)
+        }
+        None => (direct_credentialed_client()?, false),
     };
-    Ok(ConnectedTransport {
-        client: client.as_ref()?,
-        via_proxy,
-    })
+    Ok(CredentialedTransport { client, via_proxy })
 }
 
-fn build_proxied_client(intercept: &Intercept) -> reqwest::Result<Client> {
-    let proxy = Proxy::https(intercept.uri().to_string())?;
+fn build_proxied_client(
+    intercept: &Intercept,
+    source: impl FnOnce() -> &'static str,
+) -> Result<Client, CredentialedTransportError> {
+    if !matches!(intercept.uri().scheme_str(), Some("http" | "https")) {
+        return Err(CredentialedTransportError::InvalidProxy(source()));
+    }
+    let proxy = Proxy::https(intercept.uri().to_string())
+        .map_err(|_| CredentialedTransportError::InvalidProxy(source()))?;
     let proxy = match intercept.basic_auth() {
         Some(auth) => proxy.custom_http_auth(auth.clone()),
         None => proxy,
     };
-    credentialed_builder().https_only(true).proxy(proxy).build()
+    credentialed_builder()
+        .https_only(true)
+        .proxy(proxy)
+        .build()
+        .map_err(|_| CredentialedTransportError::ClientUnavailable)
 }
 
 /// The policy a client applies to every URL a fetched page steers it to. It is
@@ -380,10 +412,11 @@ mod tests {
     #[tokio::test]
     async fn ordinary_clients_negotiate_gzip_and_decode_transparently() {
         let payload = "SiteCMD registry metadata compresses well. ".repeat(200);
+        let credentialed = credentialed_builder().no_proxy().build().unwrap();
         for (label, ordinary) in [
             ("production", client()),
             ("credentialed loopback", credentialed_loopback_client()),
-            ("credentialed service", credentialed_service_client()),
+            ("credentialed", &credentialed),
         ] {
             let (url, served) = gzip_server(gzip(payload.as_bytes())).await;
             let response = ordinary
@@ -466,13 +499,11 @@ mod tests {
     }
 
     #[test]
-    fn credentialed_service_client_is_distinct_from_other_clients() {
+    fn direct_credentialed_client_is_distinct_from_other_clients() {
         // Bug: A redirect-following scan client could carry credentialed bearers.
-        assert_ne!(ptr(credentialed_service_client()), ptr(client()));
-        assert_ne!(
-            ptr(credentialed_service_client()),
-            ptr(credentialed_loopback_client())
-        );
+        let direct = direct_credentialed_client().unwrap();
+        assert_ne!(ptr(direct), ptr(client()));
+        assert_ne!(ptr(direct), ptr(credentialed_loopback_client()));
     }
 
     /// One layer of a synthetic error chain shaped like reqwest's.

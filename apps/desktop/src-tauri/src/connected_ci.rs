@@ -338,23 +338,28 @@ impl ConnectedServiceClient {
 
 impl GitHubActionsOidcRequest {
     pub(crate) async fn send(self) -> Result<Zeroizing<String>, String> {
-        crate::network_policy::validate_url(
-            self.url.as_str(),
-            crate::network_policy::UrlPolicy::ExternalCallback,
-        )
-        .await
-        .map_err(|_| "GitHub Actions supplied an unsafe OIDC endpoint".to_string())?;
+        const UNREACHABLE: &str = "GitHub's OIDC provider could not be reached";
+        let transport = crate::http_client::credentialed_transport_for_url(&self.url)
+            .map_err(|error| error.message(UNREACHABLE))?;
+        transport
+            .validate_url(
+                &self.url,
+                crate::network_policy::UrlPolicy::ExternalCallback,
+            )
+            .await
+            .map_err(|_| "GitHub Actions supplied an unsafe OIDC endpoint".to_string())?;
         let mut authorization =
             reqwest::header::HeaderValue::from_str(&format!("Bearer {}", self.bearer.as_str()))
                 .map_err(|_| "GitHub Actions supplied an invalid OIDC request token".to_string())?;
         authorization.set_sensitive(true);
-        let response = crate::http_client::credentialed_service_client()
+        let response = transport
+            .client
             .get(self.url)
             .header(reqwest::header::AUTHORIZATION, authorization)
             .timeout(crate::constants::API_TIMEOUT_SHORT)
             .send()
             .await
-            .map_err(|_| "GitHub's OIDC provider could not be reached".to_string())?;
+            .map_err(|_| UNREACHABLE.to_owned())?;
         if !response.status().is_success() {
             return Err(format!(
                 "GitHub's OIDC provider refused the token request ({})",

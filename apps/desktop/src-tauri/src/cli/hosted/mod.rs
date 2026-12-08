@@ -63,6 +63,7 @@ pub enum HostedError {
     ScanBudgetExhausted,
     ScanTimeout { dashboard_url: Option<String> },
     InvalidConfiguration,
+    InvalidProxyConfiguration(String),
     NoFinishedScan,
     ScanHistoryUnavailable,
     PreviousReportUnavailable,
@@ -84,6 +85,9 @@ impl HostedError {
             Self::ScanBudgetExhausted => "scan_budget_exhausted",
             Self::ScanTimeout { .. } => "scan_timeout",
             Self::InvalidConfiguration => "invalid_configuration",
+            Self::InvalidProxyConfiguration(_) => {
+                crate::connected_service::INVALID_PROXY_CONFIGURATION
+            }
             Self::NoFinishedScan => "no_finished_scan",
             Self::ScanHistoryUnavailable => "scan_history_unavailable",
             Self::PreviousReportUnavailable => "previous_report_unavailable",
@@ -123,6 +127,7 @@ impl std::fmt::Display for HostedError {
                 dashboard_url: None,
             } => TIMEOUT,
             Self::InvalidConfiguration => INVALID_CONFIGURATION,
+            Self::InvalidProxyConfiguration(message) => message,
             Self::NoFinishedScan => NO_FINISHED_SCAN,
             Self::ScanHistoryUnavailable => SCAN_HISTORY_UNAVAILABLE,
             Self::PreviousReportUnavailable => PREVIOUS_REPORT_UNAVAILABLE,
@@ -146,6 +151,9 @@ impl From<ConnectedServiceError> for HostedError {
                 Self::ServiceUnavailable
             }
             (0, "unsafe_endpoint") => Self::InvalidConfiguration,
+            (0, crate::connected_service::INVALID_PROXY_CONFIGURATION) => {
+                Self::InvalidProxyConfiguration(error.message)
+            }
             _ => Self::RequestFailed,
         }
     }

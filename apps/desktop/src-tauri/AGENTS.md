@@ -116,8 +116,8 @@ workspace with the stand-in in preflight, and the required CI workflow uses the 
 - The ABI between this workspace and the module is `crates/protocol/src/engine_abi/`.
 - The connected service implements the other side of the wire types in `crates/protocol/src/sync/`,
   specified in `/docs/engineering/connected-service/connected-protocol-spec.md`.
-- The runtime uses Hyper's system proxy matcher through `hyper-util`, the same dependency reqwest
-  uses for proxy selection.
+- Connected-service and GitHub requests use Hyper's system proxy matcher through `hyper-util`,
+  the same dependency reqwest uses for proxy selection.
 - `/.github/workflows/release.yml` builds `sitecmd-cli` for macOS universal, Linux x86_64,
   Linux arm64, and Windows x86_64. `/packaging/npm/` and `/install.sh` distribute the result.
 

@@ -78,15 +78,18 @@ impl GitHubApi {
         };
         #[cfg(not(test))]
         let policy = crate::network_policy::UrlPolicy::ExternalCallback;
-        crate::network_policy::validate_url(url.as_str(), policy)
+        let transport = crate::http_client::credentialed_transport_for_url(&url)
+            .map_err(|error| error.message("GitHub's HTTP client could not be initialized"))?;
+        transport
+            .validate_url(&url, policy)
             .await
             .map_err(|_| "GitHub endpoint refused by network policy".to_string())?;
         let bearer = Zeroizing::new(format!("Bearer {token}"));
         let mut authorization = HeaderValue::from_str(&bearer)
             .map_err(|_| "installation token is not a valid header value".to_string())?;
         authorization.set_sensitive(true);
-        let client = crate::http_client::credentialed_service_client();
-        let mut request = client
+        let mut request = transport
+            .client
             .request(method, url)
             .header(AUTHORIZATION, authorization)
             .header(ACCEPT, "application/vnd.github+json")

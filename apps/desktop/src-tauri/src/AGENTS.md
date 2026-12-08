@@ -21,8 +21,8 @@ and outbound URL policy, credentials, and the client for the connected service. 
 - `connected_export.rs`: the encrypted connection export that carries a site's fingerprint key.
 - `connected_ci.rs`, `deployment_input.rs`: CI submission, gate, and
   deployment contracts, payload decisions, and deployment flag parsing.
-- `http_client.rs` and `http_client/loopback_tls.rs`: the shared pooled clients and bounded body
-  readers.
+- `http_client.rs` and `http_client/`: the shared pooled clients, bounded body readers,
+  system proxy selection, and loopback TLS.
 - `network_policy.rs`: SSRF validation for scan targets, redirects, sitemaps, and callbacks.
 - `dns_cache.rs`: the bounded process-wide DNS cache behind the clients.
 - `audit_log.rs`: inline best-effort JSONL appends for sensitive operations.
@@ -41,15 +41,15 @@ in this repository do not depend on the runtime.
 ## How it works
 
 Commands that reach the connected service go through `connected_service.rs`, which uses
-`http_client::connected_transport_for_url`, caps responses, and turns refusals into
+`http_client::credentialed_transport_for_url`, caps responses, and turns refusals into
 `ConnectedServiceError`. `ConnectedServiceClient::configured` uses the endpoint baked in at build
 time from `SITECMD_CONNECTED_ENDPOINT` (see `../build_config.rs`); `for_origin` targets an origin
 that a command or Action input names.
 
-Connected requests use the system proxy matcher that reqwest uses, including `NO_PROXY`.
-When it selects a proxy, the proxy resolves the service host. The CLI still requires an HTTPS
-origin and checks the URL for prohibited hosts and IP literals. Direct requests validate DNS
-answers before sending and at connection time.
+Connected-service, GitHub API, and GitHub Actions OIDC requests use the system proxy matcher
+that reqwest uses, including `NO_PROXY`. When it selects a proxy, the proxy resolves the
+destination. The CLI requires HTTPS and checks the URL for prohibited hosts and IP literals.
+Direct requests validate DNS answers before sending and at connection time.
 
 Personal tokens are stored per origin in the platform keyring or a private file
 (`cli/credential_store.rs`). When a storage directory is configured, credential changes hold
@@ -66,9 +66,10 @@ are scanned by the hosted scanner through the connected service.
   `/tools/scripts/audit/forbid-adhoc-rust-patterns.sh` (marker `allow-ad-hoc-client` for a
   reviewed exception). Other modules follow the same rule by convention, not checked.
 - Validate scan targets, redirects, callbacks, webhooks, and sitemap fetches through
-  `network_policy::validate_url` with the correct policy (convention, not checked). DNS answers
-  are re-checked against the policy, and non-localhost names that resolve to loopback are
-  refused: `/tools/scripts/lib/guardrail-code-scan-security-rules.mjs`.
+  `network_policy::validate_url` with the correct policy (convention, not checked). The
+  credentialed transport selects the matching URL checks for direct and proxied requests.
+  The local resolver re-checks DNS answers against the policy and refuses non-localhost names
+  that resolve to loopback: `/tools/scripts/lib/guardrail-code-scan-security-rules.mjs`.
 - rustls client configs bind a crypto provider with `builder_with_provider`:
   `/tools/scripts/lib/guardrail-rustls-provider-rules.mjs`.
 - `tracing::instrument` never records raw or secret-like fields:
@@ -94,9 +95,9 @@ cargo test --locked -p sitecmd-runtime
 cargo test --locked -p sitecmd-runtime network_policy
 ```
 
-Connected-service tests run against loopback doubles in `connected_service/test_double.rs`; no
-account or external network is needed. The CONNECT tests run with isolated proxy settings in
-serial subprocesses.
+Connected-service tests run against loopback doubles in `connected_service/test_double.rs`.
+The CONNECT tests run with isolated proxy settings in serial subprocesses and cover the connected
+service, GitHub API, and GitHub Actions OIDC paths.
 
 ## Boundaries
 
@@ -114,6 +115,7 @@ serial subprocesses.
 - `connected_service.rs`
 - `connected_service/request_body.rs`
 - `http_client.rs`
+- `http_client/system_proxy.rs`
 - `network_policy.rs`
 - `constants.rs`
 - `connected_codes.rs`

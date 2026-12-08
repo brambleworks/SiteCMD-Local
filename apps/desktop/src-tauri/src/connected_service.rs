@@ -16,7 +16,9 @@ use crate::constants::{
     API_TIMEOUT_SHORT, CONNECTED_RETRY_BASE_DELAY, CONNECTED_RETRY_MAX_ATTEMPTS,
     CONNECTED_RETRY_MAX_DELAY, CONNECTED_SUBMIT_TIMEOUT,
 };
-use crate::http_client::{connected_transport_for_url, ConnectedTransport};
+use crate::http_client::{
+    credentialed_transport_for_url, CredentialedTransport, CredentialedTransportError,
+};
 
 pub(crate) mod autofix_jobs;
 pub(crate) mod deployment_ordering;
@@ -40,6 +42,8 @@ pub use deployment_ordering::CiDeploymentHead;
 
 const CONNECTED_ENDPOINT: Option<&str> = option_env!("SITECMD_CONNECTED_ENDPOINT");
 const MAX_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
+const CONNECTED_UNREACHABLE: &str = "the connected service could not be reached";
+pub(crate) const INVALID_PROXY_CONFIGURATION: &str = "invalid_proxy_configuration";
 
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -486,12 +490,13 @@ impl ConnectedServiceClient {
         idempotency_key: Option<&Digest>,
         body: Option<&impl WireRequest>,
         github_oidc_token: Option<&str>,
-    ) -> Result<(ConnectedTransport, Request), ConnectedServiceError> {
-        let transport = connected_transport_for_url(&url.0).map_err(|_| {
-            local_error(
-                "transport_failed",
-                "the connected service could not be reached",
-            )
+    ) -> Result<(CredentialedTransport, Request), ConnectedServiceError> {
+        let transport = credentialed_transport_for_url(&url.0).map_err(|error| {
+            let code = match error {
+                CredentialedTransportError::InvalidProxy(_) => INVALID_PROXY_CONFIGURATION,
+                CredentialedTransportError::ClientUnavailable => "transport_failed",
+            };
+            local_error(code, &error.message(CONNECTED_UNREACHABLE))
         })?;
         let mut request = transport
             .client
@@ -536,7 +541,7 @@ impl ConnectedServiceClient {
     /// One bounded wire exchange with the configured origin.
     async fn send_prepared(
         &self,
-        transport: &ConnectedTransport,
+        transport: &CredentialedTransport,
         request: Request,
         observe_headers: impl FnOnce(&HeaderMap),
     ) -> Result<WireResponse, ConnectedServiceError> {
@@ -550,18 +555,15 @@ impl ConnectedServiceClient {
             };
         #[cfg(not(test))]
         let url_policy = crate::network_policy::UrlPolicy::ExternalCallback;
-        crate::network_policy::validate_connected_url(url, url_policy, transport.via_proxy)
-            .await
-            .map_err(|_| {
-                local_error("unsafe_endpoint", "connected-service endpoint was refused")
-            })?;
-        let timeout = request.timeout().copied().unwrap_or(API_TIMEOUT_SHORT);
-        let response = transport.client.execute(request).await.map_err(|_| {
-            local_error(
-                "transport_failed",
-                "the connected service could not be reached",
-            )
+        transport.validate_url(url, url_policy).await.map_err(|_| {
+            local_error("unsafe_endpoint", "connected-service endpoint was refused")
         })?;
+        let timeout = request.timeout().copied().unwrap_or(API_TIMEOUT_SHORT);
+        let response = transport
+            .client
+            .execute(request)
+            .await
+            .map_err(|_| local_error("transport_failed", CONNECTED_UNREACHABLE))?;
         let status = response.status();
         observe_headers(response.headers());
         let headers = response.headers().clone();

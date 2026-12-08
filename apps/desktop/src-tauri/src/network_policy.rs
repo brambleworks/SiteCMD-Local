@@ -147,7 +147,7 @@ pub async fn validate_url(url: &str, policy: UrlPolicy) -> Result<(), String> {
     validate_url_target(&parsed, policy).await
 }
 
-pub(crate) async fn validate_connected_url(
+pub(crate) async fn validate_credentialed_url(
     url: &url::Url,
     policy: UrlPolicy,
     via_proxy: bool,

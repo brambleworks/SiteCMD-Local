@@ -96,14 +96,18 @@ hook or guardrail without explicit permission.
 - Code Scan opens project SQLite databases only for explicitly requested, read-only schema
   inspection. No mutex guard is held across `.await` (Clippy's `await_holding_lock`).
 - SQL values use `rusqlite::params!` or named parameters (convention, not checked).
-- Validate outbound targets through `network_policy::validate_url` (convention, not checked).
+- Validate outbound targets through `network_policy::validate_url` or the selected credentialed
+  transport's `validate_url` (convention, not checked).
 
 ### Shared sources
 
 Use the existing authority instead of copying logic:
 
-- HTTP clients: `http_client::for_local_scan`, `http_client::credentialed_service_client`, and `http_client::client`;
-- outbound URL policy: `network_policy::validate_url`;
+- HTTP clients: `http_client::for_local_scan`, `http_client::client`, and
+  `http_client::credentialed_transport_for_url` for the connected service, GitHub API, and GitHub
+  Actions OIDC. The credentialed transport uses reqwest's system proxy matcher.
+- Outbound URL policy: `network_policy::validate_url` and
+  `http_client::CredentialedTransport::validate_url` for credentialed requests.
 - sensitive-operation logging: `audit_log::record`;
 - Code Scan path validation: `core::project_listing::list_project`;
 - backend timeouts and tuning: `apps/desktop/src-tauri/src/constants.rs`;

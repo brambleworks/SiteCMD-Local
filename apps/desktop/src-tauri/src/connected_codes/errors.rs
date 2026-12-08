@@ -1,6 +1,6 @@
 //! Documented CLI-code refusals and printable, secret-free Connect detail.
 
-use crate::connected_service::{local_error, ConnectedServiceError};
+use crate::connected_service::{local_error, ConnectedServiceError, INVALID_PROXY_CONFIGURATION};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -104,6 +104,9 @@ pub(super) fn code_error(error: ConnectedServiceError) -> ConnectedServiceError 
     let (code, message) = match error.code_refusal() {
         Some(refusal) => (refusal.as_str(), printable(&error.message, 500)),
         None => match error.code.as_str() {
+            INVALID_PROXY_CONFIGURATION if error.status == 0 => {
+                (INVALID_PROXY_CONFIGURATION, error.message)
+            }
             "transport_failed" => (
                 "transport_failed",
                 "the connected service could not be reached".into(),

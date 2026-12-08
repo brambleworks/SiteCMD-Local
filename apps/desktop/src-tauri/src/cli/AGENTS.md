@@ -139,8 +139,9 @@ Hosted and connected tests use loopback doubles; no account or external network 
 - The connected service: every call goes through `../connected_service.rs`, specified in
   `/docs/engineering/connected-service/connected-protocol-spec.md`.
 - GitHub: `connect` and `autofix` call api.github.com, and CI submissions and fix jobs request
-  GitHub Actions OIDC tokens. `connect` writes encrypted repository secrets; autofix publication
-  sends patches and issues only to the site's own repository.
+  GitHub Actions OIDC tokens. Both use the shared credentialed HTTPS transport and system
+  proxy matcher. `connect` writes encrypted repository secrets; autofix publication sends
+  patches and issues only to the site's own repository.
 - `/.github/actions/sitecmd-gate/` runs `sitecmd gate`; `/README.md` documents every command here.
 
 ## Guide triggers
