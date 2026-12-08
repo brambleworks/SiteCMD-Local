@@ -104,7 +104,7 @@ function fixtureMetadata() {
 
 function fixtureFailures(
   metadata,
-  normalFeatures = ["runtime", "std", "once_cell", "wasmtime-jit-icache-coherence"],
+  normalFeatures = ["pulley", "runtime", "std", "once_cell", "wasmtime-jit-icache-coherence"],
 ) {
   return engineHostFailures(metadata, normalFeatures);
 }
@@ -121,6 +121,16 @@ it("the_release_dependency_has_no_compiler", () => {
   expect(fixtureFailures(metadata, ["runtime", "std", "cranelift"])).toContain(
     "sitecmd-engine-host must disable the Wasmtime feature cranelift.",
   );
+});
+
+it("the_release_dependency_runs_the_module_on_pulley", () => {
+  // Bug: without Pulley, the signed macOS CLI is killed running the module's native code.
+  const metadata = fixtureMetadata();
+  expect(
+    fixtureFailures(metadata, ["runtime", "std", "once_cell", "wasmtime-jit-icache-coherence"]),
+  ).toEqual([
+    "sitecmd-engine-host must enable the Wasmtime feature pulley, which runs the module on macOS.",
+  ]);
 });
 
 it("build_and_dev_dependencies_can_use_cranelift", () => {

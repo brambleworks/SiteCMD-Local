@@ -11,6 +11,13 @@ public repository history.
 
 ## [Unreleased]
 
+### Fixed
+
+- On macOS, Code Scan and other commands that run the engine module no longer
+  stop with a code signature error. The module runs on Wasmtime's Pulley
+  interpreter on macOS, so Code Scan takes longer there than on Linux and
+  Windows.
+
 ## [2.2.0] - 2026-12-07
 
 ### Changed
