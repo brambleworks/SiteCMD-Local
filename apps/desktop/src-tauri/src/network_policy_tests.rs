@@ -7,6 +7,29 @@ use super::{
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+#[tokio::test(start_paused = true)]
+async fn a_stalled_lookup_fails_within_the_deadline() {
+    use crate::constants::{API_TIMEOUT, API_TIMEOUT_SHORT};
+
+    let url = url::Url::parse("https://example.com").unwrap();
+    let start = tokio::time::Instant::now();
+    let outcome = tokio::time::timeout(
+        API_TIMEOUT,
+        super::validate_domain_target_async(
+            "example.com",
+            &url,
+            UrlPolicy::ExternalCallback,
+            async |_, _| std::future::pending().await,
+        ),
+    )
+    .await;
+    assert_eq!(
+        outcome.unwrap().unwrap_err(),
+        "DNS lookup timed out for URL host 'example.com'."
+    );
+    assert_eq!(start.elapsed(), API_TIMEOUT_SHORT);
+}
+
 #[test]
 fn local_origin_matches_the_predicates_it_replaces() {
     use sitecmd_protocol::network_class::{is_localhost, is_strict_localhost};

@@ -91,7 +91,7 @@ fn committed_metadata_links_to_private_dotenv_are_not_offered() {
 
     let listing = list_project(root).unwrap();
     let inputs = project_inputs(&listing);
-    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases);
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
     let mut budget = super::session_host::read_budget();
     for path in ["AGENTS.md", "example.info.yml", ".env.local"] {
         assert!(inputs
@@ -136,7 +136,7 @@ fn a_metadata_offer_retargeted_to_private_dotenv_is_refused() {
         .find(|offer| offer.path.as_str() == "AGENTS.md")
         .unwrap();
     let want = Want::OfferedFile { id: offer.id };
-    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases);
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
 
     fs::remove_file(&instructions).unwrap();
     symlink(".ENV.local", &instructions).unwrap();

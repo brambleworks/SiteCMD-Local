@@ -10,7 +10,8 @@ use crate::cli::test_support::{clean_checkout, exported_site, through, CI_TOKEN,
 use crate::connected_service::deployment_ordering::CiSubmissionAttestation;
 use crate::connected_service::deployment_ordering::ConnectedOrderingAuthority;
 use crate::connected_service::test_double::{
-    request_line, respond_in_sequence, ACCOUNT_INACTIVE_PROBLEM, ENTITLEMENT_SUSPENDED_PROBLEM,
+    request_line, respond_during, respond_in_sequence, ACCOUNT_INACTIVE_PROBLEM,
+    ENTITLEMENT_SUSPENDED_PROBLEM,
 };
 use crate::connected_service::{ACCOUNT_INACTIVE_NOTICE, ACCOUNT_INACTIVE_RESULT_NOTICE};
 use sitecmd_protocol::sync::ProjectFingerprintKey;
@@ -660,6 +661,163 @@ fn deploy_args(variable_prefix: &str) -> DeployArgs {
     }
 }
 
+fn github_head(predecessor: &str) -> String {
+    serde_json::json!({
+        "current_deployment_id": predecessor,
+        "submission_attestation": "github_oidc",
+        "ordering_authority": {
+            "authority_id": ORDERING_AUTHORITY_ID,
+            "kind": "publish_attestation",
+            "epoch": 3,
+            "current_deployment_id": predecessor,
+            "publish_sequence": 7
+        }
+    })
+    .to_string()
+}
+
+fn github_oidc_env(name: &str) -> Option<String> {
+    match name {
+        "GITHUB_ACTIONS" => Some("true".into()),
+        "ACTIONS_ID_TOKEN_REQUEST_URL" => {
+            Some("https://pipelines.actions.githubusercontent.com/token".into())
+        }
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN" => Some("runner-bearer".into()),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn a_failed_audit_requests_no_oidc_token() {
+    let workspace = tempfile::tempdir().unwrap();
+    let args = live_submit_args(
+        workspace.path(),
+        "SITECMD_TEST_FAILED_AUDIT_OIDC",
+        Some(workspace.path().join("missing")),
+        "c0ffee1",
+    );
+    let ((result, connect_requests), oidc_requests) =
+        respond_during(vec![("{}".into(), "200 OK")], async |oidc_origin| {
+            respond_during(vec![(github_head("run-41"), "200 OK")], async |origin| {
+                submit(
+                    args,
+                    through(&origin),
+                    &mut std::io::sink(),
+                    github_oidc_env,
+                    async |_| {
+                        crate::http_client::credentialed_loopback_client()
+                            .get(format!("{oidc_origin}/token"))
+                            .send()
+                            .await
+                            .unwrap();
+                        Ok(Zeroizing::new("oidc-witness".into()))
+                    },
+                )
+                .await
+            })
+            .await
+        })
+        .await;
+    assert!(
+        matches!(result, Err(ConnectStop::Failed(error)) if error.to_lowercase().contains("directory"))
+    );
+    assert_eq!(connect_requests.len(), 1);
+    assert_eq!(
+        oidc_requests.len(),
+        0,
+        "audit failure must precede the token request"
+    );
+}
+
+#[tokio::test]
+async fn the_submission_uses_the_head_read_after_the_audit() {
+    let (_repo, root, head) = clean_checkout();
+    let workspace = tempfile::tempdir().unwrap();
+    let args = live_submit_args(
+        workspace.path(),
+        "SITECMD_TEST_FRESH_HEAD",
+        Some(root),
+        &head,
+    );
+    let oidc_calls = std::cell::Cell::new(0);
+    let (result, requests) = respond_during(
+        vec![
+            (github_head("run-40"), "200 OK"),
+            (github_head("run-41"), "200 OK"),
+            ("{}".into(), "503 Service Unavailable"),
+            ("{}".into(), "200 OK"),
+        ],
+        async |origin| {
+            submit(
+                args,
+                through(&origin),
+                &mut std::io::sink(),
+                github_oidc_env,
+                async |_| {
+                    oidc_calls.set(oidc_calls.get() + 1);
+                    Ok(Zeroizing::new("oidc-witness".into()))
+                },
+            )
+            .await
+        },
+    )
+    .await;
+    result.unwrap();
+    let posts: Vec<_> = requests
+        .iter()
+        .filter(|request| request_line(request).starts_with("POST "))
+        .collect();
+    let payload: serde_json::Value =
+        serde_json::from_str(posts[0].split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(
+        payload["deployment"]["ordering"]["predecessor_deployment_id"],
+        "run-41"
+    );
+    assert_eq!(requests.len(), 4);
+    assert!(requests[..2]
+        .iter()
+        .all(|request| request_line(request).contains("/deployment-head")));
+    assert_eq!(oidc_calls.get(), 1);
+    assert_eq!(posts[0], posts[1]);
+    assert!(posts[0].contains("x-github-oidc-token: oidc-witness\r\n"));
+}
+
+#[tokio::test]
+async fn a_head_that_now_requires_oidc_fails_with_the_same_permission_error() {
+    let (_repo, root, head) = clean_checkout();
+    for (early, expected_reads) in [(github_head("run-40"), 1), (UNATTESTED_HEAD.into(), 2)] {
+        let workspace = tempfile::tempdir().unwrap();
+        let args = live_submit_args(
+            workspace.path(),
+            "SITECMD_TEST_OIDC_PERMISSION_CHANGE",
+            Some(root.clone()),
+            &head,
+        );
+        let (result, requests) = respond_during(
+            vec![(early, "200 OK"), (github_head("run-41"), "200 OK")],
+            async |origin| {
+                submit(
+                    args,
+                    through(&origin),
+                    &mut std::io::sink(),
+                    |name| (name == "GITHUB_ACTIONS").then(|| "true".into()),
+                    async |_| panic!("no OIDC permission"),
+                )
+                .await
+            },
+        )
+        .await;
+        assert_eq!(
+            result,
+            Err(ConnectStop::Failed("GitHub OIDC attestation failed: GitHub Actions cannot attest this submission. Grant the job `permissions: id-token: write`.".into())),
+        );
+        assert_eq!(requests.len(), expected_reads);
+        assert!(requests
+            .iter()
+            .all(|request| request_line(request).contains("/deployment-head")));
+    }
+}
+
 #[tokio::test]
 async fn a_submission_for_an_inactive_account_exits_zero_with_the_notice() {
     let workspace = tempfile::tempdir().expect("workspace");
@@ -701,10 +859,8 @@ async fn evidence_refused_as_inactive_says_the_result_was_not_recorded() {
         &head,
     );
     let (origin, captured) = respond_in_sequence(vec![
-        (
-            UNATTESTED_HEAD.parse().expect("fixture identifier"),
-            "200 OK",
-        ),
+        (UNATTESTED_HEAD.into(), "200 OK"),
+        (UNATTESTED_HEAD.into(), "200 OK"),
         (
             ACCOUNT_INACTIVE_PROBLEM
                 .parse()
@@ -725,9 +881,9 @@ async fn evidence_refused_as_inactive_says_the_result_was_not_recorded() {
         "{output}"
     );
     let requests = captured.await.expect("capture");
-    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests.len(), 3, "{requests:?}");
     assert_eq!(
-        request_line(&requests[1]),
+        request_line(&requests[2]),
         "POST /v1/sites/site_cli_submit/sync/ci HTTP/1.1"
     );
 }

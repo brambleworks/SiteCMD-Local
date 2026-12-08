@@ -14,6 +14,9 @@ pub const HOSTED_SCAN_POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// Longest wait for a hosted scan to finish.
 pub const HOSTED_SCAN_WAIT_LIMIT: Duration = Duration::from_secs(20 * 60);
 
+/// Maximum page requests in one hosted sites, scans, or issue groups walk.
+pub const HOSTED_REPORT_MAX_PAGES: usize = 100;
+
 /// GitHub's OIDC token response is one small JSON object containing a JWT.
 /// Bound it independently from website scan bodies so a compromised runner
 /// endpoint cannot make a CI process buffer an arbitrary response.
@@ -32,6 +35,10 @@ pub const MAX_BODY_SIZE: u64 = 10 * 1024 * 1024;
 
 /// Cumulative retained source and configuration text admitted by one Code Scan.
 pub const CODE_SCAN_MAX_TEXT_BYTES: u64 = 64_000_000;
+
+/// Default deadline for the whole Code Scan audit.
+pub const CODE_SCAN_DEADLINE: Duration = Duration::from_secs(30 * 60);
+
 /// Maximum refused file paths shown when Connect rejects a baseline.
 pub const CONNECT_REFUSED_FILE_DISPLAY_LIMIT: usize = 20;
 /// Maximum `.sitecmd/config.json` size accepted by CLI and deep-link imports.
@@ -44,6 +51,9 @@ pub const HTTP_CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Local database inspection must not stall Code Scan during socket setup.
 pub const CODE_SCAN_DATABASE_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Maximum wait for the PostgreSQL handshake and schema queries together.
+pub const POSTGRES_INSPECTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Shared outbound User-Agent built from the shipped version.
 pub static USER_AGENT: std::sync::LazyLock<String> =

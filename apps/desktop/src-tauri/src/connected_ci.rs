@@ -24,12 +24,12 @@ use zeroize::Zeroizing;
 /// payload can never be replayed as some other keyed value.
 const IDEMPOTENCY_DOMAIN: &str = "sitecmd-ci-submission|v1|";
 
-struct GitHubActionsOidcRequest {
+pub(crate) struct GitHubActionsOidcRequest {
     url: url::Url,
     bearer: Zeroizing<String>,
 }
 
-fn github_actions_oidc_request(
+pub(crate) fn github_actions_oidc_request(
     submission_attestation: CiSubmissionAttestation,
     get_env: impl Fn(&str) -> Option<String>,
     audience: &str,
@@ -332,18 +332,24 @@ impl ConnectedServiceClient {
         else {
             return Ok(None);
         };
+        request.send().await.map(Some)
+    }
+}
+
+impl GitHubActionsOidcRequest {
+    pub(crate) async fn send(self) -> Result<Zeroizing<String>, String> {
         crate::network_policy::validate_url(
-            request.url.as_str(),
+            self.url.as_str(),
             crate::network_policy::UrlPolicy::ExternalCallback,
         )
         .await
         .map_err(|_| "GitHub Actions supplied an unsafe OIDC endpoint".to_string())?;
         let mut authorization =
-            reqwest::header::HeaderValue::from_str(&format!("Bearer {}", request.bearer.as_str()))
+            reqwest::header::HeaderValue::from_str(&format!("Bearer {}", self.bearer.as_str()))
                 .map_err(|_| "GitHub Actions supplied an invalid OIDC request token".to_string())?;
         authorization.set_sensitive(true);
         let response = crate::http_client::credentialed_service_client()
-            .get(request.url)
+            .get(self.url)
             .header(reqwest::header::AUTHORIZATION, authorization)
             .timeout(crate::constants::API_TIMEOUT_SHORT)
             .send()
@@ -365,9 +371,11 @@ impl ConnectedServiceClient {
         if response.value.is_empty() {
             return Err("GitHub's OIDC response did not contain a token".to_string());
         }
-        Ok(Some(Zeroizing::new(response.value)))
+        Ok(Zeroizing::new(response.value))
     }
+}
 
+impl ConnectedServiceClient {
     /// Record a deployment without a code scan.
     /// Retries converge on deployment identity instead of an idempotency key.
     pub async fn record_ci_deployment(

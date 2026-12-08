@@ -1,7 +1,7 @@
-use postgres::config::Host as PostgresHost;
-use postgres::Config as PostgresConfig;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use tokio_postgres::config::Host as PostgresHost;
+use tokio_postgres::Config as PostgresConfig;
 use url::Url;
 
 mod discovery;

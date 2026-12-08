@@ -224,7 +224,12 @@ impl<'a> ScopeIo<'a> {
     }
 
     pub fn answer(&mut self, wants: Vec<Want>) -> Result<(Vec<WantAnswer>, Vec<u8>), AuditFailure> {
-        let io = ProjectIo::with_offers(self.listing, &self.inputs.files, &self.inputs.databases);
+        let io = ProjectIo::with_offers(
+            self.listing,
+            &self.inputs.files,
+            &self.inputs.databases,
+            None,
+        );
         session_host::answer_observed_batch(
             &self.inputs.request,
             &mut self.budget,

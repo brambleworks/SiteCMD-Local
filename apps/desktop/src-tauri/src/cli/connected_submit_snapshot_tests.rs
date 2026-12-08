@@ -213,6 +213,7 @@ mod standin_snapshots {
         let gate = gate_args(&args);
         let (origin, captured) = respond_in_sequence(vec![
             (UNATTESTED_HEAD.into(), "200 OK"),
+            (UNATTESTED_HEAD.into(), "200 OK"),
             ("{}".into(), "200 OK"),
             (passing_verdict(), "200 OK"),
         ])
@@ -230,7 +231,7 @@ mod standin_snapshots {
             0
         );
         let requests = captured.await.unwrap();
-        for request in &requests[1..] {
+        for request in &requests[2..] {
             assert!(!request.contains("oversized.txt"));
             let body: Value =
                 serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();

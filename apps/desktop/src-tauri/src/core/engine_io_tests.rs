@@ -305,7 +305,7 @@ fn database_offer_from_an_ignored_env_file_is_answered() {
         100,
     )
     .unwrap();
-    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases);
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
     let path = RelPath::parse(".env").unwrap();
     assert!(listing.wire().get(&path).unwrap().ignored);
     assert_eq!(
@@ -499,7 +499,7 @@ fn requested_database_snapshot(
     let [offer] = inputs.request.options.databases.as_slice() else {
         panic!("expected a single database offer");
     };
-    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases);
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
     let target = offer.id.clone();
     let want = if index_facts {
         Want::DatabaseSchemaWithIndexFacts { target }
@@ -606,7 +606,7 @@ fn postgres_live_host_answers_an_opaque_schema_request() {
             .unwrap()
             .contains(database_url));
 
-        let io = super::ProjectIo::with_offers(&project, &inputs.files, &inputs.databases);
+        let io = super::ProjectIo::with_offers(&project, &inputs.files, &inputs.databases, None);
         let want = Want::DatabaseSchema {
             target: offer.id.clone(),
         };

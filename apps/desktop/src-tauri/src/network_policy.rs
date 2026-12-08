@@ -165,7 +165,9 @@ pub(crate) async fn validate_url_target(url: &url::Url, policy: UrlPolicy) -> Re
     match host {
         url::Host::Ipv4(ip) => validate_ip_target(IpAddr::V4(ip), policy),
         url::Host::Ipv6(ip) => validate_ip_target(IpAddr::V6(ip), policy),
-        url::Host::Domain(domain) => validate_domain_target_async(domain, url, policy).await,
+        url::Host::Domain(domain) => {
+            validate_domain_target_async(domain, url, policy, crate::dns_cache::lookup_host).await
+        }
     }
 }
 
@@ -210,6 +212,7 @@ async fn validate_domain_target_async(
     domain: &str,
     url: &url::Url,
     policy: UrlPolicy,
+    lookup: impl AsyncFnOnce(&str, u16) -> std::io::Result<Vec<std::net::SocketAddr>>,
 ) -> Result<(), String> {
     let normalized = domain.trim_end_matches('.').to_ascii_lowercase();
     if normalized == "metadata.google.internal" {
@@ -223,9 +226,13 @@ async fn validate_domain_target_async(
     }
 
     let port = url.port_or_known_default().unwrap_or(80);
-    let resolved = crate::dns_cache::lookup_host(&normalized, port)
-        .await
-        .map_err(|e| format!("Could not resolve URL host '{}': {}", domain, e))?;
+    let resolved = tokio::time::timeout(
+        crate::constants::API_TIMEOUT_SHORT,
+        lookup(&normalized, port),
+    )
+    .await
+    .map_err(|_| format!("DNS lookup timed out for URL host '{domain}'."))?
+    .map_err(|e| format!("Could not resolve URL host '{}': {}", domain, e))?;
 
     let mut saw_addr = false;
     for addr in resolved {

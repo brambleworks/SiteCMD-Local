@@ -28,3 +28,24 @@ test.each([
   const io = overlayIo(ROOT, new Map([[file, source]]));
   expect(codeScanHostBoundaryFailures(io.read, io.listFiles).join("\n")).toContain(message);
 });
+
+test("PostgreSQL imports stay within the target validator and schema reader", () => {
+  const native = "apps/desktop/src-tauri/src/core";
+  const target = `${native}/database_targets.rs`;
+  const reader = `${native}/database_snapshot/postgres.rs`;
+  const file = `${native}/engine_io.rs`;
+  const message = (path) =>
+    `Code Scan host fact imports and qualified paths must use the explicit allowlist: ${path}`;
+  const io = overlayIo(
+    ROOT,
+    new Map([
+      [target, "use tokio_postgres::Config;"],
+      [reader, "use tokio_postgres::Client;"],
+      [file, "use postgres::Client;"],
+    ]),
+  );
+  const findings = codeScanHostBoundaryFailures(io.read, io.listFiles);
+  expect(findings).not.toContain(message(target));
+  expect(findings).not.toContain(message(reader));
+  expect(findings).toContain(message(file));
+});

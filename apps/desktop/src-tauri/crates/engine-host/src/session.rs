@@ -514,11 +514,12 @@ impl ModuleSession {
             .store
             .data();
         let control = execution.control.clone();
+        let deadline = execution.deadline;
         let version = execution.version.clone();
         Ok(move |abort: &Interrupt| {
             let mut control = control.clone();
             control.abort = Some(abort.clone());
-            Guest::instantiate_with_control(&module, control, None, version.clone())
+            Guest::instantiate_with_control(&module, control, deadline, version.clone())
         })
     }
 

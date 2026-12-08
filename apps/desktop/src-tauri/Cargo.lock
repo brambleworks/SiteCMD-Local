@@ -3083,6 +3083,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-postgres",
  "tokio-rustls",
  "tracing",
  "unicode-normalization",

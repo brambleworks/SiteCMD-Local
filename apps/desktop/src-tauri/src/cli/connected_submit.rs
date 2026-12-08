@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use sitecmd_protocol::engine_abi::{AuditReport, EngineInfo};
 use zeroize::Zeroizing;
 
-use crate::connected_ci::{ci_submission_body, DeploymentFacts, PublishOrdering};
+use crate::connected_ci::{
+    ci_submission_body, github_actions_oidc_request, DeploymentFacts, GitHubActionsOidcRequest,
+    PublishOrdering,
+};
 use crate::connected_export::{decrypt_site_connection, ImportedSiteConnection};
 use crate::connected_service::{CiDeploymentHead, ConnectedServiceClient, ConnectedServiceError};
 use crate::connected_snapshot::{collapse_code_observations, ObservedOccurrence};
@@ -87,13 +90,25 @@ async fn run_submit_with(
     connect: impl Fn(&str) -> Result<ConnectedServiceClient, String>,
     stderr: &mut impl Write,
 ) -> Result<String, String> {
-    settle(submit(args, connect, stderr).await, |notice| notice)
+    settle(
+        submit(
+            args,
+            connect,
+            stderr,
+            |name| std::env::var(name).ok(),
+            GitHubActionsOidcRequest::send,
+        )
+        .await,
+        |notice| notice,
+    )
 }
 
 async fn submit(
     mut args: SubmitArgs,
     connect: impl Fn(&str) -> Result<ConnectedServiceClient, String>,
     stderr: &mut impl Write,
+    get_env: impl Fn(&str) -> Option<String>,
+    send_oidc: impl AsyncFnOnce(GitHubActionsOidcRequest) -> Result<Zeroizing<String>, String>,
 ) -> Result<String, ConnectStop> {
     args.deployment.validate()?;
     // Fail on a missing send credential before running the project audit.
@@ -110,30 +125,17 @@ async fn submit(
         .as_ref()
         .map(|token| connect(token.trim()))
         .transpose()?;
-    let head = if let Some(client) = &client {
+    let oidc_failed = |error| format!("GitHub OIDC attestation failed: {error}");
+    let oidc_request = |client: &ConnectedServiceClient, head: &CiDeploymentHead| {
+        github_actions_oidc_request(head.submission_attestation, &get_env, &client.origin())
+            .map_err(oidc_failed)
+    };
+    if let Some(client) = &client {
         // Compile the engine before opening the submission's request sequence.
         sitecmd_engine_host::load().map_err(|error| error.to_string())?;
-        Some(
-            client
-                .ci_deployment_head(&connection.site_id)
-                .await
-                .map_err(|error| stop(&error, "submission capability read", &args.token_env))?,
-        )
-    } else {
-        None
-    };
-    let oidc_token = if let (Some(client), Some(head)) = (&client, &head) {
-        client
-            .github_actions_oidc_token(head.submission_attestation)
-            .await
-            .map_err(|error| format!("GitHub OIDC attestation failed: {error}"))?
-    } else {
-        None
-    };
-    if let Some(head) = &head {
-        apply_submission_publish_ordering(head, oidc_token.is_some(), &mut args.deployment)?;
+        let head = read_submission_head(client, &connection.site_id, &args.token_env).await?;
+        oidc_request(client, &head)?;
     }
-    args.deployment.validate()?;
 
     let audit_summary = audit_checkout(args.project_path.as_deref())?;
     if let Some(notice) = audit_summary.notice() {
@@ -146,17 +148,28 @@ async fn submit(
     )?;
     let findings = snapshot.occurrences.len();
     let basis = snapshot.code_basis.kind;
-    let body = ci_submission_body(&connection.site_id, &snapshot, &args.deployment)?;
-
     let Some(client) = client else {
         // Keep preview wire bytes on stdout and notices on stderr.
         if let Some(notice) = publish_ordering_preview_notice(&args.deployment) {
             eprintln!("{notice}");
         }
-        return Ok(body);
+        return Ok(ci_submission_body(
+            &connection.site_id,
+            &snapshot,
+            &args.deployment,
+        )?);
     };
 
     audit_summary.write_coverage_notice(&snapshot.coverage, stderr)?;
+    let head = read_submission_head(&client, &connection.site_id, &args.token_env).await?;
+    let request = oidc_request(&client, &head)?;
+    apply_submission_publish_ordering(&head, request.is_some(), &mut args.deployment)?;
+    args.deployment.validate()?;
+    let body = ci_submission_body(&connection.site_id, &snapshot, &args.deployment)?;
+    let oidc_token = match request {
+        Some(request) => Some(send_oidc(request).await.map_err(oidc_failed)?),
+        None => None,
+    };
     let receipt = client
         .submit_ci_evidence(
             &connection.site_id,
@@ -313,6 +326,17 @@ async fn deploy(
         receipt.deployment.commit_sha,
         receipt.deployment.ordering,
     ))
+}
+
+async fn read_submission_head(
+    client: &ConnectedServiceClient,
+    site_id: &str,
+    token_env: &str,
+) -> Result<CiDeploymentHead, ConnectStop> {
+    client
+        .ci_deployment_head(site_id)
+        .await
+        .map_err(|error| stop(&error, "submission capability read", token_env))
 }
 
 /// Apply publish ordering and reject unattested governing submissions together.

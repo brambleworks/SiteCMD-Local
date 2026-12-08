@@ -66,6 +66,37 @@ fn page(items: impl Into<Value>, cursor: Option<&str>) -> Reply {
     ok(json!({"items": items.into(), "next_cursor": cursor}))
 }
 
+#[tokio::test]
+async fn pagination_stops_at_the_page_budget() {
+    use crate::connected_service::test_double::respond_during_with_headers;
+    use crate::constants::HOSTED_REPORT_MAX_PAGES;
+
+    let site = "site_a".parse().unwrap();
+    let target = Url::parse(TARGET).unwrap();
+    for endpoint in ["groups", "scans", "sites"] {
+        let responses = (0..=HOSTED_REPORT_MAX_PAGES)
+            .map(|index| {
+                let cursor = match endpoint {
+                    "scans" => format!("{FINISHED} hs_{index}"),
+                    _ => format!("test.cursor-{index}"),
+                };
+                page(json!([]), Some(&cursor))
+            })
+            .collect();
+        let (result, requests) = respond_during_with_headers(responses, async |origin| {
+            let client = client(&origin);
+            match endpoint {
+                "groups" => client::groups(&client, &site).await.map(|_| ()),
+                "scans" => client::scans(&client, &site, None).await.map(|_| ()),
+                _ => client::find_site(&client, &target).await.map(|_| ()),
+            }
+        })
+        .await;
+        assert_eq!(requests.len(), HOSTED_REPORT_MAX_PAGES, "{endpoint}");
+        assert_eq!(result, Err(HostedError::RequestFailed), "{endpoint}");
+    }
+}
+
 fn site_page() -> Reply {
     site_page_at(None)
 }

@@ -1,4 +1,8 @@
-use std::{sync::mpsc, thread, time::Duration};
+use std::{
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use sha2::{Digest, Sha256};
 use sitecmd_protocol::engine_abi::{
@@ -305,6 +309,25 @@ fn interrupt_stops_a_spinning_module_within_a_second() {
         unrelated.resume(vec![], &[]),
         Ok(Step::Wants { .. })
     ));
+}
+
+#[test]
+fn a_spinning_guest_times_out_without_an_interrupt() {
+    let engine = engine("(loop br 0) unreachable", "unreachable");
+    let interrupt = Interrupt::new();
+    let deadline = Instant::now() + Duration::from_millis(100);
+    let mut session = engine
+        .session_with_cancellation(&interrupt, deadline, || false)
+        .unwrap();
+    let (finished, result) = mpsc::channel();
+    let worker = thread::spawn(move || finished.send(session.begin(&audit())).unwrap());
+    let outcome = result.recv_timeout(Duration::from_secs(2));
+    interrupt.trigger();
+    worker.join().unwrap();
+    assert_eq!(
+        outcome.expect("guest exceeded the audit deadline"),
+        Err(EngineError::TimedOut)
+    );
 }
 
 #[test]

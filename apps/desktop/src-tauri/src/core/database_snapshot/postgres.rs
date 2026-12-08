@@ -1,12 +1,13 @@
 use crate::core::database_snapshot::drizzle::{DrizzleMigrations, DEFAULT_TABLE};
 use crate::core::database_snapshot::schema::{schema, Table};
 use crate::core::database_targets::PostgresTarget;
-use ::postgres::types::ToSql;
-use ::postgres::{Config as PostgresConfig, NoTls, Row, Transaction};
 use sitecmd_protocol::engine_abi::{
     SchemaIndex, SchemaIndexExpression, SchemaSnapshot, SchemaSource,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{Duration, Instant};
+use tokio_postgres::types::ToSql;
+use tokio_postgres::{Client, Config as PostgresConfig, NoTls, Row, Transaction};
 
 const POSTGRES_MAX_IDENTIFIER_BYTES: usize = 63;
 const POSTGRES_MAX_INDEX_KEYS: i16 = 32;
@@ -14,133 +15,185 @@ const POSTGRES_MAX_INDEX_KEYS: i16 = 32;
 pub(in crate::core) fn inspect_local_postgres_database(
     target: &PostgresTarget,
     drizzle: &DrizzleMigrations,
+    audit_deadline: Option<Instant>,
 ) -> Option<SchemaSnapshot> {
-    let PostgresTarget {
-        absolute_path,
-        relative_path,
-        connection_url,
-        database_name,
-        host,
-    } = target;
-    let database_name = database_name.clone();
-    let host = host.clone();
-    // The synchronous Postgres client creates its own runtime, so isolate it on
-    // an OS thread rather than nesting that runtime inside Tokio.
-    let connection_url = connection_url.to_string();
-    let absolute_path = absolute_path.clone();
-    let relative_path = relative_path.clone();
-    let drizzle = drizzle.clone();
-    std::thread::spawn(move || -> Option<SchemaSnapshot> {
-        let mut client = postgres_config(&connection_url).ok()?.connect(NoTls).ok()?;
-        let _ = client.simple_query("SET statement_timeout = '3000ms'");
-        let _ = client.simple_query("SET idle_in_transaction_session_timeout = '3000ms'");
-        // Metadata inspection is intentionally incapable of writing even when
-        // the supplied local role has write privileges. Every catalog query
-        // below runs inside this server-enforced read-only transaction.
-        let mut transaction = client.build_transaction().read_only(true).start().ok()?;
-        // Deparse user-defined functions with their schema qualifiers.
-        transaction
-            .batch_execute("SET LOCAL search_path = pg_catalog")
-            .ok()?;
+    inspect_with_timeout(
+        target,
+        drizzle,
+        crate::constants::POSTGRES_INSPECTION_TIMEOUT,
+        audit_deadline,
+    )
+}
 
-        let table_rows = transaction
+fn inspect_with_timeout(
+    target: &PostgresTarget,
+    drizzle: &DrizzleMigrations,
+    timeout: Duration,
+    audit_deadline: Option<Instant>,
+) -> Option<SchemaSnapshot> {
+    let deadline = Instant::now() + timeout;
+    let deadline = audit_deadline.map_or(deadline, |audit| audit.min(deadline));
+    // A separate runtime lets the synchronous host wait without nesting Tokio runtimes.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .spawn_scoped(scope, || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .ok()?;
+                let snapshot = runtime.block_on(async {
+                    tokio::time::timeout_at(deadline.into(), inspect(target, drizzle))
+                        .await
+                        .ok()
+                        .flatten()
+                });
+                // A system resolver still running on the blocking pool must not hold up the caller.
+                runtime.shutdown_background();
+                snapshot
+            })
+            .ok()?
+            .join()
+            .ok()
+            .flatten()
+    })
+}
+
+async fn inspect(target: &PostgresTarget, drizzle: &DrizzleMigrations) -> Option<SchemaSnapshot> {
+    let (mut client, connection) = postgres_config(&target.connection_url)
+        .ok()?
+        .connect(NoTls)
+        .await
+        .ok()?;
+    // Drive the connection within the inspection future so expiry drops the socket.
+    tokio::select! {
+        biased;
+        snapshot = read_schema(target, drizzle, &mut client) => snapshot,
+        _ = connection => None,
+    }
+}
+
+async fn read_schema(
+    target: &PostgresTarget,
+    drizzle: &DrizzleMigrations,
+    client: &mut Client,
+) -> Option<SchemaSnapshot> {
+    let _ = client
+        .simple_query("SET statement_timeout = '3000ms'")
+        .await;
+    let _ = client
+        .simple_query("SET idle_in_transaction_session_timeout = '3000ms'")
+        .await;
+    // Metadata inspection is intentionally incapable of writing even when
+    // the supplied local role has write privileges. Every catalog query
+    // below runs inside this server-enforced read-only transaction.
+    let transaction = client
+        .build_transaction()
+        .read_only(true)
+        .start()
+        .await
+        .ok()?;
+    // Deparse user-defined functions with their schema qualifiers.
+    transaction
+        .batch_execute("SET LOCAL search_path = pg_catalog")
+        .await
+        .ok()?;
+
+    let table_rows = transaction
+        .query(
+            "SELECT n.nspname, c.relname
+         FROM pg_catalog.pg_class c
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         WHERE c.relkind IN ('r', 'p')
+           AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+           AND n.nspname NOT LIKE 'pg_toast%'
+           AND n.nspname NOT LIKE 'pg_temp_%'
+         ORDER BY n.nspname, c.relname",
+            &[],
+        )
+        .await
+        .ok()?;
+
+    let migration_tables = table_rows
+        .iter()
+        .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
+        .collect::<Vec<_>>();
+
+    let has_prisma_migrations_table = migration_tables
+        .iter()
+        .any(|(_, table_name)| table_name.eq_ignore_ascii_case("_prisma_migrations"));
+    let applied_prisma_migrations = if let Some((schema_name, _)) = migration_tables
+        .iter()
+        .find(|(_, table_name)| table_name.eq_ignore_ascii_case("_prisma_migrations"))
+    {
+        let rows = transaction
             .query(
-                "SELECT n.nspname, c.relname
-             FROM pg_catalog.pg_class c
-             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-             WHERE c.relkind IN ('r', 'p')
-               AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-               AND n.nspname NOT LIKE 'pg_toast%'
-               AND n.nspname NOT LIKE 'pg_temp_%'
-             ORDER BY n.nspname, c.relname",
+                &format!(
+                    "SELECT migration_name FROM {}._prisma_migrations ORDER BY migration_name",
+                    quote_postgres_identifier(schema_name)
+                ),
                 &[],
             )
+            .await
             .ok()?;
+        let mut migrations = HashSet::new();
+        for row in rows {
+            migrations.insert(row.try_get::<_, String>(0).ok()?.to_ascii_lowercase());
+        }
+        migrations
+    } else {
+        HashSet::new()
+    };
 
-        let migration_tables = table_rows
-            .iter()
-            .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
-            .collect::<Vec<_>>();
+    let drizzle_table = migration_tables
+        .iter()
+        .filter(|(namespace, name)| {
+            name == drizzle.table()
+                && drizzle
+                    .schema
+                    .as_ref()
+                    .is_none_or(|schema| namespace == schema)
+        })
+        .min_by_key(|(namespace, _)| namespace != "drizzle");
+    let applied_drizzle_migration_count = if let Some((schema_name, table_name)) = drizzle_table {
+        let row = transaction
+            .query_one(
+                &format!(
+                    "SELECT COUNT(*) FROM {}.{}",
+                    quote_postgres_identifier(schema_name),
+                    quote_postgres_identifier(table_name),
+                ),
+                &[],
+            )
+            .await
+            .ok()?;
+        Some(row.try_get::<_, i64>(0).ok()?.max(0) as usize)
+    } else {
+        None
+    };
 
-        let has_prisma_migrations_table = migration_tables
-            .iter()
-            .any(|(_, table_name)| table_name.eq_ignore_ascii_case("_prisma_migrations"));
-        let applied_prisma_migrations = if let Some((schema_name, _)) = migration_tables
-            .iter()
-            .find(|(_, table_name)| table_name.eq_ignore_ascii_case("_prisma_migrations"))
-        {
-            let rows = transaction
-                .query(
-                    &format!(
-                        "SELECT migration_name FROM {}._prisma_migrations ORDER BY migration_name",
-                        quote_postgres_identifier(schema_name)
-                    ),
-                    &[],
-                )
-                .ok()?;
-            let mut migrations = HashSet::new();
-            for row in rows {
-                migrations.insert(row.try_get::<_, String>(0).ok()?.to_ascii_lowercase());
-            }
-            migrations
-        } else {
-            HashSet::new()
-        };
+    let selected: Vec<_> = migration_tables
+        .iter()
+        .filter(|key| {
+            let (_, name) = key;
+            !name.eq_ignore_ascii_case("_prisma_migrations")
+                && !name.eq_ignore_ascii_case(DEFAULT_TABLE)
+                && drizzle_table != Some(*key)
+        })
+        .cloned()
+        .collect();
+    let tables = read_table_metadata(&transaction, selected).await?;
 
-        let drizzle_table = migration_tables
-            .iter()
-            .filter(|(namespace, name)| {
-                name == drizzle.table()
-                    && drizzle
-                        .schema
-                        .as_ref()
-                        .is_none_or(|schema| namespace == schema)
-            })
-            .min_by_key(|(namespace, _)| namespace != "drizzle");
-        let applied_drizzle_migration_count = if let Some((schema_name, table_name)) = drizzle_table
-        {
-            let row = transaction
-                .query_one(
-                    &format!(
-                        "SELECT COUNT(*) FROM {}.{}",
-                        quote_postgres_identifier(schema_name),
-                        quote_postgres_identifier(table_name),
-                    ),
-                    &[],
-                )
-                .ok()?;
-            Some(row.try_get::<_, i64>(0).ok()?.max(0) as usize)
-        } else {
-            None
-        };
-
-        let selected: Vec<_> = migration_tables
-            .iter()
-            .filter(|key| {
-                let (_, name) = key;
-                !name.eq_ignore_ascii_case("_prisma_migrations")
-                    && !name.eq_ignore_ascii_case(DEFAULT_TABLE)
-                    && drizzle_table != Some(*key)
-            })
-            .cloned()
-            .collect();
-        let tables = read_table_metadata(&mut transaction, selected)?;
-
-        Some(schema(
-            SchemaSource {
-                absolute_path: absolute_path.to_string_lossy().into_owned(),
-                relative_path,
-                database_name,
-                host,
-            },
-            tables,
-            has_prisma_migrations_table.then_some(applied_prisma_migrations),
-            applied_drizzle_migration_count,
-        ))
-    })
-    .join()
-    .ok()
-    .flatten()
+    Some(schema(
+        SchemaSource {
+            absolute_path: target.absolute_path.to_string_lossy().into_owned(),
+            relative_path: target.relative_path.clone(),
+            database_name: target.database_name.clone(),
+            host: target.host.clone(),
+        },
+        tables,
+        has_prisma_migrations_table.then_some(applied_prisma_migrations),
+        applied_drizzle_migration_count,
+    ))
 }
 
 type TableKey = (String, String);
@@ -154,8 +207,8 @@ struct TableMetadata {
     foreign_keys: HashSet<String>,
 }
 
-fn read_table_metadata(
-    transaction: &mut Transaction<'_>,
+async fn read_table_metadata(
+    transaction: &Transaction<'_>,
     selected: Vec<TableKey>,
 ) -> Option<Vec<Table>> {
     if selected.is_empty() {
@@ -175,7 +228,7 @@ fn read_table_metadata(
            ON c.table_schema::text = selected.schema_name AND c.table_name::text = selected.table_name
          ORDER BY c.table_schema, c.table_name, c.ordinal_position",
         params,
-    ).ok()? {
+    ).await.ok()? {
         let table = metadata.entry(table_key(&row)?).or_default();
         let name: String = row.try_get(2).ok()?;
         if row.try_get::<_, bool>(3).ok()? {
@@ -201,7 +254,7 @@ fn read_table_metadata(
          LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = key.attnum
          ORDER BY n.nspname, t.relname, i.relname, key.position",
         &[&schemas, &names, &POSTGRES_MAX_INDEX_KEYS],
-    ).ok()? {
+    ).await.ok()? {
         let key = table_key(&row)?;
         let table = metadata.entry(key.clone()).or_default();
         let index = table.indexes.entry(row.try_get(2).ok()?).or_insert(SchemaIndex {
@@ -235,7 +288,7 @@ fn read_table_metadata(
           AND tc.table_name = kcu.table_name
          WHERE tc.constraint_type = 'FOREIGN KEY'",
         params,
-    ).ok()? {
+    ).await.ok()? {
         metadata.entry(table_key(&row)?).or_default().foreign_keys.insert(
             row.try_get::<_, String>(2).ok()?.to_ascii_lowercase(),
         );
@@ -301,11 +354,61 @@ fn quote_postgres_identifier(value: &str) -> String {
 mod tests {
     use crate::constants::CODE_SCAN_DATABASE_CONNECT_TIMEOUT;
     use crate::core::database_snapshot::postgres::{
-        inspect_local_postgres_database, lowered_column, postgres_config,
+        inspect_local_postgres_database, inspect_with_timeout, lowered_column, postgres_config,
     };
     use crate::core::database_snapshot::DrizzleMigrations;
     use crate::core::database_targets::PostgresTarget;
     use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn a_silent_postgres_server_times_out() {
+        use crate::constants::POSTGRES_INSPECTION_TIMEOUT;
+        use std::time::{Duration, Instant};
+        use tokio::io::AsyncReadExt;
+        use tokio::net::TcpListener;
+
+        for audit_expires_first in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let target = PostgresTarget {
+                absolute_path: PathBuf::from("/tmp/.env.local"),
+                relative_path: ".env.local".into(),
+                connection_url: format!(
+                    "postgres://{}?sslmode=disable",
+                    listener.local_addr().unwrap()
+                ),
+                database_name: None,
+                host: None,
+            };
+            let inspection = tokio::task::spawn_blocking(move || {
+                let short = Duration::from_millis(200);
+                let (timeout, audit_deadline) = if audit_expires_first {
+                    (POSTGRES_INSPECTION_TIMEOUT, Some(Instant::now() + short))
+                } else {
+                    (short, None)
+                };
+                inspect_with_timeout(
+                    &target,
+                    &DrizzleMigrations::default(),
+                    timeout,
+                    audit_deadline,
+                )
+            });
+            let test_deadline = Instant::now() + CODE_SCAN_DATABASE_CONNECT_TIMEOUT;
+            let startup = tokio::time::timeout_at(test_deadline.into(), async {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut startup = Vec::new();
+                stream.read_to_end(&mut startup).await.unwrap();
+                startup
+            })
+            .await
+            .expect("the inspection closes the socket before the server times out");
+            assert!(
+                !startup.is_empty(),
+                "the client initiated the startup handshake"
+            );
+            assert!(inspection.await.unwrap().is_none());
+        }
+    }
 
     #[test]
     fn postgres_index_lower_column_labels_have_a_byte_limit() {
@@ -373,7 +476,7 @@ mod tests {
 
     #[test]
     fn live_inspection_does_not_panic_inside_a_tokio_runtime() {
-        // The synchronous client must stay off the async runtime.
+        // Inspection can be called from a Tokio runtime.
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let result = runtime.block_on(async {
             inspect_local_postgres_database(
@@ -385,6 +488,7 @@ mod tests {
                     host: None,
                 },
                 &DrizzleMigrations::default(),
+                None,
             )
         });
         assert!(result.is_none());

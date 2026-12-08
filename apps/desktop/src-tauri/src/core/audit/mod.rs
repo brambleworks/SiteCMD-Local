@@ -9,6 +9,9 @@ use sitecmd_protocol::vocab::Category;
 
 use std::path::Path;
 
+use deadline::AuditDeadline;
+
+mod deadline;
 pub(crate) mod fingerprints;
 mod publication;
 mod report_format;
@@ -138,6 +141,7 @@ where
     F: Fn(CodeScanAuditProgress),
     C: Fn() -> bool + Send + 'static,
 {
+    let deadline = AuditDeadline::from_env()?;
     if !root.is_dir() {
         return Err(CodeScanError::Failed(
             "Project path is not a valid directory".into(),
@@ -160,6 +164,7 @@ where
         &listing,
         options,
         now_ms,
+        deadline,
         &progress,
         cancelled,
         max_text_bytes,
@@ -206,6 +211,7 @@ fn run_module_audit(
     cancelled: impl Fn() -> bool + Send + 'static,
     handed_file: &mut dyn FnMut(&[u8]),
 ) -> Result<(session_host::SessionReport, ProjectListing), CodeScanError> {
+    let deadline = AuditDeadline::from_env()?;
     if !root.is_dir() {
         return Err(CodeScanError::Failed(
             "Project path is not a valid directory".into(),
@@ -219,20 +225,23 @@ fn run_module_audit(
     if interrupt.is_triggered() || cancelled() {
         return Err(CodeScanError::Cancelled);
     }
+    deadline.check()?;
     emit_progress(progress, "code-scan.collect-files", "complete", 48, 0);
     let inputs = super::engine_facts::session_request(
         &listing,
         options.inspect_local_databases,
         now_ms,
-        &|| interrupt.is_triggered() || cancelled(),
+        &|| interrupt.is_triggered() || cancelled() || deadline.is_elapsed(),
         root,
         crate::constants::CODE_SCAN_MAX_TEXT_BYTES,
-    )
-    .map_err(audit_session::scan_error)?;
+    );
+    deadline.check()?;
+    let inputs = inputs.map_err(audit_session::scan_error)?;
     let result = audit_session::drive_session(
         &listing,
         inputs,
         interrupt,
+        deadline,
         progress,
         cancelled,
         |_| {},
