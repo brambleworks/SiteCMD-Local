@@ -434,7 +434,7 @@ fn ordering_authority_must_be_a_github_authority() {
             .as_str(),
         authority
     );
-    for value in ["jane@example.com", "github:test:deploy", ""] {
+    for value in ["jane@example.com", "github:test:deploy"] {
         assert_eq!(
             parse_authority(value).unwrap_err(),
             "--ordering-authority must be the github:<repository id>:<hash> authority SiteCMD named for this site"

@@ -229,6 +229,41 @@ fn deployment_ids_and_targets_survive_both_parsers() {
 }
 
 #[test]
+fn missing_and_empty_deployment_flags_report_which_flag_is_required() {
+    let cases: [(&str, &[&str]); 2] = [
+        ("--deployment-id", &["--commit", "c0ffee1"]),
+        (
+            "--ordering-authority",
+            &[
+                "--deployment-id",
+                "run-42",
+                "--commit",
+                "c0ffee1",
+                "--published",
+                "--ordering-epoch",
+                "1",
+                "--publish-sequence",
+                "1",
+            ],
+        ),
+    ];
+    let errors = cases.map(|(flag, args)| {
+        let supplied_values: [&[&str]; 2] = [&[], &[flag, ""]];
+        supplied_values.map(|supplied| {
+            parse_deploy_args(args.iter().chain(supplied).map(|arg| (*arg).to_owned()))
+                .expect_err("required deployment flag")
+        })
+    });
+    assert_eq!(
+        errors,
+        [
+            ["--deployment-id is required and cannot be empty"; 2],
+            ["--ordering-authority is required and cannot be empty"; 2],
+        ]
+    );
+}
+
+#[test]
 fn i4_uppercase_sha_reports_case_instead_of_lost_length() {
     // I4: the constructor discarded uppercase input before the flag validator saw it.
     let error = parse_deploy_args(

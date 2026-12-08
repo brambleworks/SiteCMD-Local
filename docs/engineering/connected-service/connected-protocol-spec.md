@@ -3607,9 +3607,9 @@ namespaces have independent watermarks and cannot share the head.
 The authority is a concrete identity:
 `{ "kind": "publish_attestation", "authority_id": "…", "epoch": n }`,
 where `authority_id` pins one attestation namespace. Its format is
-`github:<repository id>:<hash>`, with 1 to 20 ASCII digits for the
-repository ID and exactly 64 lowercase hexadecimal digits for the
-SHA-256 hash. The `epoch` increments on every transition.
+`github:<repository id>:<hash>`. The positive repository ID is 1 to 20
+ASCII digits with no leading zeros, and the SHA-256 hash is exactly 64
+lowercase hexadecimal digits. The `epoch` increments on every transition.
 Exactly one authority is active per environment,
 stored as environment state independent of the deployment head, because a
 site may select its authority before its first deployment ever happens.

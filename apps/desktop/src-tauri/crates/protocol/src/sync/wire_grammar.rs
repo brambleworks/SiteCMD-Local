@@ -50,7 +50,7 @@ pub(super) fn repository_id(v: &str) -> bool {
 pub(super) fn ordering_authority_id(v: &str) -> bool {
     v.strip_prefix("github:")
         .and_then(|tail| tail.split_once(':'))
-        .is_some_and(|(id, hash)| repository_id(id) && hex(hash, 64, 64))
+        .is_some_and(|(id, hash)| repository_id(id) && !id.starts_with('0') && hex(hash, 64, 64))
 }
 pub(super) fn git_ref(v: &str) -> bool {
     !v.is_empty()

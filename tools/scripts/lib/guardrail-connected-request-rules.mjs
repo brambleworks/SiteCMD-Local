@@ -20,7 +20,7 @@ const trusted = new Map([
   ],
   [
     `${BASE}crates/protocol/src/sync/wire_grammar.rs`,
-    "513452d27f2301d72c5568e286f0980a7dcd4e927b266f1694c20c6da0f02c2e",
+    "d0b0b5eb7bacf26c248198a0b7761be82928b7ee82aa56077ae4a996235a3bca",
   ],
   [
     `${BASE}crates/protocol/src/manifest.rs`,

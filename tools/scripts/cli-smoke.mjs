@@ -83,12 +83,12 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd connected --help",
     args: ["connected", "--help"],
-    sha256: "ee4e7179bbbf87d0050a826bad90c8db06ff5daeb3b99c7dcd9ff4d8f9034d90",
+    sha256: "4509d3f21adea317ad47938a9724a6b0fb0ef27e033f0d4df9ce8b992b9efe0c",
   },
   {
     label: "sitecmd deploy --help",
     args: ["deploy", "--help"],
-    sha256: "b56b3a3ea290d36f6fb8412a801bb996a34b15f735d5f430e5c8f33f72718dfa",
+    sha256: "fb7f618f989b04916c07ce0b4d46046873c7dff570e101d611ed62ab0b8459ff",
   },
   {
     label: "sitecmd gate --help",
@@ -176,6 +176,7 @@ function checkParserGuards() {
     { args: ["scan", "--cwv"], message: "Unknown option: --cwv" },
     { args: ["scan", "--no-browser"], message: "Unknown option: --no-browser" },
     { args: ["gate", "--db", "sitecmd.db"], message: "Unknown option: --db" },
+    { args: ["deploy", "--ref", "main"], message: "Unknown option: --ref" },
   ];
   for (const { args, message } of invalidCases) {
     const result = spawnSync(BINARY, args, { encoding: "utf8", timeout: 30_000 });

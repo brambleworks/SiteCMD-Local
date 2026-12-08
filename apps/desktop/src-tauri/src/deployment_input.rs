@@ -33,10 +33,10 @@ pub fn parse_flag<T: std::str::FromStr<Err = String>>(
         ));
     }
     value.parse().map_err(|error| match flag {
+        "--deployment-id" | "--ordering-authority" | "--commit" if value.is_empty() => format!("{flag} is required and cannot be empty"),
         "--target" => "--target must be one of production, preview, staging, or development".into(),
         "--ordering-authority" => "--ordering-authority must be the github:<repository id>:<hash> authority SiteCMD named for this site".into(),
         "--deployment-id" | "--predecessor-deployment-id" => format!("{flag} must be 1 to 128 ASCII characters starting with a letter, digit, or underscore, using only letters, digits, and _ . : / + -"),
-        "--commit" if value.is_empty() => format!("{flag} is required and cannot be empty"),
         _ if value.is_empty() => format!("{flag} was given with an empty value; omit it instead"),
         "--commit" | "--previous-sha" => format!("{flag} must be a commit SHA of 7 to 64 lowercase hex digits"),
         "--deployed-at" => "--deployed-at must be an RFC 3339 timestamp with uppercase T, an explicit offset or Z, and at most 9 fractional digits".into(),
