@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::core::git::{run_git_command, GitRun};
+
 pub(super) const NO_REPOSITORY: &str = "Could not tell which GitHub repository this is. Run it from a checkout whose origin is on GitHub, or pass --repo owner/name.";
 const NO_CHECKOUT: &str = "Run sitecmd connect from a checkout of the site's repository.";
 
@@ -44,11 +46,8 @@ pub fn github_repository(remote_url: &str) -> Option<String> {
     repository_name(path.strip_suffix(".git").unwrap_or(&path))
 }
 
-fn git(path: &Path, args: &[&str]) -> Option<String> {
-    let output =
-        crate::core::git::run_git_command(path, args, crate::constants::AUTOFIX_GIT_TIMEOUT, None)
-            .ok()?;
-    output.ok().then(|| output.stdout.trim().to_string())
+fn git(path: &Path, args: &[&str]) -> Result<GitRun, String> {
+    run_git_command(path, args, crate::constants::AUTOFIX_GIT_TIMEOUT, None)
 }
 
 /// Audit the checkout root, even when invoked from one of its subdirectories.
@@ -58,21 +57,43 @@ pub(super) fn checkout(path: Option<&Path>) -> Result<(PathBuf, String), String>
         .map(Ok)
         .unwrap_or_else(std::env::current_dir)
         .map_err(|_| NO_CHECKOUT)?;
-    let root = repository_root(&directory).ok_or(NO_CHECKOUT)?;
+    let root = repository_root(&directory).map_err(|_| NO_CHECKOUT)?;
     let head = crate::core::git::checkout_head(&root).ok_or(NO_CHECKOUT)?;
     Ok((root, head))
 }
 
-pub(super) fn repository_root(directory: &Path) -> Option<PathBuf> {
-    std::fs::canonicalize(git(directory, &["rev-parse", "--show-toplevel"])?).ok()
+pub(super) enum RepositoryRootError {
+    Unavailable,
+    OwnershipRefused,
+}
+
+pub(super) fn repository_root(directory: &Path) -> Result<PathBuf, RepositoryRootError> {
+    use RepositoryRootError::{OwnershipRefused, Unavailable};
+
+    let run = git(directory, &["rev-parse", "--show-toplevel"]).map_err(|_| Unavailable)?;
+    if !run.ok() {
+        return Err(
+            if run
+                .stderr
+                .lines()
+                .any(|line| line.starts_with("fatal: detected dubious ownership in repository at "))
+            {
+                OwnershipRefused
+            } else {
+                Unavailable
+            },
+        );
+    }
+    std::fs::canonicalize(run.stdout.trim()).map_err(|_| Unavailable)
 }
 
 pub(super) fn repository(root: &Path, flag: Option<&str>) -> Result<String, String> {
     if let Some(flag) = flag {
         return repository_name(flag).ok_or_else(|| NO_REPOSITORY.into());
     }
-    git(root, &["remote", "get-url", "origin"])
-        .as_deref()
-        .and_then(github_repository)
-        .ok_or_else(|| NO_REPOSITORY.into())
+    let run = git(root, &["remote", "get-url", "origin"])
+        .ok()
+        .filter(GitRun::ok)
+        .ok_or(NO_REPOSITORY)?;
+    github_repository(run.stdout.trim()).ok_or_else(|| NO_REPOSITORY.into())
 }

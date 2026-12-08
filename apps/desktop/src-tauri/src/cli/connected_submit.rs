@@ -123,6 +123,7 @@ async fn submit(
         )?)
     };
     let connection = open_connection(&args.connection_export, &args.passphrase_env)?;
+    let root = checkout_root(args.project_path.as_deref())?;
     let client = token
         .as_ref()
         .map(|token| connect(token.trim()))
@@ -139,7 +140,6 @@ async fn submit(
         oidc_request(client, &head)?;
     }
 
-    let root = checkout_root(args.project_path.as_deref())?;
     let audit_summary = audit_checkout(&root)?;
     if let Some(notice) = audit_summary.notice() {
         eprintln!("{notice}");

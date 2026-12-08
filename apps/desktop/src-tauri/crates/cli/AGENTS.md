@@ -35,8 +35,9 @@ behavior lives in the runtime; see `../../src/cli/AGENTS.md`.
 2. The parser for that command builds the runtime's argument struct, such as
    `sitecmd_runtime::cli::scan::ScanArgs`. `--help` and `-h` print help and exit 0.
 3. Asynchronous commands run on one Tokio runtime from `build_runtime` in `src/main.rs`.
-4. Results print to stdout and errors to stderr as `Error: ...`; a failed local scan prints
-   `Scan failed: ...`.
+4. Results print to stdout. A failed local scan prints `Scan failed: ...` to stderr. In JSON
+   mode, hosted scans include the error code in the stdout document, alongside the fresh
+   report if a new scan finished and its comparison failed.
 
 Exit codes:
 

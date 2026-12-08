@@ -488,7 +488,17 @@ fn connected_checkout_accepts_a_ci_workspace_outside_home() {
     )
     .expect("project marker");
 
-    audit_checkout(&root).expect("connected audit outside HOME");
+    let git = crate::core::git::run_git_command(
+        &root,
+        &["init", "-q"],
+        crate::constants::AUTOFIX_GIT_TIMEOUT,
+        None,
+    )
+    .unwrap();
+    assert!(git.ok(), "{}", git.stderr);
+    let checkout = checkout_root(Some(&root)).expect("CI repository root outside HOME");
+    assert_eq!(checkout, root);
+    audit_checkout(&checkout).expect("connected audit outside HOME");
 }
 
 #[test]
@@ -688,13 +698,43 @@ fn github_oidc_env(name: &str) -> Option<String> {
 }
 
 #[tokio::test]
+async fn live_submit_refuses_a_subfolder_before_calling_connect() {
+    let (_repo, root, head) = clean_checkout();
+    let subfolder = root.join("subfolder");
+    std::fs::create_dir(&subfolder).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let args = live_submit_args(
+        workspace.path(),
+        "SITECMD_TEST_LIVE_SUBMIT_SUBFOLDER",
+        Some(subfolder),
+        &head,
+    );
+    let (result, requests) =
+        respond_during(vec![(UNATTESTED_HEAD.into(), "200 OK")], async |origin| {
+            run_submit_with(args, through(&origin), &mut std::io::sink()).await
+        })
+        .await;
+    assert_eq!(
+        result.unwrap_err(),
+        "Run this from the repository root. The site's baseline covers the whole repository."
+    );
+    assert!(
+        requests.is_empty(),
+        "an invalid checkout must make no Connect request"
+    );
+}
+
+#[tokio::test]
 async fn a_failed_audit_requests_no_oidc_token() {
+    let (_repo, root, head) = clean_checkout();
+    std::fs::create_dir(root.join(".sitecmd")).unwrap();
+    std::fs::write(root.join(".sitecmd/config.json"), "{").unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let args = live_submit_args(
         workspace.path(),
         "SITECMD_TEST_FAILED_AUDIT_OIDC",
-        Some(workspace.path().join("missing")),
-        "c0ffee1",
+        Some(root),
+        &head,
     );
     let ((result, connect_requests), oidc_requests) =
         respond_during(vec![("{}".into(), "200 OK")], async |oidc_origin| {
@@ -719,7 +759,7 @@ async fn a_failed_audit_requests_no_oidc_token() {
         })
         .await;
     assert!(
-        matches!(result, Err(ConnectStop::Failed(error)) if error.to_lowercase().contains("directory"))
+        matches!(result, Err(ConnectStop::Failed(error)) if error.contains("failed to parse") && error.contains("config.json"))
     );
     assert_eq!(connect_requests.len(), 1);
     assert_eq!(

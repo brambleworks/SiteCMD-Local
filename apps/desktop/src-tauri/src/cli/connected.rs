@@ -209,8 +209,12 @@ pub(super) fn checkout_root(project_path: Option<&Path>) -> Result<PathBuf, Stri
     let directory = path
         .canonicalize()
         .map_err(|error| format!("cannot resolve project path: {error}"))?;
-    let root = connect_repo::repository_root(&directory)
-        .ok_or("Run this from a checkout of the site's repository.")?;
+    let root = connect_repo::repository_root(&directory).map_err(|error| match error {
+        connect_repo::RepositoryRootError::Unavailable =>
+            "Run this from a checkout of the site's repository.",
+        connect_repo::RepositoryRootError::OwnershipRefused =>
+            "Git refused to read this checkout because it belongs to another user. Run SiteCMD as the checkout's owner.",
+    })?;
     if project_path.is_some() && directory != root {
         return Err(
             "Run this from the repository root. The site's baseline covers the whole repository."
@@ -367,6 +371,44 @@ mod tests {
     use crate::connected_service::ACCOUNT_INACTIVE_GATE_NOTICE;
 
     const GATE_SITE_ID: &str = "site_cli_gate";
+
+    #[cfg(unix)]
+    #[test]
+    fn checkout_root_reports_git_ownership_refusal() {
+        use std::os::unix::fs::PermissionsExt;
+
+        const CHILD: &str = "SITECMD_TEST_GIT_ROOT_REFUSAL";
+        if let Ok(expected) = std::env::var(CHILD) {
+            assert_eq!(checkout_root(None).unwrap_err(), expected);
+            return;
+        }
+        let workspace = tempfile::tempdir().unwrap();
+        let git = workspace.path().join("git");
+        for (diagnostic, expected) in [
+            (
+                "fatal: detected dubious ownership in repository at '/workspace/repo'",
+                "Git refused to read this checkout because it belongs to another user. Run SiteCMD as the checkout's owner.",
+            ),
+            (
+                "fatal: not a git repository (or any of the parent directories): .git",
+                "Run this from a checkout of the site's repository.",
+            ),
+        ] {
+            std::fs::write(&git, format!("#!/bin/sh\nprintf '%s\\n' \"{diagnostic}\" >&2\nexit 128\n")).unwrap();
+            std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &format!("{module}::checkout_root_reports_git_ownership_refusal")])
+                .env(CHILD, expected)
+                .env("PATH", workspace.path())
+                .current_dir(workspace.path())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{stdout}");
+            assert!(stdout.contains("1 passed"), "{stdout}");
+        }
+    }
 
     fn gate_args(
         workspace: &std::path::Path,

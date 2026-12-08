@@ -42,6 +42,10 @@ const INVALID_READ_CONFIGURATION: &str =
 const NO_FINISHED_SCAN: &str = "There is no finished hosted scan for this site.";
 const SCAN_HISTORY_UNAVAILABLE: &str =
     "SiteCMD couldn't read this site's scan history, so it can't compare scans.";
+const PREVIOUS_REPORT_UNAVAILABLE: &str = concat!(
+    "SiteCMD doesn't have this site's previous scan report on this machine, so it can't compare scans. ",
+    "Run sitecmd scan --diff to scan now and compare against the latest report.",
+);
 const REQUEST_FAILED: &str = "SiteCMD couldn't complete the hosted scan request.";
 const QUEUED: &str = "Hosted scan queued.";
 const RUNNING: &str = "Hosted scan running.";
@@ -61,9 +65,11 @@ pub enum HostedError {
     InvalidConfiguration,
     NoFinishedScan,
     ScanHistoryUnavailable,
+    PreviousReportUnavailable,
     RequestFailed,
     RateLimited,
     ServiceUnavailable,
+    ReportPrinted(Box<HostedError>),
 }
 
 impl HostedError {
@@ -80,9 +86,11 @@ impl HostedError {
             Self::InvalidConfiguration => "invalid_configuration",
             Self::NoFinishedScan => "no_finished_scan",
             Self::ScanHistoryUnavailable => "scan_history_unavailable",
+            Self::PreviousReportUnavailable => "previous_report_unavailable",
             Self::RequestFailed => "request_failed",
             Self::RateLimited => "rate_limited",
             Self::ServiceUnavailable => "service_unavailable",
+            Self::ReportPrinted(error) => error.code(),
         }
     }
 
@@ -117,9 +125,11 @@ impl std::fmt::Display for HostedError {
             Self::InvalidConfiguration => INVALID_CONFIGURATION,
             Self::NoFinishedScan => NO_FINISHED_SCAN,
             Self::ScanHistoryUnavailable => SCAN_HISTORY_UNAVAILABLE,
+            Self::PreviousReportUnavailable => PREVIOUS_REPORT_UNAVAILABLE,
             Self::RequestFailed => REQUEST_FAILED,
             Self::RateLimited => RATE_LIMITED,
             Self::ServiceUnavailable => UNAVAILABLE,
+            Self::ReportPrinted(error) => return std::fmt::Display::fmt(error, f),
         })
     }
 }
@@ -192,57 +202,59 @@ async fn run_with(
 ) -> Result<u8, HostedError> {
     let (site, site_url) = client::find_site(client, target).await?;
     let cached = dir.and_then(|dir| report::read_artifact(dir).ok());
-    let history_unavailable = |_| HostedError::ScanHistoryUnavailable;
     let mut previous = None;
     let scan = if args.latest {
-        client::scans(client, &site, None)
-            .await
-            .map_err(|error| {
-                if args.diff {
-                    history_unavailable(error)
-                } else {
-                    error
-                }
-            })?
-            .ok_or(HostedError::NoFinishedScan)?
+        let latest = if args.diff {
+            diff_history(client, &site, None).await?
+        } else {
+            client::scans(client, &site, None).await?
+        };
+        latest.ok_or(HostedError::NoFinishedScan)?
     } else {
         if args.diff {
-            if let Some(baseline) = client::scans(client, &site, None)
-                .await
-                .map_err(history_unavailable)?
-            {
-                previous = Report::read(client, &site, &site_url, &baseline).await.ok();
+            if let Some(baseline) = diff_history(client, &site, None).await? {
+                previous = Some(Report::read(client, &site, &site_url, &baseline).await?);
             }
         }
         request_finished_scan(client, &site, clock).await?
     };
     let report = Report::read(client, &site, &site_url, &scan).await?;
     let previous = if args.diff {
-        if let Some(expected) = client::scans(client, &site, Some(&scan.id))
-            .await
-            .map_err(history_unavailable)?
-        {
-            Some(
-                previous
-                    .filter(|old| old.scan_id == expected.id)
-                    .or_else(|| {
-                        cached
-                            .as_ref()?
-                            .baseline_for(&report, &expected.id)
-                            .cloned()
-                    })
-                    .ok_or(HostedError::ScanHistoryUnavailable)?,
-            )
-        } else {
-            None
+        match diff_history(client, &site, Some(&scan.id)).await {
+            Ok(Some(expected)) => previous
+                .filter(|old| old.scan_id == expected.id)
+                .or_else(|| {
+                    cached
+                        .as_ref()?
+                        .baseline_for(&report, &expected.id)
+                        .cloned()
+                })
+                .map(Some)
+                .ok_or(HostedError::PreviousReportUnavailable),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error),
         }
     } else {
-        cached
+        Ok(cached
             .as_ref()
             .and_then(|cached| cached.older_than(&report))
-            .cloned()
+            .cloned())
     };
+    let previous = if args.latest { Ok(previous?) } else { previous };
     report::finish(report, previous, args, dir)
+}
+
+async fn diff_history(
+    client: &ConnectedServiceClient,
+    site: &Identifier,
+    after: Option<&Identifier>,
+) -> Result<Option<Scan>, HostedError> {
+    client::scans(client, site, after)
+        .await
+        .map_err(|error| match error {
+            HostedError::RateLimited | HostedError::SignedOut => error,
+            _ => HostedError::ScanHistoryUnavailable,
+        })
 }
 
 enum ScanRequestError {

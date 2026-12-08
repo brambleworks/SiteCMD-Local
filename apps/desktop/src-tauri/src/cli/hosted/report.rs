@@ -192,6 +192,13 @@ struct View<'a> {
     issues: Vec<FindingView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     diff: Option<Diff<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<ErrorView>,
+}
+
+#[derive(Serialize)]
+struct ErrorView {
+    code: &'static str,
 }
 
 #[derive(Serialize)]
@@ -305,6 +312,7 @@ fn scan_view<'a>(
         categories,
         diff: previous.map(|old| diff(&issues, old)),
         issues,
+        error: None,
     }
 }
 
@@ -409,22 +417,27 @@ pub(crate) fn clean(input: &str) -> String {
 
 pub(super) fn finish(
     current: Report,
-    previous: Option<Report>,
+    previous: Result<Option<Report>, HostedError>,
     args: &ScanArgs,
     dir: Option<&Path>,
 ) -> Result<u8, HostedError> {
+    let (previous, error) = match previous {
+        Ok(previous) => (previous, None),
+        Err(error) => (None, Some(error)),
+    };
     let artifact = Artifact {
         hosted: current,
         previous,
     };
     let baseline = artifact.previous.as_ref().filter(|_| args.diff);
-    let view = view(&artifact.hosted, baseline, args);
+    let mut view = view(&artifact.hosted, baseline, args);
+    view.error = error.as_ref().map(|error| ErrorView { code: error.code() });
     let json = args
         .json
         .then(|| serde_json::to_string_pretty(&view))
         .transpose()
         .map_err(|_| RequestFailed)?;
-    if args.diff && baseline.is_none() {
+    if args.diff && baseline.is_none() && error.is_none() {
         eprintln!("{}", scan::NO_EARLIER_SCAN);
     }
     let exported =
@@ -437,7 +450,10 @@ pub(super) fn finish(
             scan::print_claude_snippet(dir);
         }
     }
-    Ok(exit_code(&view, args))
+    match error {
+        Some(error) => Err(HostedError::ReportPrinted(Box::new(error))),
+        None => Ok(exit_code(&view, args)),
+    }
 }
 
 fn exit_code(view: &View<'_>, args: &ScanArgs) -> u8 {

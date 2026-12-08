@@ -691,7 +691,12 @@ fn dispatch_scan_with(
             match run(scan_args) {
                 Ok(code) => ExitCode::from(code),
                 Err(scan::ScanFailure::Hosted(error)) => {
-                    if json {
+                    if json
+                        && !matches!(
+                            error,
+                            sitecmd_runtime::cli::hosted::HostedError::ReportPrinted(_)
+                        )
+                    {
                         println!("{}", error.json());
                     } else {
                         eprintln!("{error}");

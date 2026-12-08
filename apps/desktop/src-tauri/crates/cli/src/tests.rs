@@ -355,3 +355,44 @@ fn site_not_in_account_exits_two_with_closed_json() {
         Some(r#"{"error":{"code":"site_not_in_account"}}"#)
     );
 }
+
+#[test]
+fn hosted_comparison_failure_after_a_scan_keeps_one_json_document() {
+    use sitecmd_runtime::cli::hosted::HostedError;
+
+    const CHILD: &str = "SITECMD_HOSTED_REPORT_REFUSAL_CHILD";
+    const REPORT: &str = r#"{"issues":[],"error":{"code":"previous_report_unavailable"}}"#;
+    if std::env::var_os(CHILD).is_some() {
+        let status = dispatch_scan_with(
+            ["--url", "https://example.com", "--diff", "--json"]
+                .map(str::to_string)
+                .into_iter(),
+            |_| {
+                println!("{REPORT}");
+                Err(scan::ScanFailure::Hosted(HostedError::ReportPrinted(
+                    Box::new(HostedError::PreviousReportUnavailable),
+                )))
+            },
+        );
+        std::process::exit(if status == ExitCode::from(2) { 2 } else { 99 });
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::hosted_comparison_failure_after_a_scan_keeps_one_json_document",
+            "--quiet",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let json: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.starts_with('{'))
+        .collect();
+    assert_eq!(json, [REPORT]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Run sitecmd scan --diff"), "{stderr}");
+}

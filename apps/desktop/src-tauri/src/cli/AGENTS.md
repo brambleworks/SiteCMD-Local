@@ -42,8 +42,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   engine module evaluates it. Anything else takes the hosted lane, which needs a signed-in token
   and reads or requests a scan through the connected service. Local diffs require a baseline
   for the requested URL. Local JSON diffs use the hosted report shape. A full local scan
-  outside JSON mode writes the .sitecmd artifacts. Hosted diffs fail when the scan history
-  or the confirmed predecessor's report is unavailable.
+  outside JSON mode writes the .sitecmd artifacts. Hosted diffs read the latest report before
+  starting a new scan. If comparison fails after a new report is read, the command still
+  prints and exports that report and exits with the comparison error. A read-only diff requires
+  a cached report for the confirmed predecessor.
 - **Audit.** `audit.rs` validates an optional baseline before `crate::core::audit`, applies
   suppressions, renders the chosen format, and reports whether `--fail-on` was crossed. Baseline
   reads use the engine answer size limit. Baseline reads and absolute report paths may follow
@@ -60,9 +62,9 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   to the open check IDs or their severity counts.
 - **Connected and gate.** Submit, connect, and gate build snapshots from checkout audits in
   memory. Submit and gate default to the Git repository root and require an explicit
-  `--path` to resolve to that root. `sitecmd connected --submit --dry-run` prints the CI
-  payload without contacting Connect. The gate sends its candidate to Connect for comparison
-  against the site's baseline.
+  `--path` to resolve to that root. Submit resolves the root before contacting Connect.
+  `sitecmd connected --submit --dry-run` prints the CI payload without contacting Connect.
+  The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard; the token is stored for that origin.
 - **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
