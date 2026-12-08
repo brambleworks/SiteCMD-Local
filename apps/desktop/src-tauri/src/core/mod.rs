@@ -11,7 +11,7 @@ pub mod fix_templates;
 pub(crate) mod fixes;
 pub mod git;
 pub mod localhost;
-pub mod normalized_scan;
+pub(crate) mod normalized_scan;
 pub mod project_listing;
 pub(crate) mod safe_fs;
 mod scan_scope;

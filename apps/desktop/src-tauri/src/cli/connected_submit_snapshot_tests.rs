@@ -97,32 +97,6 @@ mod standin_snapshots {
     use crate::connected_service::test_double::respond_in_sequence;
     use serde_json::{json, Value};
 
-    #[test]
-    fn standin_normalized_findings_omit_storage_only_fix_prompts() {
-        let (_repo, root, _) = clean_checkout();
-        let report = crate::core::audit::audit_project(&root).unwrap();
-        let batch = crate::core::normalized_scan::normalize_code_scan_with_provenance(
-            &report,
-            1,
-            1,
-            None,
-            "project:1".into(),
-            root.to_string_lossy().into_owned(),
-            0,
-            0,
-            None,
-        )
-        .unwrap();
-        assert!(!batch.findings.is_empty(), "fixture must produce findings");
-        for finding in batch.findings {
-            let finding = serde_json::to_value(finding).unwrap();
-            assert!(
-                finding.get("fixPrompt").is_none(),
-                "normalized finding carries a storage-only fix prompt"
-            );
-        }
-    }
-
     #[tokio::test]
     async fn submit_and_gate_encode_the_same_occurrences() {
         let (_repo, root, head) = clean_checkout();

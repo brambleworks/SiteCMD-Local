@@ -21,7 +21,6 @@ pub use crate::cli::connected::audit_checkout_snapshot;
 pub use crate::cli::fix::FixScanHarness;
 pub use crate::cli::lane::{check_local_fetch_deadline, check_signed_out_local_scan};
 pub use crate::connected_service::autofix_jobs::Committer;
-pub use crate::core::normalized_scan::normalize_code_scan_with_inventory_for_test;
 pub use crate::test_home::tempdir_in_worktree;
 pub use session_host::SessionReport;
 

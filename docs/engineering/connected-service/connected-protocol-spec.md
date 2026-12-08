@@ -912,9 +912,8 @@ to make sure the distinction survives to that layer. `active`,
 Sync is partitioned by submitter and by source, and every submission
 names exactly what its coverage proves. Nothing can delete state it does
 not own, and absence is meaningful only where coverage proves
-observation, which is already the local model's rule ("only successful
-coverage may resolve absent findings", `ScanCoverageManifest` in
-`core/normalized_scan.rs`).
+observation. The shared `covers` function in `crates/protocol/src/coverage.rs`
+requires successful coverage of the pair.
 
 - **Desktop submission** (`POST /v1/sites/{site}/sync/desktop`,
   signed in or a personal token with `submit`): one request carrying one or both source-specific

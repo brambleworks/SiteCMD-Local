@@ -409,34 +409,6 @@ fn suppression_counts_detect_extra_and_missing_lineless_findings() {
 }
 
 #[test]
-fn persisted_metadata_keeps_ordinals_before_suppression_filtering() {
-    // Bug M1: filtered desktop and MCP rows must retain their original group position.
-    let (_, mut report) = fixture();
-    let mut first = report.issues.remove(0);
-    first.line = Some(10);
-    let mut second = first.clone();
-    second.line = Some(20);
-    report.issues = vec![second, first];
-    let batch = crate::core::normalized_scan::normalize_code_scan_with_provenance(
-        &report,
-        1,
-        1,
-        None,
-        "https://example.com".into(),
-        "/tmp/project".into(),
-        1,
-        1,
-        Some(crate::core::code_provenance::CodeCheckoutProvenance::default()),
-    )
-    .unwrap();
-    for (index, expected) in [(0, 2), (1, 1)] {
-        let detail: serde_json::Value =
-            serde_json::from_str(batch.findings[index].detail_json.as_deref().unwrap()).unwrap();
-        assert_eq!(detail["suppressionOrdinal"], expected);
-    }
-}
-
-#[test]
 fn published_finding_uses_the_modules_rule_metadata() {
     // An occurrence can carry an unrelated category and check ID into public output.
     let (root, mut report) = fixture();

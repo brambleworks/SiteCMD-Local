@@ -42,7 +42,7 @@ pub enum DismissalPolicy {
     Blocked {},
 }
 
-/// How the server should read the `groups` member.
+/// Shared wire label for importing lifecycle groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupMode {

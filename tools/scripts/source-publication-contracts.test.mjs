@@ -64,7 +64,7 @@ const rustCanaryCalls = [
   "publish_job::manifest_matches_claim(",
   "publish_job::finding_reports(",
   "issue_fingerprint(",
-  "connected::scan_this_checkout(",
+  "connected::audit_checkout(",
   "connected::build_candidate_snapshot(",
   "serde_json::to_string(&snapshot)",
   "ci_submission_body(",

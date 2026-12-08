@@ -28,8 +28,7 @@ access, and the Web Scan vocabulary.
 - `git.rs`: hardened Git commands for tracked-file checks and checkout provenance.
 - `code_provenance.rs`: checkout identity at the audit boundary.
 - `scan_types.rs`: Web Scan results; it re-exports the protocol vocabulary.
-- `normalized_scan.rs` and `normalized_scan/code.rs`: normalized findings and the Code Scan
-  coverage manifest.
+- `normalized_scan/code.rs`: builds the Code Scan coverage manifest from the module's rule inventory.
 - `localhost.rs`: local environment helpers.
 - `test_support.rs`, `postgres_test_support.rs`: fixtures behind the `test-support` feature.
 
