@@ -3,6 +3,11 @@ use std::path::{Path, PathBuf};
 
 pub const STORAGE_DIR_NAME: &str = "com.sitecmd.app";
 
+#[cfg(windows)]
+pub(crate) const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
+#[cfg(windows)]
+pub(crate) const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
 fn default_app_data_root() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
@@ -95,7 +100,7 @@ pub(crate) fn open_private_file(
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00200000);
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     validate_private_file_target(path)?;
 
@@ -103,7 +108,7 @@ pub(crate) fn open_private_file(
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if file.metadata()?.file_attributes() & 0x400 != 0 {
+        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(io::Error::other("private storage file must be a real file"));
         }
     }

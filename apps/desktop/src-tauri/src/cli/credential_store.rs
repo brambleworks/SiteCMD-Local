@@ -27,6 +27,12 @@ pub enum StoreLocation {
     File(PathBuf),
 }
 
+pub(super) enum Removal {
+    Removed,
+    Missing,
+    Changed,
+}
+
 /// Explicit user choices and the build endpoint may receive an environment bearer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OriginSource {
@@ -179,6 +185,7 @@ impl CredentialStore {
         on_commit: &dyn Fn(&StoreLocation),
     ) -> Result<StoreLocation, String> {
         self.validate_origin()?;
+        let _lock = self.lock_file()?;
         if let Some(entry) = &self.entry {
             // Observe file timestamps before assigning one to a replacement keychain record.
             let _ = self.read_file();
@@ -197,7 +204,7 @@ impl CredentialStore {
             match result {
                 Ok(()) => {
                     on_commit(&StoreLocation::Keyring);
-                    let _ = self.remove_file_record();
+                    let _ = self.remove_file_record(None);
                     return Ok(StoreLocation::Keyring);
                 }
                 Err(Error::NoStorageAccess(_)) => {}
@@ -229,12 +236,13 @@ impl CredentialStore {
     /// Remove local copies from both stores.
     pub fn delete(&self) -> Result<Option<StoreLocation>, String> {
         self.validate_origin()?;
+        let _lock = self.lock_file()?;
         let keyring = self.remove_keyring_record();
-        let file = self.remove_file_record();
+        let file = self.remove_file_record(None);
         match (keyring?, file?) {
             (true, _) => Ok(Some(StoreLocation::Keyring)),
-            (false, true) => Ok(self.file_path.clone().map(StoreLocation::File)),
-            (false, false) => Ok(None),
+            (false, Removal::Removed) => Ok(self.file_path.clone().map(StoreLocation::File)),
+            (false, _) => Ok(None),
         }
     }
 }

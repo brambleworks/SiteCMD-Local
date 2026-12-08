@@ -47,10 +47,10 @@ time from `SITECMD_CONNECTED_ENDPOINT` (see `../build_config.rs`); `for_origin` 
 that a command or Action input names.
 
 Personal tokens are stored per origin in the platform keyring or a private file
-(`cli/credential_store.rs`). Fallback file changes hold the sibling `credentials.lock` across
-the read, modify, and replace or removal. `SITECMD_TOKEN` is used only for an origin named on the
-command line, the build's own endpoint, or a matching `SITECMD_CONNECT_ORIGIN`, never for an
-origin read from repository configuration.
+(`cli/credential_store.rs`). When a storage directory is configured, credential changes hold
+its `credentials.lock` across the read, modify, and replace or removal. `SITECMD_TOKEN` is used only
+for an origin named on the command line, the build's own endpoint, or a matching
+`SITECMD_CONNECT_ORIGIN`, never for an origin read from repository configuration.
 
 Local site scans fetch only loopback pages through `http_client::for_local_scan`; public sites
 are scanned by the hosted scanner through the connected service.

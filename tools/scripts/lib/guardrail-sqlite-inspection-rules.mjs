@@ -10,6 +10,7 @@ export function sqliteInspectionFailures(read) {
   const tests = read(`${core}/engine_io_tests.rs`);
   const candidate = rustFunctionBody(targets, "sqlite_candidate_path") ?? "";
   const inspect = rustFunctionBody(inspection, "inspect_local_sqlite_file") ?? "";
+  const copy = rustFunctionBody(inspection, "copy_sqlite_file") ?? "";
 
   if (
     targets.includes("project_root.canonicalize()") &&
@@ -28,16 +29,27 @@ export function sqliteInspectionFailures(read) {
       "open_project_file",
       "open_file_nofollow(&parent, name, false)",
     ) &&
-    orderedBefore(inspect, "open_project_file(project.directory(), relative)", "std::io::copy(") &&
-    inspect.includes("database.take(SQLITE_INSPECTION_MAX_BYTES + 1)") &&
-    inspect.includes("tempfile::NamedTempFile::new_in(temporary.path())") &&
-    inspect.includes("let path = copy.into_temp_path()") &&
+    inspect.includes("open_project_parent(project.directory(), relative)") &&
+    orderedBefore(inspect, "open_project_file(&parent, name)", "copy_sqlite_file(database,") &&
+    orderedBefore(
+      inspect,
+      "copy_sqlite_file(database,",
+      "open_project_file(&parent, &wal_path(name))",
+    ) &&
+    inspect.includes("let mut remaining = SQLITE_INSPECTION_MAX_BYTES") &&
+    inspect.includes("copy_sqlite_file(wal, temporary.path(), &mut remaining)") &&
+    inspect.includes(".persist_noclobber(wal_path(&path))") &&
+    copy.includes("!metadata.is_file() || metadata.len() > *remaining") &&
+    copy.includes("source.take(*remaining + 1)") &&
+    copy.includes(".checked_sub(copied)") &&
+    copy.includes("tempfile::NamedTempFile::new_in(directory)") &&
     inspect.includes("SQLITE_OPEN_READ_ONLY") &&
     inspect.includes("Connection::open_with_flags(&path, flags)") &&
     targets.includes("rejects_sqlite_network_and_device_prefixes") &&
     targets.includes("dot_root_rejects_unlisted_sqlite") &&
     targets.includes("security_regression_rejects_absolute_sqlite_paths_outside_project") &&
     targets.includes("security_regression_rejects_sqlite_symlinks_that_escape_project") &&
+    inspection.includes("sqlite_inspection_sees_schema_committed_only_to_the_wal") &&
     tests.includes("sqlite_inspection_reads_the_verified_file_not_a_swapped_link")
   ) {
     return [];

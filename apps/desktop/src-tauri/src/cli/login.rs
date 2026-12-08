@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 
-use super::credential_store::{CredentialStore, OriginSource, StoreLocation, StoredToken};
+use super::credential_store::{
+    revoke_token, CredentialStore, OriginSource, Removal, StoreLocation, StoredToken,
+};
 use crate::connected_codes::{wait_for_approval_interruptible, CodeRequest, PollAnswer};
 use crate::connected_service::ConnectedServiceClient;
 use std::sync::Arc;
@@ -216,34 +218,47 @@ async fn logout_with(
         writeln!(stderr, "{ENVIRONMENT_NOTICE}")
             .map_err(|_| "could not display SITECMD_TOKEN notice")?;
     }
-    let mut stored = store.stored_credentials()?;
-    if stored.tokens.is_empty() && stored.errors.is_empty() {
+    let stored = store.stored_credentials()?;
+    if stored.copies.is_empty() && stored.errors.is_empty() {
         return Ok("No SiteCMD sign-in is saved on this computer.".into());
     }
-    let revoked = revoke(origin, &stored.tokens).await;
-    for location in &stored.locations {
-        if let Err(error) = store.remove_stored_location(location) {
-            stored.errors.push(error);
+    let mut errors = stored.errors;
+    let mut messages = Vec::new();
+    let mut signed_out = Vec::new();
+    let mut removed_without_revocation = Vec::new();
+    let mut revocation_failed = false;
+    for copies in stored.copies {
+        let revoked = revoke_token(origin, &copies.token).await.is_ok();
+        revocation_failed |= !revoked;
+        for location in copies.locations {
+            let name = store_name(&location);
+            match store.remove_stored_location(&location, &copies.token) {
+                Ok(Removal::Changed) => {
+                    messages.push(format!("A newer SiteCMD sign-in in {name} was kept."));
+                }
+                Ok(Removal::Removed | Removal::Missing) if revoked => signed_out.push(name),
+                Ok(Removal::Removed | Removal::Missing) => removed_without_revocation.push(name),
+                Err(error) => errors.push(error),
+            }
         }
     }
-    if !stored.errors.is_empty() {
-        if !revoked {
-            stored.errors.push("SiteCMD could not revoke a stored token. Revoke it on your account's Personal tokens page.".into());
-        }
-        return Err(stored.errors.join("\n"));
-    }
-    let name = stored
-        .locations
-        .iter()
-        .map(store_name)
-        .collect::<Vec<_>>()
-        .join(" and ");
-    if revoked {
-        Ok(format!(
+    if !signed_out.is_empty() {
+        let name = signed_out.join(" and ");
+        messages.push(format!(
             "Signed out. The token is revoked and removed from {name}."
-        ))
+        ));
+    }
+    if !removed_without_revocation.is_empty() {
+        let name = removed_without_revocation.join(" and ");
+        errors.push(format!("The token was removed from {name}, but SiteCMD could not revoke it. Revoke it on your account's Personal tokens page."));
+    } else if revocation_failed {
+        errors.push("SiteCMD could not revoke a stored token. Revoke it on your account's Personal tokens page.".into());
+    }
+    if errors.is_empty() {
+        Ok(messages.join("\n"))
     } else {
-        Err(format!("The token was removed from {name}, but SiteCMD could not revoke it. Revoke it on your account's Personal tokens page."))
+        messages.extend(errors);
+        Err(messages.join("\n"))
     }
 }
 

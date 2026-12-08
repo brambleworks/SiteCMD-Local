@@ -89,11 +89,14 @@ pub const CONNECTED_RETRY_BASE_DELAY: Duration = Duration::from_secs(2);
 /// Maximum delay between retries.
 pub const CONNECTED_RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
 
-/// Maximum size of a local SQLite database offered for schema inspection.
+/// Combined size limit for SQLite schema inspection inputs.
 pub const SQLITE_INSPECTION_MAX_BYTES: u64 = 50_000_000;
 
 #[cfg(test)]
 pub const CREDENTIAL_LOCK_TEST_WAIT: Duration = Duration::from_millis(500);
+
+#[cfg(all(test, unix))]
+pub const AUDIT_FIFO_TEST_WAIT: Duration = Duration::from_millis(500);
 
 #[cfg(test)]
 mod tests {

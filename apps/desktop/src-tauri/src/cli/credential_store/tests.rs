@@ -50,6 +50,43 @@ fn concurrent_saves_keep_both_origins() {
 }
 
 #[test]
+fn removing_one_origin_holds_the_credential_lock_for_the_shared_file() {
+    use std::sync::{mpsc, Barrier};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("credentials.json");
+    let removed = CredentialStore::with_store("https://old.example", None, Some(path.clone()));
+    let saved = CredentialStore::with_store("https://new.example", None, Some(path));
+    removed.save(&token(), &|_| {}).unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .open(dir.path().join("credentials.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let ready = Barrier::new(2);
+    let (finished, removal) = mpsc::channel();
+
+    let early = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            ready.wait();
+            finished.send(removed.delete().unwrap()).unwrap();
+        });
+        ready.wait();
+        let early = removal.recv_timeout(crate::constants::CREDENTIAL_LOCK_TEST_WAIT);
+        drop(lock);
+        saved.save(&token(), &|_| {}).unwrap();
+        early
+    });
+    assert_eq!(
+        early,
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "a removal completed while another handle held credentials.lock"
+    );
+    assert!(removed.read_stored().unwrap().is_none());
+    assert_eq!(saved.read_stored().unwrap().unwrap().token_id, "id-fixture");
+}
+
+#[test]
 fn file_round_trip_is_private_and_delete_removes_it() {
     // Bug: a saved CLI token can be readable by other users.
     let dir = tempfile::tempdir().unwrap();

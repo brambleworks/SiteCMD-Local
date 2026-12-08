@@ -11,6 +11,7 @@ import {
 const {
   codeScanSecurityFailures,
   nativeUpdateInventoryFailures,
+  privateStorageSafetyFailures,
 
   releaseArtifactSafetyFailures,
   repoGuardrailFailures,
@@ -170,8 +171,13 @@ describe.concurrent(
     });
 
     it.each([
-      ["open_project_file(project.directory(), relative)", "std::fs::File::open(relative)"],
-      ["database.take(SQLITE_INSPECTION_MAX_BYTES + 1)", "database"],
+      ["open_project_file(&parent, name)", "std::fs::File::open(name)"],
+      ["open_project_file(&parent, &wal_path(name))", "std::fs::File::open(wal_path(name))"],
+      ["source.take(*remaining + 1)", "source"],
+      [
+        "copy_sqlite_file(wal, temporary.path(), &mut remaining)",
+        "copy_wal_without_charging_budget(wal)",
+      ],
     ])("fails when SQLite inspection drops %s", (original, replacement) => {
       expectGuardrailFailure(
         codeScanSecurityFailures,
@@ -181,6 +187,22 @@ describe.concurrent(
           writeFixtureFile(fixtureRoot, file, mustMutate(source, original, replacement));
         },
         "Code Scan local SQLite inspection must stay bounded to the linked project directory and reject symlink escapes.",
+      );
+    });
+
+    it("fails when audit logging can block opening a FIFO", () => {
+      expectGuardrailFailure(
+        privateStorageSafetyFailures,
+        (fixtureRoot) => {
+          const file = "apps/desktop/src-tauri/src/audit_log.rs";
+          const source = readFixtureFile(fixtureRoot, file);
+          writeFixtureFile(
+            fixtureRoot,
+            file,
+            mustMutate(source, "libc::O_NOFOLLOW | libc::O_NONBLOCK", "libc::O_NOFOLLOW"),
+          );
+        },
+        "CLI private state must keep app-data and log directories owner-only",
       );
     });
 

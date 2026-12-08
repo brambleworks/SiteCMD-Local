@@ -67,8 +67,9 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard; the token is stored for that origin.
-- **Logout.** Revoke the tokens from every readable store and remove their local copies.
-  Report any inaccessible store after processing the readable stores.
+- **Logout.** Revoke the tokens from every readable store and remove each matching local copy
+  under the credential lock. Report signed-out copies, concurrent replacements, and stores
+  that still need attention.
 - **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
   to stderr before provisioning repository secrets. If Connect refuses a baseline for incomplete
   coverage, `connect` reports the refusal reasons and up to 20 refused file paths to stderr.

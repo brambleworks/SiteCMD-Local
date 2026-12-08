@@ -1,22 +1,37 @@
 //! Origin-scoped credential enumeration and authenticated token retirement.
 
-use super::{decode_token, CredentialStore, Error, StoreLocation, StoredToken};
+use super::{decode_token, CredentialStore, Error, Removal, StoreLocation, StoredToken};
 use crate::connected_codes::CodeRefusal;
 use crate::connected_service::ConnectedServiceClient;
 
+const KEYCHAIN_LOCKED: &str =
+    "could not access your system's keychain. Unlock it and run sitecmd logout again.";
+
 #[derive(Default)]
 pub(in crate::cli) struct StoredCredentials {
-    pub(in crate::cli) tokens: Vec<StoredToken>,
-    pub(in crate::cli) locations: Vec<StoreLocation>,
+    pub(in crate::cli) copies: Vec<StoredCopies>,
     pub(in crate::cli) errors: Vec<String>,
+}
+
+pub(in crate::cli) struct StoredCopies {
+    pub(in crate::cli) token: StoredToken,
+    pub(in crate::cli) locations: Vec<StoreLocation>,
 }
 
 impl StoredCredentials {
     fn add(&mut self, token: StoredToken, location: StoreLocation) {
-        if !self.tokens.iter().any(|known| known.token == token.token) {
-            self.tokens.push(token);
+        if let Some(copies) = self
+            .copies
+            .iter_mut()
+            .find(|known| known.token.token == token.token)
+        {
+            copies.locations.push(location);
+        } else {
+            self.copies.push(StoredCopies {
+                token,
+                locations: vec![location],
+            });
         }
-        self.locations.push(location);
     }
 }
 
@@ -26,7 +41,11 @@ impl CredentialStore {
         let stored = self.stored_credentials()?;
         match stored.errors.into_iter().next() {
             Some(error) => Err(error),
-            None => Ok(stored.tokens),
+            None => Ok(stored
+                .copies
+                .into_iter()
+                .map(|copies| copies.token)
+                .collect()),
         }
     }
 
@@ -35,7 +54,11 @@ impl CredentialStore {
         let stored = self.stored_credentials()?;
         match stored.errors.into_iter().next() {
             Some(error) => Err(error),
-            None => Ok(stored.locations),
+            None => Ok(stored
+                .copies
+                .into_iter()
+                .flat_map(|copies| copies.locations)
+                .collect()),
         }
     }
 
@@ -49,10 +72,7 @@ impl CredentialStore {
                     Err(error) => stored.errors.push(error),
                 },
                 Err(Error::NoEntry) => {}
-                Err(Error::NoStorageAccess(_)) => stored.errors.push(
-                    "could not access your system's keychain. Unlock it and run logout again."
-                        .into(),
-                ),
+                Err(Error::NoStorageAccess(_)) => stored.errors.push(KEYCHAIN_LOCKED.into()),
                 Err(_) => stored
                     .errors
                     .push("could not read your system's keychain".into()),
@@ -73,11 +93,37 @@ impl CredentialStore {
     pub(in crate::cli) fn remove_stored_location(
         &self,
         location: &StoreLocation,
-    ) -> Result<(), String> {
+        expected: &StoredToken,
+    ) -> Result<Removal, String> {
+        let _lock = self
+            .lock_file()?
+            .ok_or("private credential locking is unavailable")?;
         match location {
-            StoreLocation::Keyring => self.remove_keyring_record().map(|_| ()),
-            StoreLocation::File(_) => self.remove_file_record().map(|_| ()),
+            StoreLocation::Keyring => self.remove_matching_keyring_record(expected),
+            StoreLocation::File(_) => self.remove_file_record(Some(expected)),
         }
+    }
+
+    fn remove_matching_keyring_record(&self, expected: &StoredToken) -> Result<Removal, String> {
+        let Some(entry) = &self.entry else {
+            return Ok(Removal::Missing);
+        };
+        let token = match entry.get_secret() {
+            Ok(bytes) => decode_token(bytes)?,
+            Err(Error::NoEntry) => return Ok(Removal::Missing),
+            Err(Error::NoStorageAccess(_)) => return Err(KEYCHAIN_LOCKED.into()),
+            Err(_) => return Err("could not read your system's keychain".into()),
+        };
+        if token.token != expected.token {
+            return Ok(Removal::Changed);
+        }
+        self.remove_keyring_record().map(|removed| {
+            if removed {
+                Removal::Removed
+            } else {
+                Removal::Missing
+            }
+        })
     }
 }
 

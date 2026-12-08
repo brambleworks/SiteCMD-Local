@@ -281,7 +281,60 @@ async fn logout_retires_the_file_token_when_the_keychain_is_locked() {
         store.read_stored().unwrap().unwrap().token.as_str(),
         "old-bearer"
     );
-    assert!(result.unwrap_err().contains("keychain"));
+    let error = result.unwrap_err();
+    assert!(error.contains(&format!(
+        "Signed out. The token is revoked and removed from {}.",
+        path.display()
+    )));
+    assert!(error.contains("Unlock it and run sitecmd logout again."));
+}
+
+#[tokio::test]
+async fn logout_preserves_the_bearer_saved_while_revoking_an_older_one() {
+    use std::sync::OnceLock;
+
+    for use_keychain in [false, true] {
+        let saving = Arc::new(OnceLock::<CredentialStore>::new());
+        let save_on_revoke = Arc::clone(&saving);
+        let double = ConnectDouble::serve_with_delete_hook(
+            vec![(String::new(), "204 No Content")],
+            Arc::new(move || {
+                save_on_revoke
+                    .get()
+                    .unwrap()
+                    .save(&stored("new-bearer"), &|_| {})
+                    .unwrap();
+            }),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let backend = use_keychain.then(|| keyring_core::mock::Store::new().unwrap() as _);
+        let store = Arc::new(CredentialStore::for_test(
+            &double.origin,
+            OriginSource::Command,
+            backend,
+            Some(dir.path().join("credentials.json")),
+        ));
+        store.save(&stored("old-bearer"), &|_| {}).unwrap();
+        assert!(saving.set(store.reopen_for_test()).is_ok());
+        double.live.lock().unwrap().insert("new-bearer".into());
+
+        let result = logout_with(&double.origin, &store, &mut Vec::new()).await;
+
+        let bearer = store.read_stored().unwrap().map(|token| token.token);
+        assert_eq!(
+            bearer.as_deref().map(String::as_str),
+            Some("new-bearer"),
+            "logout deleted the replacement bearer with keychain={use_keychain}"
+        );
+        let requests = double.captured.await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].contains("Bearer old-bearer"));
+        assert_eq!(*double.live.lock().unwrap(), ["new-bearer".into()].into());
+        let output = result.unwrap();
+        assert!(output.contains("newer SiteCMD sign-in") && output.contains("was kept"));
+        assert!(!output.contains("new-bearer"));
+    }
 }
 
 #[test]

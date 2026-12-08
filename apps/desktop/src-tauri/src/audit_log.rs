@@ -46,7 +46,9 @@ fn record_to(path: &Path, op: &str, detail: serde_json::Value, result: &str) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let Ok(mut file) = options.open(path) else {
         return;
@@ -122,6 +124,37 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn record_to_does_not_block_opening_an_audit_fifo() {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("audit.log");
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: name is a live, null-terminated path within the test directory.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (finished, done) = std::sync::mpsc::channel();
+        let result = std::thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                record_to(&path, "x", serde_json::json!({}), "ok");
+                finished.send(()).unwrap();
+            });
+            let result = done.recv_timeout(crate::constants::AUDIT_FIFO_TEST_WAIT);
+            if result.is_err() {
+                let _reader = std::fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&path)
+                    .unwrap();
+                writer.join().unwrap();
+            }
+            result
+        });
+
+        assert_eq!(result, Ok(()), "audit logging waited for a FIFO reader");
     }
 
     // The writer persists caller-provided detail verbatim; callers own redaction.

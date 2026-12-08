@@ -2,25 +2,25 @@ use crate::constants::SQLITE_INSPECTION_MAX_BYTES;
 use crate::core::database_snapshot::drizzle::{DrizzleMigrations, DEFAULT_TABLE};
 use crate::core::database_snapshot::schema::{schema, Table};
 use crate::core::project_listing::ProjectListing;
-use crate::core::safe_fs::open_project_file;
+use crate::core::safe_fs::{open_project_file, open_project_parent};
+use cap_std::fs::File;
 use rusqlite::Connection;
 use sitecmd_protocol::engine_abi::{
     SchemaIndex, SchemaIndexExpression, SchemaSnapshot, SchemaSource,
 };
 use std::collections::HashSet;
+use std::io;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(in crate::core) fn inspect_local_sqlite_file(
     project: &ProjectListing,
     relative: &Path,
     drizzle: &DrizzleMigrations,
 ) -> Option<SchemaSnapshot> {
-    let database = open_project_file(project.directory(), relative).ok()?;
-    let metadata = database.metadata().ok()?;
-    if !metadata.is_file() || metadata.len() > SQLITE_INSPECTION_MAX_BYTES {
-        return None;
-    }
+    let (parent, name) = open_project_parent(project.directory(), relative).ok()?;
+    let name = Path::new(name);
+    let database = open_project_file(&parent, name).ok()?;
     let builder = tempfile::Builder::new();
     #[cfg(unix)]
     let builder = {
@@ -30,16 +30,20 @@ pub(in crate::core) fn inspect_local_sqlite_file(
         builder
     };
     let temporary = builder.tempdir().ok()?;
-    let mut copy = tempfile::NamedTempFile::new_in(temporary.path()).ok()?;
-    let copied = std::io::copy(
-        &mut database.take(SQLITE_INSPECTION_MAX_BYTES + 1),
-        copy.as_file_mut(),
-    )
-    .ok()?;
-    if copied > SQLITE_INSPECTION_MAX_BYTES {
-        return None;
+    let mut remaining = SQLITE_INSPECTION_MAX_BYTES;
+    let path = copy_sqlite_file(database, temporary.path(), &mut remaining)
+        .ok()?
+        .into_temp_path();
+    match open_project_file(&parent, &wal_path(name)) {
+        Ok(wal) => {
+            copy_sqlite_file(wal, temporary.path(), &mut remaining)
+                .ok()?
+                .persist_noclobber(wal_path(&path))
+                .ok()?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return None,
     }
-    let path = copy.into_temp_path();
 
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -192,6 +196,29 @@ pub(in crate::core) fn inspect_local_sqlite_file(
     ))
 }
 
+fn wal_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push("-wal");
+    name.into()
+}
+
+fn copy_sqlite_file(
+    source: File,
+    directory: &Path,
+    remaining: &mut u64,
+) -> io::Result<tempfile::NamedTempFile> {
+    let metadata = source.metadata()?;
+    if !metadata.is_file() || metadata.len() > *remaining {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut copy = tempfile::NamedTempFile::new_in(directory)?;
+    let copied = std::io::copy(&mut source.take(*remaining + 1), copy.as_file_mut())?;
+    *remaining = remaining
+        .checked_sub(copied)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    Ok(copy)
+}
+
 fn sqlite_index_keys(conn: &Connection, index_name: &str) -> Option<Vec<(u32, Option<String>)>> {
     let quoted_index = quote_sqlite_identifier(index_name);
     let mut pragma = conn
@@ -223,6 +250,69 @@ mod tests {
             Path::new("local.db"),
             &DrizzleMigrations::default(),
         )
+    }
+
+    #[test]
+    fn sqlite_inspection_sees_schema_committed_only_to_the_wal() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("local.db");
+        let keeper = Connection::open(&path).unwrap();
+        keeper
+            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; BEGIN;")
+            .unwrap();
+        keeper
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| {
+                row.get::<_, u32>(0)
+            })
+            .unwrap();
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA wal_autocheckpoint = 0;
+                 CREATE TABLE live_schema (id INTEGER);
+                 CREATE TABLE _prisma_migrations (migration_name TEXT);
+                 INSERT INTO _prisma_migrations VALUES ('0001_live');",
+            )
+            .unwrap();
+        drop(writer);
+        assert!(temp.path().join("local.db-wal").is_file());
+
+        let result = snapshot(temp.path()).unwrap();
+        assert!(result.tables.iter().any(|table| table == "live_schema"));
+        assert_eq!(result.migration_names.prisma.unwrap(), ["0001_live"]);
+        drop(keeper);
+    }
+
+    #[test]
+    fn sqlite_inspection_refuses_a_wal_that_exceeds_the_combined_copy_budget() {
+        let temp = tempfile::tempdir().unwrap();
+        let conn = Connection::open(temp.path().join("local.db")).unwrap();
+        conn.execute("CREATE TABLE sample (id INTEGER)", [])
+            .unwrap();
+        drop(conn);
+        let wal = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(temp.path().join("local.db-wal"))
+            .unwrap();
+        wal.set_len(crate::constants::SQLITE_INSPECTION_MAX_BYTES)
+            .unwrap();
+
+        assert!(snapshot(temp.path()).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sqlite_inspection_refuses_a_linked_wal_sidecar() {
+        let temp = tempfile::tempdir().unwrap();
+        let conn = Connection::open(temp.path().join("local.db")).unwrap();
+        conn.execute("CREATE TABLE sample (id INTEGER)", [])
+            .unwrap();
+        drop(conn);
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        std::os::unix::fs::symlink(outside.path(), temp.path().join("local.db-wal")).unwrap();
+
+        assert!(snapshot(temp.path()).is_none());
     }
 
     #[test]

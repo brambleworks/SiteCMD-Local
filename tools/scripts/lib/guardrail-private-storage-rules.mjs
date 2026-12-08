@@ -9,7 +9,7 @@ export function privateStorageSafetyFailures(read) {
     !appIdentity.includes("from_mode(0o600)") ||
     !appIdentity.includes("custom_flags(libc::O_NOFOLLOW)") ||
     !auditLog.includes("ensure_private_directory(parent)") ||
-    !auditLog.includes("custom_flags(libc::O_NOFOLLOW)") ||
+    !auditLog.includes("custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)") ||
     !auditLog.includes("restrict_open_private_file(&file)")
   ) {
     failures.push(

@@ -79,9 +79,10 @@ access, and the Web Scan vocabulary.
   remaining audit time, whichever is shorter. `a_silent_postgres_server_times_out` in
   `database_snapshot/postgres.rs` checks that expiry closes the socket under either deadline.
 - SQLite resolves scoped paths through the opened project directory after refusing network and
-  device prefixes. Inspection reopens the offered path without following links, reads a bounded
-  private copy of the database file, and removes the copy when inspection ends. Regression tests
-  live in `database_targets.rs` and `engine_io_tests.rs`.
+  device prefixes. Inspection opens the database and any adjacent WAL without following links,
+  copies both into a private directory under one byte limit, and inspects the copy read-only.
+  It removes the copies when inspection ends. Regression tests live in `database_targets.rs`,
+  `database_snapshot/sqlite.rs`, and `engine_io_tests.rs`.
 - Path-kind probes resolve links through the opened project directory. The
   `path_classification_refuses_absolute_symlink_targets` test in `project_listing_tests.rs`
   pins this boundary.
