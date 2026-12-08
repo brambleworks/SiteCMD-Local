@@ -350,29 +350,11 @@ async fn record_provisioned(
     repository: &str,
     sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
 ) -> Result<ProvisionedReceipt, String> {
-    let mut attempt = 1;
-    loop {
-        match client.connect_secrets_provisioned(token, revoked).await {
-            Ok(receipt) => return Ok(receipt),
-            Err(error) => {
-                // allow-inline-duration: Connect's Retry-After header supplies whole protocol seconds.
-                let delay = error
-                    .retry_after
-                    .map(Duration::from_secs)
-                    .unwrap_or(crate::constants::CONNECTED_PROVISIONED_RETRY_DELAY);
-                if error.status == 503
-                    && error.code_refusal() == Some(CodeRefusal::Unavailable)
-                    && attempt < crate::constants::CONNECTED_PROVISIONED_MAX_ATTEMPTS
-                    && delay <= crate::constants::CONNECTED_PROVISIONED_MAX_RETRY_DELAY
-                {
-                    attempt += 1;
-                    sleep(delay).await;
-                } else {
-                    return Err(setup_refusal(&error, repository));
-                }
-            }
-        }
-    }
+    crate::connected_service::retry_transient(sleep, || {
+        client.connect_secrets_provisioned(token, revoked)
+    })
+    .await
+    .map_err(|error| setup_refusal(&error, repository))
 }
 
 async fn write_secrets(

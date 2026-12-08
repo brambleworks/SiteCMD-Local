@@ -358,12 +358,7 @@ async fn wait(
             let scan = match result {
                 Ok(scan) if scan.id == *scan_id => scan,
                 Ok(_) => return Err(HostedError::RequestFailed),
-                Err(error)
-                    if matches!(
-                        (error.status, error.code.as_str()),
-                        (429, "rate_limited") | (503, "restore_in_progress")
-                    ) =>
-                {
+                Err(error) if error.is_transient() => {
                     retry_after = error.retry_after;
                     continue;
                 }

@@ -1,6 +1,8 @@
 //! Connected CI wire-contract tests.
 
 use super::*;
+use crate::connected_service::test_double::{read_request, respond_during};
+use crate::connected_service::{GatePolicy, GateRequest};
 use crate::deployment_input::{DeploymentInput, PublishOrderingInput};
 use serde_json::Value;
 
@@ -10,7 +12,9 @@ use sitecmd_protocol::sync::{
     WireCoverage,
 };
 use sitecmd_protocol::vocab::{IssueConfidence, Severity};
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -64,6 +68,171 @@ fn facts() -> DeploymentFacts {
         published: false,
         ordering: None,
     }
+}
+
+const CI_ACCEPTED: &str = r#"{"event_sequence":1,"status":"applied"}"#;
+const GATE_PASSED: &str =
+    r#"{"verdict":"pass","threshold":"high","counts":{"new":0,"failing":0,"warned":0}}"#;
+
+fn test_client(origin: &str) -> ConnectedServiceClient {
+    ConnectedServiceClient::for_test_endpoint(origin, "sitecmd_ci_do_not_log").unwrap()
+}
+
+fn skip_retry_delay(_: Duration) -> BoxFuture<'static, ()> {
+    Box::pin(async {})
+}
+
+fn gate_request() -> GateRequest {
+    GateRequest {
+        schema_version: SCHEMA_VERSION,
+        site_id: SITE_ID.parse().unwrap(),
+        snapshot: snapshot(),
+        policy: GatePolicy {
+            severity_threshold: "high".parse().unwrap(),
+            strict_detector_changes: false,
+        },
+    }
+}
+
+#[tokio::test]
+async fn transient_failures_are_retried_with_the_same_idempotency_key() {
+    let body = ci_submission_body(SITE_ID, &snapshot(), &facts()).unwrap();
+    let responses = vec![
+        ("{}".into(), "503 Service Unavailable"),
+        ("{}".into(), "503 Service Unavailable"),
+        (CI_ACCEPTED.into(), "200 OK"),
+    ];
+    let delays = RefCell::new(Vec::new());
+    let (result, requests) = respond_during(responses, async |origin| {
+        test_client(&origin)
+            .submit_ci_evidence(SITE_ID, &body, None, |delay| {
+                delays.borrow_mut().push(delay.as_secs());
+                Box::pin(async {})
+            })
+            .await
+    })
+    .await;
+
+    assert_eq!(result.unwrap().event_sequence, Some(1));
+    assert_eq!(*delays.borrow(), [2, 4]);
+    assert_eq!(requests.len(), 3);
+    let expected_header = format!("idempotency-key: {}", ci_idempotency_key(&body));
+    for request in requests {
+        let (headers, sent) = request.split_once("\r\n\r\n").unwrap();
+        assert!(headers
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case(&expected_header)));
+        assert_eq!(sent.as_bytes(), body.as_bytes());
+    }
+}
+
+#[tokio::test]
+async fn refusals_are_not_retried() {
+    let body = ci_submission_body(SITE_ID, &snapshot(), &facts()).unwrap();
+    for (code, status) in [
+        (401, "401 Unauthorized"),
+        (403, "403 Forbidden"),
+        (409, "409 Conflict"),
+        (422, "422 Unprocessable Content"),
+    ] {
+        for transient_first in [false, true] {
+            let mut responses = vec![("{}".into(), status), (CI_ACCEPTED.into(), "200 OK")];
+            if transient_first {
+                responses.insert(0, ("{}".into(), "503 Service Unavailable"));
+            }
+            let (result, requests) = respond_during(responses, async |origin| {
+                test_client(&origin)
+                    .submit_ci_evidence(SITE_ID, &body, None, skip_retry_delay)
+                    .await
+            })
+            .await;
+            assert_eq!(result.unwrap_err().status, code);
+            assert_eq!(requests.len(), 1 + usize::from(transient_first));
+        }
+    }
+}
+
+#[tokio::test]
+async fn gate_does_not_fail_on_the_first_rate_limit() {
+    let responses = vec![
+        ("{}".into(), "429 Too Many Requests"),
+        (GATE_PASSED.into(), "200 OK"),
+    ];
+    let (result, requests) = respond_during(responses, async |origin| {
+        test_client(&origin)
+            .gate(SITE_ID, &gate_request(), skip_retry_delay)
+            .await
+    })
+    .await;
+    assert!(!result.unwrap().failed());
+    assert_eq!(requests.len(), 2);
+}
+
+#[tokio::test]
+async fn deployment_does_not_fail_on_the_first_bad_gateway() {
+    let responses = vec![
+        ("{}".into(), "502 Bad Gateway"),
+        (
+            r#"{"created":true,"deployment":{"provider_deployment_id":"run-42","commit_sha":"c0ffee1","ordering":"creation_sequence"}}"#.into(),
+            "200 OK",
+        ),
+    ];
+    let (result, requests) = respond_during(responses, async |origin| {
+        test_client(&origin)
+            .record_ci_deployment(SITE_ID, &facts(), skip_retry_delay)
+            .await
+    })
+    .await;
+    assert!(result.unwrap().created);
+    assert_eq!(requests.len(), 2);
+}
+
+async fn slow_response(
+    body: &str,
+    run: impl AsyncFnOnce(ConnectedServiceClient) -> Result<(), ConnectedServiceError>,
+) -> Result<(), ConnectedServiceError> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let serve = async {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        read_request(&mut stream).await;
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(31)).await;
+        tokio::time::resume();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(response.as_bytes()).await;
+        drop(listener);
+    };
+    let (result, ()) = tokio::join!(run(test_client(&origin)), serve);
+    result
+}
+
+#[tokio::test]
+async fn gate_does_not_time_out_at_the_short_request_limit() {
+    slow_response(GATE_PASSED, async |client| {
+        client
+            .gate(SITE_ID, &gate_request(), skip_retry_delay)
+            .await
+            .map(|_| ())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn submission_does_not_time_out_at_the_short_request_limit() {
+    let body = ci_submission_body(SITE_ID, &snapshot(), &facts()).unwrap();
+    slow_response(CI_ACCEPTED, async |client| {
+        client
+            .submit_ci_evidence(SITE_ID, &body, None, skip_retry_delay)
+            .await
+            .map(|_| ())
+    })
+    .await
+    .unwrap();
 }
 
 #[test]
@@ -288,7 +457,12 @@ async fn submission_sends_the_github_oidc_witness_in_its_own_sensitive_header() 
     body["summary"] = "CUSTOMER_MACHINE_TEXT".into();
     body["snapshot"]["occurrences"][0]["tool_output"] = "CUSTOMER_MACHINE_TEXT".into();
     client
-        .submit_ci_evidence(SITE_ID, &body.to_string(), Some("signed.github.oidc"))
+        .submit_ci_evidence(
+            SITE_ID,
+            &body.to_string(),
+            Some("signed.github.oidc"),
+            skip_retry_delay,
+        )
         .await
         .expect("submission accepted");
     let request = captured.await.expect("capture task").to_ascii_lowercase();

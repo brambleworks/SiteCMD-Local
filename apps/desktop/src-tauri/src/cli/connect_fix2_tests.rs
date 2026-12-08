@@ -1,8 +1,13 @@
 //! Fix-round regressions for catalog-bound copy.
 
 use serde_json::json;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use tokio::time::Instant;
 
 use super::test_support::{fixture, success, Harness, Reply};
+use super::*;
+use crate::connected_service::test_double::respond_during_with_headers;
 
 const RECOVERY: &str =
     "SiteCMD couldn't finish connecting example-org/example-site. Run the same command again.";
@@ -99,24 +104,50 @@ async fn connect_baseline_preserves_approved_connection_and_epoch_details() {
 }
 
 #[tokio::test]
-async fn connect_provisioning_does_not_wait_past_the_retry_after_limit() {
-    // Bug: deleting the delay ceiling can impose an unbounded wait before another provisioned request.
-    let mut replies = success(1);
-    let mut unavailable = Reply::fixture("secrets-unavailable");
-    unavailable.retry_after = Some(31);
-    replies[8] = unavailable;
-    let harness = Harness::new(replies).await;
-    let result = harness.run().await.0;
-    assert_eq!(
-        harness
-            .routes()
-            .iter()
-            .filter(|r| r.ends_with("secrets-provisioned"))
-            .count(),
-        1
-    );
-    assert!(harness.waits.lock().unwrap().is_empty());
-    assert_eq!(result.unwrap_err(), RECOVERY);
+async fn retry_delay_honors_and_caps_retry_after() {
+    for (headers, seconds) in [
+        (&["Retry-After: 5"][..], 5),
+        (&["Retry-After: 600"][..], 30),
+    ] {
+        let responses = vec![
+            (
+                fixture("secrets-unavailable")["body"].to_string(),
+                "503 Service Unavailable",
+                headers,
+            ),
+            (
+                fixture("secrets-provisioned")["body"].to_string(),
+                "200 OK",
+                &[],
+            ),
+        ];
+        let slept = Arc::new(AtomicU64::new(0));
+        let (receipt, requests) = respond_during_with_headers(responses, async |origin| {
+            let client =
+                ConnectedServiceClient::for_test_endpoint(&origin, "personal-fixture").unwrap();
+            record_provisioned(
+                &client,
+                "connection-fixture",
+                true,
+                "example-org/example-site",
+                |delay| {
+                    tokio::time::pause();
+                    let started = Instant::now();
+                    let slept = Arc::clone(&slept);
+                    Box::pin(async move {
+                        tokio::time::sleep(delay).await;
+                        slept.store(started.elapsed().as_secs(), Ordering::Relaxed);
+                        tokio::time::resume();
+                    })
+                },
+            )
+            .await
+        })
+        .await;
+        assert_eq!(slept.load(Ordering::Relaxed), seconds, "{headers:?}");
+        assert!(receipt.unwrap().provisioned);
+        assert_eq!(requests.len(), 2);
+    }
 }
 
 #[tokio::test]

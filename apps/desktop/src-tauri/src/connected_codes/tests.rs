@@ -90,6 +90,30 @@ pub(super) fn authorization() -> DeviceAuthorization {
 }
 
 #[tokio::test]
+async fn approval_wait_survives_a_failed_poll() {
+    let mut failure = fixture("pending");
+    failure["status"] = 503.into();
+    failure["body"] = serde_json::json!({});
+    let (client, captured) = server_wires(vec![
+        failure.clone(),
+        failure,
+        fixture("pending"),
+        fixture("login"),
+    ])
+    .await;
+    let sleeps = std::cell::RefCell::new(Vec::new());
+    let answer = wait_for_approval(&client, &authorization(), |delay| {
+        sleeps.borrow_mut().push(delay.as_secs());
+        Box::pin(async {})
+    })
+    .await
+    .unwrap();
+    assert!(matches!(answer, PollAnswer::Login { .. }));
+    assert_eq!(*sleeps.borrow(), [10, 20, 5]);
+    assert_eq!(captured.await.unwrap().len(), 4);
+}
+
+#[tokio::test]
 async fn polling_obeys_pending_and_slow_down_intervals() {
     // Bug: the CLI can poll faster than Connect permits after slow_down.
     let (client, captured) = server(&["pending", "slow-down", "pending", "login"]).await;

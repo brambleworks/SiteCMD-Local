@@ -236,6 +236,14 @@ pub(crate) fn credentialed_loopback_client() -> &'static Client {
     &CLIENT
 }
 
+pub(crate) fn credentialed_client_for_url(url: &url::Url) -> &'static Client {
+    if crate::core::localhost::is_strict_localhost(url) {
+        credentialed_loopback_client()
+    } else {
+        credentialed_service_client()
+    }
+}
+
 /// The policy a client applies to every URL a fetched page steers it to. It is
 /// the policy of the origin the client was chosen for, so a redirect reaches
 /// no further than the target the person named.

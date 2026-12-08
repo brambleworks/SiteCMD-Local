@@ -70,12 +70,14 @@ pub const AUTOFIX_BUILD_TIMEOUT: Duration = Duration::from_secs(900);
 /// How much of a build or git log the fix engine keeps in memory.
 pub const AUTOFIX_MAX_LOG_BYTES: usize = 256 * 1024;
 
-/// The provisioning report remains retryable after an unavailable response.
-pub const CONNECTED_PROVISIONED_MAX_ATTEMPTS: usize = 3;
-/// Retry delay when Connect supplies no Retry-After header.
-pub const CONNECTED_PROVISIONED_RETRY_DELAY: Duration = Duration::from_secs(1);
-/// A longer server wait ends this invocation without retrying early.
-pub const CONNECTED_PROVISIONED_MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+/// Request budget for gate and CI evidence submission.
+pub const CONNECTED_SUBMIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Total attempts for retryable connected POSTs.
+pub const CONNECTED_RETRY_MAX_ATTEMPTS: usize = 4;
+/// Initial retry delay when Connect supplies no Retry-After header.
+pub const CONNECTED_RETRY_BASE_DELAY: Duration = Duration::from_secs(2);
+/// Maximum delay between retries.
+pub const CONNECTED_RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
 
 #[cfg(test)]
 mod tests {

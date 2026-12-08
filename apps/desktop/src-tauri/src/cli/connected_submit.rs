@@ -162,6 +162,7 @@ async fn submit(
             &connection.site_id,
             &body,
             oidc_token.as_ref().map(|token| token.as_str()),
+            |delay| Box::pin(tokio::time::sleep(delay)),
         )
         .await
         .map_err(|error| stop(&error, "submission", &args.token_env).unrecorded(""))?;
@@ -290,7 +291,9 @@ async fn deploy(
         .await?;
     args.deployment.validate()?;
     let receipt = client
-        .record_ci_deployment(&site_id, &args.deployment)
+        .record_ci_deployment(&site_id, &args.deployment, |delay| {
+            Box::pin(tokio::time::sleep(delay))
+        })
         .await
         .map_err(|error| stop(&error, "deployment", &args.token_env).unrecorded(""))?;
 

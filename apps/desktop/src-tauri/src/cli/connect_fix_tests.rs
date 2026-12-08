@@ -99,6 +99,7 @@ async fn connect_provisioning_empty_or_transport_failure_uses_approved_recovery(
         let mut empty = fixture("secrets-setup-ci-token");
         empty["body"]["detail"] = json!("");
         replies[8] = if transport {
+            replies.extend([dropped(), dropped(), dropped()]);
             dropped()
         } else {
             Reply::json(409, empty["body"].clone())
@@ -108,7 +109,7 @@ async fn connect_provisioning_empty_or_transport_failure_uses_approved_recovery(
             harness.run().await.0.unwrap_err(),
             "SiteCMD couldn't finish connecting example-org/example-site. Run the same command again."
         );
-        assert_eq!(harness.routes().len(), 9);
+        assert_eq!(harness.routes().len(), if transport { 12 } else { 9 });
     }
 }
 
@@ -148,19 +149,46 @@ async fn connect_provisioning_retries_unavailable_with_retry_after() {
 async fn connect_provisioning_retries_are_bounded_and_end_with_approved_recovery() {
     // Bug: persistent unavailable reports can retry forever or print uncatalogued detail.
     let mut replies = success(1);
-    let unavailable = || {
-        let mut reply = Reply::fixture("secrets-unavailable");
-        reply.retry_after = Some(0);
-        reply
-    };
+    let unavailable = || Reply::fixture("secrets-unavailable");
     replies[8] = unavailable();
-    replies.extend([unavailable(), unavailable()]);
+    replies.extend([
+        unavailable(),
+        unavailable(),
+        unavailable(),
+        Reply::fixture("secrets-provisioned"),
+    ]);
     let harness = Harness::new(replies).await;
     assert_eq!(
         harness.run().await.0.unwrap_err(),
         "SiteCMD couldn't finish connecting example-org/example-site. Run the same command again."
     );
-    assert_eq!(harness.routes().len(), 11);
+    assert_eq!(harness.routes().len(), 12);
+    assert_eq!(
+        harness
+            .waits
+            .lock()
+            .unwrap()
+            .iter()
+            .map(Duration::as_secs)
+            .collect::<Vec<_>>(),
+        [2, 4, 8]
+    );
+}
+
+#[tokio::test]
+async fn provisioning_does_not_stop_at_a_transport_error() {
+    let mut replies = success(1);
+    replies[8] = dropped();
+    replies.push(Reply::fixture("secrets-provisioned"));
+    let harness = Harness::new(replies).await;
+    assert!(harness
+        .run()
+        .await
+        .0
+        .unwrap()
+        .starts_with("Wrote SITECMD_CONNECTION_EXPORT"));
+    assert_eq!(harness.routes().len(), 10);
+    assert_eq!(harness.waits.lock().unwrap()[0].as_secs(), 2);
 }
 
 #[test]

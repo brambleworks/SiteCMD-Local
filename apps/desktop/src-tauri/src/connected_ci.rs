@@ -8,12 +8,16 @@ use sitecmd_protocol::sync::wire::{
     Timestamp,
 };
 
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use sitecmd_protocol::sync::{CodeSnapshot, SCHEMA_VERSION};
 
 use crate::connected_service::deployment_ordering::CiSubmissionAttestation;
 use crate::connected_service::{local_error, ConnectedServiceClient, ConnectedServiceError};
+use crate::constants::{API_TIMEOUT_SHORT, CONNECTED_SUBMIT_TIMEOUT};
 use zeroize::Zeroizing;
 
 /// Domain separator for the submission idempotency key, so the digest of a
@@ -370,9 +374,10 @@ impl ConnectedServiceClient {
         &self,
         site_id: &str,
         facts: &DeploymentFacts,
+        sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
     ) -> Result<DeploymentReceipt, ConnectedServiceError> {
         let url = self.url(&ci_deployments_path(site_id))?;
-        self.request(reqwest::Method::POST, url, None, Some(facts))
+        self.post_retrying(url, None, facts, None, API_TIMEOUT_SHORT, sleep)
             .await
     }
 
@@ -382,18 +387,20 @@ impl ConnectedServiceClient {
         site_id: &str,
         body: &str,
         github_oidc_token: Option<&str>,
+        sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
     ) -> Result<CiSubmissionReceipt, ConnectedServiceError> {
         let submission: CiSubmission = serde_json::from_str(body)
             .map_err(|_| local_error("invalid_payload", "invalid CI submission"))?;
         let body = serde_json::to_string_pretty(&submission)
             .map_err(|_| local_error("invalid_payload", "invalid CI submission"))?;
         let url = self.url(&ci_sync_path(site_id))?;
-        self.request_with_github_oidc(
-            reqwest::Method::POST,
+        self.post_retrying(
             url,
             Some(&ci_idempotency_key(&body).parse().expect("SHA-256 digest")),
-            Some(&submission),
+            &submission,
             github_oidc_token,
+            CONNECTED_SUBMIT_TIMEOUT,
+            sleep,
         )
         .await
     }

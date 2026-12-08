@@ -183,6 +183,7 @@ async fn gate(
                 site_id: connection.site_id.as_str().try_into()?,
                 snapshot,
             },
+            |delay| Box::pin(tokio::time::sleep(delay)),
         )
         .await
         .map_err(|error| ConnectStop::refused(&error, ToString::to_string).ungraded())?;

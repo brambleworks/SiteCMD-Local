@@ -367,6 +367,32 @@ async fn scan_in_progress_waits_on_the_named_scan() {
 }
 
 #[tokio::test]
+async fn hosted_wait_keeps_polling_through_a_transport_error() {
+    let (origin, requests) = respond_in_sequence_with_headers(vec![
+        reply(Value::Null, "bad"),
+        ("{}".into(), "502 Bad Gateway", &["Retry-After: 7"]),
+        ok(applied()),
+    ])
+    .await;
+    let clock = FakeClock::default();
+    let result = wait(
+        &client(&origin),
+        &"site_a".parse().unwrap(),
+        &"hs_a".parse().unwrap(),
+        &clock,
+        clock.now() + HOSTED_SCAN_WAIT_LIMIT,
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(*clock.sleeps.borrow(), [5, 5, 7]);
+    let requests = requests.await.unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests
+        .iter()
+        .all(|request| request_line(request) == "GET /v1/sites/site_a/scans/hs_a HTTP/1.1"));
+}
+
+#[tokio::test]
 async fn poll_honors_retry_after() {
     // Bug: Polling ignores either form of Retry-After or polls sooner than five seconds.
     let dir = tempfile::tempdir().unwrap();
