@@ -2248,8 +2248,8 @@ the stored state; both answer `503 unavailable` so redelivery re-reads GitHub.
 `unlinking`. Removing an installation or repository immediately marks the
 link `unlinking` and revokes its App CI credentials as `access_lost`; a
 redelivery finishes unlinking once setup releases its claim. The repository's
-Actions secrets remain. Activity names the two connection secrets to remove
-only when `connection_secrets_written_at` records their provisioning.
+Actions secrets remain. Activity names `SITECMD_CONNECTION` for removal
+only when `connection_secrets_written_at` records its provisioning.
 
 Setup pull-request deliveries are fenced by GitHub's `updated_at`. A merge
 records `installed` only after Connect reads a workflow on the linked default
@@ -2287,8 +2287,8 @@ prepare outputs `publish = true` and an immutable candidate artifact ID. The
 build job passes its verdict as a job output. Publish requires a passing verdict
 and a matching regenerated Git tree for template edits. The caller passes
 `SITECMD_CONNECTION` as a secret to the reusable workflow,
-which exposes them only to the `publish-job` step. The CLI decrypts the
-export for issue briefs to verify the freshly audited file against the
+which exposes it only to the `publish-job` step. The CLI reads the
+plaintext export for issue briefs to verify the freshly audited file against the
 claimed location hash before asking for an issue token. Rejections report
 structured outcomes to Connect and keep diagnostics in the Actions log.
 
@@ -4876,7 +4876,9 @@ its entry path. The CLI seals it once with GitHub's repository public key in
 a libsodium-compatible sealed box and writes it to `SITECMD_CONNECTION`.
 The CLI retries transient failures fetching the secrets token, reading the
 public key, and writing the secret. The key, export, and owned token buffers
-use zeroizing memory during provisioning. Received application buffers
+use zeroizing memory during provisioning. The CLI measures the plaintext
+JSON length before writing the export to a pre-sized zeroizing buffer, so the
+buffer does not grow while the key is written. Received application buffers
 and formatted bearer temporaries are zeroizing; HTTP header storage and
 reqwest, hyper and TLS transport buffers can retain copies outside application
 zeroization. By-value key copies on the stack remain best effort. Repository
@@ -4884,10 +4886,10 @@ display text is printable and
 capped at 200 characters; raw response fields never become diagnostics.
 
 Every path receiving an installation token attempts its GitHub revocation,
-including preparation, public-key and secret-write failures. Only two
-successful writes allow `POST /v1/connect/secrets-provisioned`, which reports
-whether revocation succeeded. Any accepted `200` report records the CLI's two
-secrets and ends its connection token. The CLI prints the written-secrets
+including preparation, public-key and secret-write failures. A successful
+secret write allows `POST /v1/connect/secrets-provisioned`, which reports
+whether revocation succeeded. Any accepted `200` report records the CLI's
+connection secret and ends its connection token. The CLI prints the secret-write
 confirmation and exits 0 for either boolean. When `provisioned` is false it
 also prints "SiteCMD could not write SITECMD_CI_TOKEN yet. It tries again on its
 own." It does not request a new approval or rotate otherwise valid keys.
@@ -4919,10 +4921,12 @@ after process termination.
 
 A single GitHub PUT replaces the whole connection export. The rotation
 baseline already advanced the key version, so a later failure can leave CI
-with the retired key. If the CLI receives an error after the baseline during
-`connect --rotate`, it exits 2 and prints: "SiteCMD rotated this site's key but
+with the retired key. After the baseline, a failure before the secret is saved
+during `connect --rotate` exits 2 with "SiteCMD rotated this site's key but
 couldn't save it to GitHub. Run sitecmd connect --rotate again." A new approved
-rotation can replace the secret.
+rotation can replace the secret. If the report fails after the write, the CLI
+confirms the saved secret and describes what remains pending. Suspension and GitHub
+disconnection keep their recovery instructions at either secrets door.
 
 The CLI builds connected Code Scan snapshots in memory for `connect`,
 `connected --submit`, and `gate`. Snapshots carry the module manifest digest,
@@ -4935,9 +4939,10 @@ contacting Connect. It includes explicit publish ordering when the caller
 supplies the ordering flags. CI submissions carry code evidence and deployment
 facts. Connect assigns CI occurrence provenance and sequences accepted events.
 
-Connection exports carry encrypted site metadata and a project fingerprint
-key. CI credentials are supplied separately. Key rotation and lifecycle
-mutations are subject to the service's authorization rules.
+Connection exports carry plaintext site metadata and a project fingerprint
+key. During provisioning the CLI stores the export only in the repository's
+GitHub secrets as `SITECMD_CONNECTION`. CI credentials are supplied separately.
+Key rotation and lifecycle mutations are subject to the service's authorization rules.
 
 ## Disclosure contract
 

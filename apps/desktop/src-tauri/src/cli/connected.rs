@@ -198,7 +198,7 @@ pub(super) fn checkout_root(project_path: Option<&Path>) -> Result<PathBuf, Stri
 }
 
 pub(super) struct CheckoutAudit {
-    observed_at: Timestamp,
+    pub(super) observed_at: Timestamp,
     occurrences: Vec<ObservedOccurrence>,
     provenance: CodeCheckoutProvenance,
     coverage: ScanCoverageManifest,

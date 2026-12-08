@@ -125,22 +125,16 @@ async fn retry_delay_honors_and_caps_retry_after() {
         let (receipt, requests) = respond_during_with_headers(responses, async |origin| {
             let client =
                 ConnectedServiceClient::for_test_endpoint(&origin, "personal-fixture").unwrap();
-            record_provisioned(
-                &client,
-                "connection-fixture",
-                true,
-                "example-org/example-site",
-                |delay| {
-                    tokio::time::pause();
-                    let started = Instant::now();
-                    let slept = Arc::clone(&slept);
-                    Box::pin(async move {
-                        tokio::time::sleep(delay).await;
-                        slept.store(started.elapsed().as_secs(), Ordering::Relaxed);
-                        tokio::time::resume();
-                    })
-                },
-            )
+            record_provisioned(&client, "connection-fixture", true, |delay| {
+                tokio::time::pause();
+                let started = Instant::now();
+                let slept = Arc::clone(&slept);
+                Box::pin(async move {
+                    tokio::time::sleep(delay).await;
+                    slept.store(started.elapsed().as_secs(), Ordering::Relaxed);
+                    tokio::time::resume();
+                })
+            })
             .await
         })
         .await;

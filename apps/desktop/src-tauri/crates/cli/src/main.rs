@@ -322,11 +322,8 @@ fn parse_connected_args(mut args: impl Iterator<Item = String>) -> Result<Submit
                     ExportSource::File(next_value(&mut args, "--connection-export")?.into());
             }
             "--connection-env" => {
-                let name = next_value(&mut args, "--connection-env")?;
-                if name.trim().is_empty() {
-                    return Err("--connection-env cannot be empty".into());
-                }
-                connection_export = ExportSource::Env(name);
+                connection_export =
+                    ExportSource::for_env(next_value(&mut args, "--connection-env")?)?;
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;
@@ -377,11 +374,8 @@ fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArg
                     ExportSource::File(next_value(&mut args, "--connection-export")?.into());
             }
             "--connection-env" => {
-                let name = next_value(&mut args, "--connection-env")?;
-                if name.trim().is_empty() {
-                    return Err("--connection-env cannot be empty".into());
-                }
-                connection_export = ExportSource::Env(name);
+                connection_export =
+                    ExportSource::for_env(next_value(&mut args, "--connection-env")?)?;
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;
@@ -425,11 +419,8 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
                     ExportSource::File(next_value(&mut args, "--connection-export")?.into());
             }
             "--connection-env" => {
-                let name = next_value(&mut args, "--connection-env")?;
-                if name.trim().is_empty() {
-                    return Err("--connection-env cannot be empty".into());
-                }
-                connection_export = ExportSource::Env(name);
+                connection_export =
+                    ExportSource::for_env(next_value(&mut args, "--connection-env")?)?;
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;

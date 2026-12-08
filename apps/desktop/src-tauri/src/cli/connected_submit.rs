@@ -1,7 +1,7 @@
 //! Connected-service CI submission and deployment publication.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use sitecmd_protocol::engine_abi::{AuditReport, EngineInfo};
 use zeroize::Zeroizing;
@@ -19,7 +19,7 @@ use crate::core::audit::{
 
 use super::audit_suppressions::SuppressedAudit;
 
-use super::connected::{audit_checkout, build_candidate_snapshot, checkout_root};
+use super::connected::{audit_checkout, build_candidate_snapshot, checkout_root, CheckoutAudit};
 use super::{settle, ConnectStop};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +84,7 @@ async fn run_submit_with(
             args,
             connect,
             stderr,
+            audit_checkout,
             |name| std::env::var(name).ok(),
             GitHubActionsOidcRequest::send,
         )
@@ -96,6 +97,7 @@ async fn submit(
     mut args: SubmitArgs,
     connect: impl Fn(&str) -> Result<ConnectedServiceClient, String>,
     stderr: &mut impl Write,
+    audit: impl FnOnce(&Path) -> Result<CheckoutAudit, String>,
     get_env: impl Fn(&str) -> Option<String>,
     send_oidc: impl AsyncFnOnce(GitHubActionsOidcRequest) -> Result<Zeroizing<String>, String>,
 ) -> Result<String, ConnectStop> {
@@ -127,7 +129,7 @@ async fn submit(
         oidc_request(client, &head)?;
     }
 
-    let audit_summary = audit_checkout(&root)?;
+    let audit_summary = audit(&root)?;
     if let Some(notice) = audit_summary.notice() {
         eprintln!("{notice}");
     }

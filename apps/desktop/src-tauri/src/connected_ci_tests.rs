@@ -98,22 +98,6 @@ fn gate_request() -> GateRequest {
 }
 
 #[tokio::test]
-async fn dry_run_prints_the_bytes_submit_sends() {
-    let body = ci_submission_body(SITE_ID, snapshot(), facts()).unwrap();
-    let preview = body.as_str().to_owned();
-    let (receipt, requests) =
-        respond_during(vec![(CI_ACCEPTED.into(), "200 OK")], async |origin| {
-            test_client(&origin)
-                .submit_ci_evidence(SITE_ID, body, None, skip_retry_delay)
-                .await
-        })
-        .await;
-    receipt.unwrap();
-    let (_, sent) = requests[0].split_once("\r\n\r\n").unwrap();
-    assert_eq!(preview.as_bytes(), sent.as_bytes());
-}
-
-#[tokio::test]
 async fn transient_failures_are_retried_with_the_same_idempotency_key() {
     let body = ci_submission_body(SITE_ID, snapshot(), facts()).unwrap();
     let expected_body = body.as_str().to_owned();

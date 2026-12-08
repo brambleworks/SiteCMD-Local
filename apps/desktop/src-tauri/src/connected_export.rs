@@ -1,6 +1,6 @@
 //! Transfer of a connected site's fingerprint key without a service credential.
 
-use std::io::Read;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,13 @@ impl Default for ExportSource {
 }
 
 impl ExportSource {
+    pub fn for_env(name: String) -> Result<Self, String> {
+        if name.trim().is_empty() {
+            return Err("--connection-env cannot be empty".into());
+        }
+        Ok(Self::Env(name))
+    }
+
     pub(crate) fn open(&self) -> Result<ImportedSiteConnection, String> {
         let serialized = match self {
             Self::Env(name) => {
@@ -123,7 +130,7 @@ fn validate_content(content: &ExportContent) -> Result<(), String> {
 
 pub(crate) fn encode_site_connection(
     connection: &ImportedSiteConnection,
-) -> Result<Zeroizing<String>, String> {
+) -> Result<Zeroizing<Vec<u8>>, String> {
     let content = ExportContent {
         schema_version: EXPORT_SCHEMA_VERSION,
         site_id: connection.site_id.clone(),
@@ -132,12 +139,35 @@ pub(crate) fn encode_site_connection(
         fingerprint_key: hex::encode(connection.fingerprint_key),
     };
     validate_content(&content)?;
-    let serialized = Zeroizing::new(
-        serde_json::to_string(&content).map_err(|_| "failed to encode connection export")?,
-    );
-    if serialized.len() > MAX_CONNECTION_EXPORT_BYTES {
+    serialize_content(&content)
+}
+
+fn serialize_content(content: &ExportContent) -> Result<Zeroizing<Vec<u8>>, String> {
+    struct Length(usize);
+
+    impl Write for Length {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_add(bytes.len())
+                .ok_or_else(|| io::Error::other("export too large"))?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let failed = |_| "failed to encode connection export".to_string();
+    let mut length = Length(0);
+    serde_json::to_writer(&mut length, content).map_err(failed)?;
+    if length.0 > MAX_CONNECTION_EXPORT_BYTES {
         return Err("connection export is too large".into());
     }
+    // Reserve the full size before writing any key material.
+    let mut serialized = Zeroizing::new(Vec::with_capacity(length.0));
+    serde_json::to_writer(&mut *serialized, content).map_err(failed)?;
     Ok(serialized)
 }
 
@@ -172,13 +202,14 @@ mod tests {
             fingerprint_key: [7; KEY_LEN],
         })
         .unwrap();
-        let export: serde_json::Value = serde_json::from_str(secret.as_str()).unwrap();
+        let serialized = std::str::from_utf8(&secret).unwrap();
+        let export: serde_json::Value = serde_json::from_str(serialized).unwrap();
         assert_eq!(export["schema_version"], 1);
         assert_eq!(export["site_id"], "site-example");
         assert_eq!(export["environment_scope_key"], "https://example.com");
         assert_eq!(export["fingerprint_key_version"], 3);
         assert_eq!(export["fingerprint_key"], hex::encode([7; KEY_LEN]));
-        let parsed = decode_site_connection(&secret).unwrap();
+        let parsed = decode_site_connection(serialized).unwrap();
         assert_eq!(parsed.fingerprint_key, [7; KEY_LEN]);
         assert_eq!(parsed.site_id, "site-example");
         assert_eq!(parsed.environment_scope_key, "https://example.com");
@@ -188,12 +219,32 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("connection.json");
-        std::fs::write(&file, secret.as_bytes()).unwrap();
+        std::fs::write(&file, secret.as_slice()).unwrap();
         assert_eq!(ExportSource::File(file).open().unwrap(), parsed);
         let env = "SITECMD_TEST_SINGLE_CONNECTION";
-        std::env::set_var(env, secret.as_str());
+        std::env::set_var(env, serialized);
         assert_eq!(ExportSource::Env(env.into()).open().unwrap(), parsed);
         std::env::remove_var(env);
+    }
+
+    #[test]
+    fn connect_export_plaintext_does_not_grow_while_writing_the_key() {
+        for length in [67, 68, 100, 131] {
+            let export = encode_site_connection(&ImportedSiteConnection {
+                site_id: "s".repeat(36),
+                environment_scope_key: format!("https://example.com/{}", "x".repeat(length - 20)),
+                fingerprint_key_version: 2,
+                fingerprint_key: [0xab; KEY_LEN],
+            })
+            .unwrap();
+
+            assert!(export.len() > 256 && export.len() < 512);
+            assert_eq!(
+                export.capacity(),
+                export.len(),
+                "serialize the full plaintext in one allocation for URL length {length}"
+            );
+        }
     }
 
     #[test]

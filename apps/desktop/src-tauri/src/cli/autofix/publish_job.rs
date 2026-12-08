@@ -59,7 +59,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
                     ExportSource::File(super::next_value(&mut args, "--connection-export")?.into())
             }
             "--connection-env" => {
-                export = ExportSource::Env(super::next_value(&mut args, "--connection-env")?)
+                export = ExportSource::for_env(super::next_value(&mut args, "--connection-env")?)?;
             }
             "--build-result" => {
                 build_result = Some(args.next().ok_or("--build-result requires a value")?)

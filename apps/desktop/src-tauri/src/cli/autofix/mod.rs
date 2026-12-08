@@ -180,6 +180,27 @@ mod tests {
     }
 
     #[test]
+    fn autofix_connection_env_refuses_blank_variable_names() {
+        for command in ["locate", "prepare-job", "publish-job"] {
+            for name in ["", "  "] {
+                let mut args = vec![command];
+                if command != "locate" {
+                    args.extend([
+                        "job_0123456789abcdef",
+                        "--connect-origin",
+                        "https://connect.sitecmd.com",
+                        "--artifact-dir",
+                        "/tmp/artifact",
+                    ]);
+                }
+                args.extend(["--connection-env", name]);
+                let error = parse_args(args.into_iter().map(str::to_owned).collect()).unwrap_err();
+                assert_eq!(error, "--connection-env cannot be empty", "{command}");
+            }
+        }
+    }
+
+    #[test]
     fn parses_locate() {
         let parsed = parse_args(
             [

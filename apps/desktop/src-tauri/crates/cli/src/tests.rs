@@ -396,3 +396,46 @@ fn hosted_comparison_failure_after_a_scan_keeps_one_json_document() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("Run sitecmd scan --diff"), "{stderr}");
 }
+
+#[test]
+fn gate_uses_the_connection_secret_or_the_named_environment_variable() {
+    for (flags, name) in [
+        (&[][..], "SITECMD_CONNECTION"),
+        (
+            &["--connection-env", "CUSTOM_CONNECTION"][..],
+            "CUSTOM_CONNECTION",
+        ),
+    ] {
+        let args = parse_gate_args(flags.iter().map(|arg| (*arg).to_owned())).unwrap();
+        assert_eq!(args.connection_export, ExportSource::Env(name.into()));
+    }
+}
+
+#[test]
+fn submissions_and_deployments_use_the_connection_secret_or_the_named_environment_variable() {
+    for (flags, name) in [
+        (&[][..], "SITECMD_CONNECTION"),
+        (
+            &["--connection-env", "CUSTOM_CONNECTION"][..],
+            "CUSTOM_CONNECTION",
+        ),
+    ] {
+        let deploy = ["--deployment-id", "run-1", "--commit", "c0ffee1"]
+            .into_iter()
+            .chain(flags.iter().copied());
+        let submit = std::iter::once("--submit").chain(deploy.clone());
+        let expected = ExportSource::Env(name.into());
+        assert_eq!(
+            parse_deploy_args(deploy.map(str::to_owned))
+                .unwrap()
+                .connection_export,
+            expected
+        );
+        assert_eq!(
+            parse_connected_args(submit.map(str::to_owned))
+                .unwrap()
+                .connection_export,
+            expected
+        );
+    }
+}

@@ -30,7 +30,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<LocateArgs
                 )?))
             }
             "--connection-env" => {
-                export = ExportSource::Env(super::next_value(&mut args, "--connection-env")?)
+                export = ExportSource::for_env(super::next_value(&mut args, "--connection-env")?)?;
             }
             "--check" => check = Some(super::next_value(&mut args, "--check")?),
             other => return Err(format!("Unknown option: {other}")),

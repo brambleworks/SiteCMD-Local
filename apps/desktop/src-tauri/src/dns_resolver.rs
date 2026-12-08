@@ -71,6 +71,36 @@ mod tests {
     use std::str::FromStr;
 
     #[tokio::test]
+    async fn scan_resolver_refuses_a_non_localhost_name_rebinding_to_loopback() {
+        let loopback = std::cell::Cell::new(false);
+        TEST_LOOKUP.with_borrow_mut(|lookup| {
+            *lookup = Some(Box::new(move |_, port| {
+                let ip = if loopback.replace(true) {
+                    [127, 0, 0, 1]
+                } else {
+                    [93, 184, 215, 14]
+                };
+                Ok(vec![(ip, port).into()])
+            }));
+        });
+        let resolver = policy_resolver(UrlPolicy::Scan);
+        let hostname = || Name::from_str("changes.example").unwrap();
+        let first = resolver.resolve(hostname()).await;
+        let rebound = resolver.resolve(hostname()).await;
+        let localhost = resolver.resolve(Name::from_str("localhost").unwrap()).await;
+        TEST_LOOKUP.with_borrow_mut(|lookup| *lookup = None);
+        assert!(first.is_ok());
+        let Err(error) = rebound else {
+            panic!("a loopback answer for a public hostname was accepted");
+        };
+        assert_eq!(
+            error.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(localhost.is_ok());
+    }
+
+    #[tokio::test]
     async fn resolver_refuses_a_private_answer_without_a_cache() {
         let lookups = std::rc::Rc::new(std::cell::Cell::new(0));
         let counted = lookups.clone();

@@ -847,7 +847,7 @@ async fn standin_an_issue_token_refused_as_inactive_opens_no_issue_and_exits_zer
     )
     .unwrap();
     let connection_path = workspace.path().join("connection.json");
-    std::fs::write(&connection_path, connection.as_bytes()).unwrap();
+    std::fs::write(&connection_path, connection.as_slice()).unwrap();
     let (result, requests) = tokio::time::timeout(
         std::time::Duration::from_secs(30),
         respond_during(

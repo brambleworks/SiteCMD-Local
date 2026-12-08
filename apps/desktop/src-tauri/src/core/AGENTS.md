@@ -44,8 +44,9 @@ access, and the Web Scan vocabulary.
 ## How it works
 
 1. `list_project` walks the root, skipping the directories in the engine host's
-   `walker_pruning`, and charges every visited entry against the traversal budget before applying scope, byte, and depth limits. It records unlisted file
-   indices once for inventory and dependency discovery.
+   `walker_pruning`, and charges every visited entry against the traversal budget before applying
+   scope, byte, and depth limits. It records unlisted file indices once for inventory and dependency
+   discovery.
 2. `engine_facts::session_request` builds the `SessionBegin` request and the file offers. With
    `--inspect-local-databases` it charges dotenv bytes and 64 bytes per retained key against the
    shared text budget and offers local database targets. The engine reads example env files

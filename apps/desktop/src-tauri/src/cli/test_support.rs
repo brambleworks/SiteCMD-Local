@@ -32,7 +32,7 @@ pub(crate) fn exported_site(
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     })
     .expect("export");
-    std::fs::write(&export, rendered.as_bytes()).expect("write export");
+    std::fs::write(&export, rendered.as_slice()).expect("write export");
     let token_env = format!("{variable_prefix}_TOKEN");
     std::env::set_var(&token_env, CI_TOKEN);
     (ExportSource::File(export), token_env)

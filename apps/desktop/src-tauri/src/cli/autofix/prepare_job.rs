@@ -61,7 +61,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PrepareJob
                 )?))
             }
             "--connection-env" => {
-                export = ExportSource::Env(super::next_value(&mut args, "--connection-env")?)
+                export = ExportSource::for_env(super::next_value(&mut args, "--connection-env")?)?;
             }
             "--artifact-dir" => {
                 artifact_dir = Some(PathBuf::from(super::next_value(

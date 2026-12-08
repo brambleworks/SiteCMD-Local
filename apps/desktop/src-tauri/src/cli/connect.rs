@@ -202,50 +202,62 @@ async fn connect_with(
             return Err(baseline_refusal(&error, &display_repository));
         }
     };
-    let provisioned = async {
-        if receipt.key_version != i64::from(connection.fingerprint_key_version) {
-            return Err("SiteCMD returned an unexpected baseline key version".into());
-        }
-        let baseline_notice = match receipt.status {
-            BaselineStatus::Bootstrapped => {
-                format!("Sent this checkout's findings as {host}'s first code baseline.")
-            }
-            BaselineStatus::Applied => "Sent this checkout's findings under the new key.".into(),
-        };
-        notice(stderr, &baseline_notice)?;
-        if receipt.withheld_routes > 0 {
-            let left_out = if receipt.withheld_routes == 1 {
-                "SiteCMD left out 1 page whose address looks like it holds a secret.".to_string()
-            } else {
-                format!(
-                    "SiteCMD left out {} pages whose addresses look like they hold secrets.",
-                    receipt.withheld_routes
-                )
-            };
-            notice(stderr, &left_out)?;
-        }
-        connection.environment_scope_key = site_url;
-        let token = retry_transient(&sleep, || client.connect_secrets_token(&connection_token))
-            .await
-            .map_err(|error| secrets_refusal(&error, &display_repository))?;
-        let written = write_secret(github, &token, &approved_repository, &connection, &sleep).await;
-        let revoked = github.revoke_installation_token(&token.token).await;
-        written?;
-        record_provisioned(
-            client,
-            &connection_token,
-            revoked,
-            &display_repository,
-            sleep,
-        )
-        .await
-    }
-    .await;
-    let receipt = provisioned.map_err(|error| {
+    let before_save = |error: String| {
         if args.rotate {
             ROTATION_FAILED.into()
         } else {
             error
+        }
+    };
+    if receipt.key_version != i64::from(connection.fingerprint_key_version) {
+        return Err(before_save(
+            "SiteCMD returned an unexpected baseline key version".into(),
+        ));
+    }
+    let baseline_notice = match receipt.status {
+        BaselineStatus::Bootstrapped => {
+            format!("Sent this checkout's findings as {host}'s first code baseline.")
+        }
+        BaselineStatus::Applied => "Sent this checkout's findings under the new key.".into(),
+    };
+    notice(stderr, &baseline_notice).map_err(before_save)?;
+    if receipt.withheld_routes > 0 {
+        let left_out = if receipt.withheld_routes == 1 {
+            "SiteCMD left out 1 page whose address looks like it holds a secret.".to_string()
+        } else {
+            format!(
+                "SiteCMD left out {} pages whose addresses look like they hold secrets.",
+                receipt.withheld_routes
+            )
+        };
+        notice(stderr, &left_out).map_err(before_save)?;
+    }
+
+    connection.environment_scope_key = site_url;
+    let token = retry_transient(&sleep, || client.connect_secrets_token(&connection_token))
+        .await
+        .map_err(|error| {
+            let message = secrets_refusal(&error, &display_repository);
+            match error.code_refusal() {
+                Some(CodeRefusal::InstallationSuspended | CodeRefusal::GithubNotConnected) => {
+                    message
+                }
+                _ => before_save(message),
+            }
+        })?;
+    let written = write_secret(github, &token, &approved_repository, &connection, &sleep).await;
+    let revoked = github.revoke_installation_token(&token.token).await;
+    written.map_err(before_save)?;
+    let receipt = record_provisioned(client, &connection_token, revoked, sleep)
+    .await
+    .map_err(|error| {
+        if args.rotate {
+            let recovery = setup_recovery(&error, &display_repository).unwrap_or_else(|| {
+                "SiteCMD could not confirm provisioning. The CI token or workflow setup may still be pending.".into()
+            });
+            format!("Saved {CONNECTION_SECRET} to {display_repository}'s Actions secrets. {recovery}")
+        } else {
+            setup_refusal(&error, &display_repository)
         }
     })?;
     let final_line = if args.rotate {
@@ -333,8 +345,14 @@ fn secrets_refusal(error: &ConnectedServiceError, repository: &str) -> String {
 }
 
 fn setup_refusal(error: &ConnectedServiceError, repository: &str) -> String {
+    setup_recovery(error, repository).unwrap_or_else(|| {
+        format!("SiteCMD couldn't finish connecting {repository}. Run the same command again.")
+    })
+}
+
+fn setup_recovery(error: &ConnectedServiceError, repository: &str) -> Option<String> {
     let detail = match error.code_refusal() {
-        Some(CodeRefusal::InstallationSuspended) => return format!("The SiteCMD app's access to {repository} is suspended on GitHub. Unsuspend it there, then run the same command again."),
+        Some(CodeRefusal::InstallationSuspended) => return Some(format!("The SiteCMD app's access to {repository} is suspended on GitHub. Unsuspend it there, then run the same command again.")),
         Some(
             CodeRefusal::CiTokenRefused
                 | CodeRefusal::SetupPullRequestRefused
@@ -343,25 +361,18 @@ fn setup_refusal(error: &ConnectedServiceError, repository: &str) -> String {
                 | CodeRefusal::ConnectionSpent
                 | CodeRefusal::GithubNotConnected
         ) => printable(&error.message, 500),
-        _ => String::new(),
+        _ => return None,
     };
-    if detail.is_empty() {
-        format!("SiteCMD couldn't finish connecting {repository}. Run the same command again.")
-    } else {
-        detail
-    }
+    (!detail.is_empty()).then_some(detail)
 }
 
 async fn record_provisioned(
     client: &ConnectedServiceClient,
     token: &str,
     revoked: bool,
-    repository: &str,
     sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
-) -> Result<ProvisionedReceipt, String> {
-    retry_transient(sleep, || client.connect_secrets_provisioned(token, revoked))
-        .await
-        .map_err(|error| setup_refusal(&error, repository))
+) -> Result<ProvisionedReceipt, ConnectedServiceError> {
+    retry_transient(sleep, || client.connect_secrets_provisioned(token, revoked)).await
 }
 
 async fn write_secret(
@@ -380,7 +391,7 @@ async fn write_secret(
     })
     .await
     .map_err(|_| WRITE_REFUSED)?;
-    let sealed = seal_for_github(&public_key, export.as_bytes()).map_err(|_| WRITE_REFUSED)?;
+    let sealed = seal_for_github(&public_key, export.as_slice()).map_err(|_| WRITE_REFUSED)?;
     retry_transient(sleep, || {
         github.put_repository_secret(
             &token.token,

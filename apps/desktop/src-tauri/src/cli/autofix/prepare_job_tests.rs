@@ -558,7 +558,7 @@ async fn prepare_fixture(root: &Path, head: &str, workspace: &Path) -> PrepareJo
     )
     .unwrap();
     let export_path = workspace.join("export.json");
-    std::fs::write(&export_path, export.as_bytes()).unwrap();
+    std::fs::write(&export_path, export.as_slice()).unwrap();
     let ((outcome, args), requests) =
         respond_during(vec![(fixture_claim(head), "200 OK")], async |origin| {
             let args = PrepareJobArgs {

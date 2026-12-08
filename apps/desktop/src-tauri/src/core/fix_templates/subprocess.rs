@@ -265,7 +265,7 @@ mod tests {
         let parent = |name: &str| match name {
             "PATH" => Some("/usr/bin".to_string()),
             "HOME" => Some("/home/runner".to_string()),
-            "INPUT_CONNECTION_EXPORT"
+            "SITECMD_CONNECTION"
             | "SITECMD_CI_TOKEN"
             | "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
             | "GITHUB_TOKEN" => Some("secret".to_string()),

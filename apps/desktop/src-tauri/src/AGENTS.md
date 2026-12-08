@@ -48,7 +48,8 @@ that a command or Action input names.
 Connected-service, GitHub API, and GitHub Actions OIDC requests use the system proxy matcher
 that reqwest uses, including `NO_PROXY`. When it selects a proxy, the proxy resolves the
 destination. The CLI requires HTTPS and checks the URL for prohibited hosts and IP literals.
-Direct requests check DNS answers before sending and resolve and check them again when opening a connection.
+Direct requests check DNS answers before sending and check fresh answers when opening a
+connection.
 
 Personal tokens are stored per origin in the platform keyring or a private file
 (`cli/credential_store.rs`). When a storage directory is configured, credential changes hold
@@ -67,8 +68,9 @@ are scanned by the hosted scanner through the connected service.
 - Validate scan targets, redirects, callbacks, webhooks, and sitemap fetches through
   `network_policy::validate_url` with the correct policy (convention, not checked). The
   credentialed transport selects the matching URL checks for direct and proxied requests.
-  The connection resolver checks fresh DNS answers against the policy and refuses non-localhost names
-  that resolve to loopback: `/tools/scripts/lib/guardrail-code-scan-security-rules.mjs`.
+  The connection resolver checks fresh DNS answers against the policy. The
+  `scan_resolver_refuses_a_non_localhost_name_rebinding_to_loopback` test in `dns_resolver.rs`
+  checks that non-localhost names cannot resolve to loopback addresses.
 - rustls client configs bind a crypto provider with `builder_with_provider`:
   `/tools/scripts/lib/guardrail-rustls-provider-rules.mjs`.
 - `tracing::instrument` never records raw or secret-like fields:
@@ -78,7 +80,6 @@ are scanned by the hosted scanner through the connected service.
   writes refuse symlinks: `/tools/scripts/lib/guardrail-private-storage-rules.mjs`.
 - Connected requests serialize only audited request types; `connected_service/request_body.rs`
   is pinned by digest in `/tools/scripts/lib/guardrail-connected-request-rules.mjs`. CI submission
-  hashes and sends the encoded bytes that dry-run previews print. CI submission
   hashes and sends the encoded bytes that dry-run previews print.
 - Dashboard-only Connect calls stay out of this client:
   `/tools/scripts/lib/guardrail-connected-setup-rules.mjs`.
@@ -117,7 +118,6 @@ service, GitHub API, and GitHub Actions OIDC paths.
 - `connected_service/request_body.rs`
 - `http_client.rs`
 - `http_client/system_proxy.rs`
-- `dns_resolver.rs`
 - `dns_resolver.rs`
 - `network_policy.rs`
 - `constants.rs`

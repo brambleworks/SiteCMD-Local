@@ -285,6 +285,46 @@ async fn a_failed_secret_write_after_rotation_says_to_rotate_again() {
 }
 
 #[tokio::test]
+async fn a_rotation_report_failure_confirms_the_secret_was_saved() {
+    let mut replies = success(2);
+    replies[7] = Reply::json(401, json!({"code":"unauthorized"}));
+    let mut harness = Harness::new(replies).await;
+    harness.args.rotate = true;
+    let error = harness.run().await.0.unwrap_err();
+    assert_eq!(error, "Saved SITECMD_CONNECTION to example-org/example-site's Actions secrets. SiteCMD could not confirm provisioning. The CI token or workflow setup may still be pending.");
+    assert_eq!(super::failure_exit_code(&error), 2);
+    assert_eq!(
+        harness.routes()[5],
+        "PUT /repos/example-org/example-site/actions/secrets/SITECMD_CONNECTION"
+    );
+    assert_eq!(harness.routes()[7], "POST /v1/connect/secrets-provisioned");
+}
+
+#[tokio::test]
+async fn rotation_reports_suspension_or_github_disconnection_at_each_secret_door() {
+    for (status, code, recovery) in [
+        (409, "installation_suspended", "The SiteCMD app's access to example-org/example-site is suspended on GitHub. Unsuspend it there, then run the same command again."),
+        (403, "github_not_connected", "Connect GitHub with your own account first."),
+    ] {
+        for step in [3, 7] {
+            let mut replies = success(2);
+            replies[step] = Reply::json(status, json!({"code": code, "detail": recovery}));
+            let mut harness = Harness::new(replies).await;
+            harness.args.rotate = true;
+            let error = harness.run().await.0.unwrap_err();
+            let expected = if step == 7 {
+                format!("Saved SITECMD_CONNECTION to example-org/example-site's Actions secrets. {recovery}")
+            } else {
+                recovery.into()
+            };
+            assert_eq!(error, expected);
+            assert_eq!(super::failure_exit_code(&error), 2);
+            assert_eq!(harness.routes().len(), step + 1);
+        }
+    }
+}
+
+#[tokio::test]
 async fn connect_secret_refusals_revoke_and_never_report_provisioned() {
     // Bug: a failed public-key read or a secret PUT can report success or leak the installation token.
     for step in [4, 5] {

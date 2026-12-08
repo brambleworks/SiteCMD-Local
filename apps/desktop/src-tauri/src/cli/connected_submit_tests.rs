@@ -700,6 +700,66 @@ fn github_oidc_env(name: &str) -> Option<String> {
 }
 
 #[tokio::test]
+async fn dry_run_prints_the_bytes_submit_sends() {
+    let (_repo, root, head) = clean_checkout();
+    let workspace = tempfile::tempdir().unwrap();
+    let live = live_submit_args(
+        workspace.path(),
+        "SITECMD_TEST_SUBMIT_PARITY",
+        Some(root),
+        &head,
+    );
+    let dry = SubmitArgs {
+        dry_run: true,
+        token_env: UNSET_TOKEN_ENV.into(),
+        ..live.clone()
+    };
+    let audit = |root: &std::path::Path| {
+        let mut audit = audit_checkout(root)?;
+        audit.observed_at = jiff::Timestamp::from_millisecond(0).unwrap();
+        Ok(audit)
+    };
+    let preview = submit(
+        dry,
+        |_| panic!("dry run must not open a connection"),
+        &mut std::io::sink(),
+        audit,
+        |_| None,
+        async |_| panic!("dry run must not ask for an OIDC token"),
+    )
+    .await
+    .unwrap();
+
+    let (result, requests) = respond_during(
+        vec![
+            (UNATTESTED_HEAD.into(), "200 OK"),
+            (UNATTESTED_HEAD.into(), "200 OK"),
+            ("{}".into(), "200 OK"),
+        ],
+        async |origin| {
+            submit(
+                live,
+                through(&origin),
+                &mut std::io::sink(),
+                audit,
+                |_| None,
+                async |_| panic!("unattested send must not ask for an OIDC token"),
+            )
+            .await
+        },
+    )
+    .await;
+    result.unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        request_line(&requests[2]),
+        "POST /v1/sites/site_cli_submit/sync/ci HTTP/1.1"
+    );
+    let (_, sent) = requests[2].split_once("\r\n\r\n").unwrap();
+    assert_eq!(preview.as_bytes(), sent.as_bytes());
+}
+
+#[tokio::test]
 async fn live_submit_refuses_a_subfolder_before_calling_connect() {
     let (_repo, root, head) = clean_checkout();
     let subfolder = root.join("subfolder");
@@ -745,6 +805,7 @@ async fn a_failed_audit_requests_no_oidc_token() {
                     args,
                     through(&origin),
                     &mut std::io::sink(),
+                    audit_checkout,
                     github_oidc_env,
                     async |_| {
                         crate::http_client::credentialed_loopback_client()
@@ -794,6 +855,7 @@ async fn the_submission_uses_the_head_read_after_the_audit() {
                 args,
                 through(&origin),
                 &mut std::io::sink(),
+                audit_checkout,
                 github_oidc_env,
                 async |_| {
                     oidc_calls.set(oidc_calls.get() + 1);
@@ -842,6 +904,7 @@ async fn a_head_that_now_requires_oidc_fails_with_the_same_permission_error() {
                     args,
                     through(&origin),
                     &mut std::io::sink(),
+                    audit_checkout,
                     |name| (name == "GITHUB_ACTIONS").then(|| "true".into()),
                     async |_| panic!("no OIDC permission"),
                 )
