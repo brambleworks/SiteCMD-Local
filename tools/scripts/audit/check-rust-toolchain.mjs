@@ -5,6 +5,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  children,
+  readJobs,
+  scalar,
+  workflowFields,
+  workflowSteps,
+} from "../lib/guardrail-workflow-yaml.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const TOML = path.join(ROOT, "apps/desktop/src-tauri/rust-toolchain.toml");
 const DENY_TOML = path.join(ROOT, "apps/desktop/src-tauri/deny.toml");
@@ -68,15 +76,21 @@ for (const required of ["clippy", "rustfmt"]) {
 }
 
 // Keep release-matrix targets installed by the pinned toolchain.
-const tomlTargetsBlock = toml.match(/targets\s*=\s*\[([^\]]*)\]/)?.[1] ?? "";
+const tomlTargetsBlock = toml.replace(/#.*$/gm, "").match(/targets\s*=\s*\[([^\]]*)\]/)?.[1] ?? "";
 const tomlTargets = new Set([...tomlTargetsBlock.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
 if (fs.existsSync(RELEASE_YML)) {
-  const releaseTargets = new Set();
-  for (const m of read(RELEASE_YML).matchAll(/rust_toolchain_targets:\s*([^\n#]+)/g)) {
-    for (const triple of m[1].split(",")) {
-      const trimmed = triple.trim();
-      if (trimmed) releaseTargets.add(trimmed);
-    }
+  const build = readJobs(workflowFields(read(RELEASE_YML))).get("build");
+  const matrix = children(children(build?.get("strategy")).get("matrix"));
+  const releaseTargets = new Set(
+    workflowSteps(matrix.get("include")).flatMap((row) => {
+      const target = scalar(row.get("rust_target"));
+      if (target === "universal-apple-darwin")
+        return ["aarch64-apple-darwin", "x86_64-apple-darwin"];
+      return target ? [target] : [];
+    }),
+  );
+  if (releaseTargets.size === 0) {
+    failures.push("release.yml build matrix does not declare any rust_target values.");
   }
   for (const triple of releaseTargets) {
     if (!tomlTargets.has(triple)) {
@@ -86,8 +100,12 @@ if (fs.existsSync(RELEASE_YML)) {
       );
     }
   }
+  const graph =
+    read(DENY_TOML)
+      .split(/^\[graph\]\s*$/m)[1]
+      ?.split(/^\[/m)[0] ?? "";
   const denyTargets = new Set(
-    [...read(DENY_TOML).matchAll(/triple\s*=\s*"([^"]+)"/g)].map((match) => match[1]),
+    [...graph.replace(/#.*$/gm, "").matchAll(/triple\s*=\s*"([^"]+)"/g)].map((match) => match[1]),
   );
   for (const triple of releaseTargets) {
     if (!denyTargets.has(triple)) {

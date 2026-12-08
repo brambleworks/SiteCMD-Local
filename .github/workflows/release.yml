@@ -891,12 +891,12 @@ jobs:
             --mount "type=bind,source=$PWD/cli-check/sitecmd,target=/usr/local/bin/sitecmd,readonly" \
             "$ALPINE_IMAGE" sh -eu -c '
               test "$(sitecmd --version)" = "sitecmd $EXPECTED_VERSION"
-              sitecmd engine info
+              sitecmd engine info >&2
               fixture=$(mktemp -d)
               printf "{\"name\":\"sitecmd-release-smoke\"}\n" > "$fixture/package.json"
               printf "export const ready = true;\n" > "$fixture/index.js"
               sitecmd audit "$fixture" --format json
-            '
+            ' | jq -e -s 'length == 1 and (.[0].issues | type == "array")' >/dev/null
 
   publish-release:
     name: Publish verified release

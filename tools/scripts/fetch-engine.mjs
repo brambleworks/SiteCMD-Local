@@ -160,7 +160,13 @@ export async function fetchEngine(root) {
       if (actual !== lock.sha256) throw digestMismatch(actual, lock.sha256);
       await rename(module, destination);
     } catch (error) {
-      if (error.cause === "digest-mismatch") await discardInvalidModule(destination, lock.sha256);
+      if (error.cause === "digest-mismatch") {
+        try {
+          await discardInvalidModule(destination, lock.sha256);
+        } catch (cacheError) {
+          error.message += `\nCould not check the cached engine module: ${cacheError.message}`;
+        }
+      }
       throw error;
     }
   });

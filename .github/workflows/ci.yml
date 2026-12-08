@@ -376,10 +376,18 @@ jobs:
           printf 'CARGO_BUILD_JOBS=%s\nVITEST_MAX_WORKERS=%s\n' "$runner_cpus" "$runner_cpus" >> "$GITHUB_ENV"
       - name: Build the stand-in engine
         run: node tools/scripts/build-standin.mjs
+      - name: Install musl build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
       - name: Build the headless CLI
         working-directory: apps/desktop/src-tauri
-        run: cargo build --locked --manifest-path crates/cli/Cargo.toml
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: cargo build --locked --manifest-path crates/cli/Cargo.toml --target x86_64-unknown-linux-musl
       - name: Run stand-in smoke tests
+        env:
+          SITECMD_CLI_BINARY: apps/desktop/src-tauri/target/x86_64-unknown-linux-musl/debug/sitecmd_cli
         run: node tools/scripts/cli-smoke.mjs --standin
 
   cli-linux-arm64:
@@ -417,11 +425,17 @@ jobs:
           printf 'CARGO_BUILD_JOBS=%s\nVITEST_MAX_WORKERS=%s\n' "$runner_cpus" "$runner_cpus" >> "$GITHUB_ENV"
       - name: Build the stand-in engine
         run: node tools/scripts/build-standin.mjs
+      - name: Install musl build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
       - name: Build and run the headless CLI
         working-directory: apps/desktop/src-tauri
+        env:
+          CC_aarch64_unknown_linux_musl: musl-gcc
         run: |
-          cargo build --locked --manifest-path crates/cli/Cargo.toml
-          target/debug/sitecmd_cli --version
+          cargo build --locked --manifest-path crates/cli/Cargo.toml --target aarch64-unknown-linux-musl
+          target/aarch64-unknown-linux-musl/debug/sitecmd_cli --version
 
   guardrails-tests:
     name: Repository guardrail tests

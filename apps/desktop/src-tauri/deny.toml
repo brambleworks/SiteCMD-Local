@@ -1,12 +1,12 @@
 # cargo-deny policy: https://embarkstudios.github.io/cargo-deny/
 
 [graph]
-# Cover desktop, CLI and hosted WebAssembly release targets.
+# Cover CLI and portable engine WebAssembly release targets.
 targets = [
     { triple = "x86_64-apple-darwin" },
     { triple = "aarch64-apple-darwin" },
-    { triple = "x86_64-unknown-linux-gnu" },
-    { triple = "aarch64-unknown-linux-gnu" },
+    { triple = "x86_64-unknown-linux-musl" },
+    { triple = "aarch64-unknown-linux-musl" },
     { triple = "x86_64-pc-windows-msvc" },
     { triple = "wasm32-unknown-unknown" },
 ]

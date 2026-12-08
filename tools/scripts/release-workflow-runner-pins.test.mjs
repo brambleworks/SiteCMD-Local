@@ -5,6 +5,46 @@ import { workflowSafetyFailures } from "./lib/guardrail-workflow-rules.mjs";
 const MATRIX_OS = "${{ matrix.os }}";
 
 it.each([
+  ["cli-build-smoke", "x86_64"],
+  ["cli-linux-arm64", "aarch64"],
+])("rejects a glibc build in CI job %s", (job, arch) => {
+  const target = `${arch}-unknown-linux-musl`;
+  const read = (file) =>
+    file === ".github/workflows/ci.yml"
+      ? realRead(file).replace(`--target ${target}`, `--target ${arch}-unknown-linux-gnu`)
+      : realRead(file);
+  expect(
+    workflowSafetyFailures(read, () => [".github/workflows/ci.yml"], { exported: true }),
+  ).toContain(`ci.yml job ${job} must build ${target}.`);
+});
+
+it.each([
+  ["module-pin", "verify-pin", "ubuntu-22.04", "x86_64"],
+  ["module-pin", "verify-pin", "ubuntu-22.04-arm", "aarch64"],
+  ["cache", "warm-engine-pin", "ubuntu-22.04", "x86_64"],
+  ["cache", "warm-engine-pin", "ubuntu-22.04-arm", "aarch64"],
+])("rejects a glibc %s target in %s on %s", (name, job, runner, arch) => {
+  const target = `${arch}-unknown-linux-musl`;
+  const workflow = `.github/workflows/${name}.yml`;
+  const read = (file) =>
+    file === workflow
+      ? realRead(file).replace(`rust_target: ${target}`, `rust_target: ${arch}-unknown-linux-gnu`)
+      : realRead(file);
+  expect(workflowSafetyFailures(read, () => [workflow], { exported: true })).toContain(
+    `${name}.yml job ${job} must build ${target} on ${runner}.`,
+  );
+});
+
+it("rejects network access in the Alpine release smoke container", () => {
+  const workflow = ".github/workflows/release.yml";
+  const read = (file) =>
+    file === workflow ? realRead(file).replace("--network none", "--network host") : realRead(file);
+  expect(workflowSafetyFailures(read, () => [workflow], { exported: true })).toContain(
+    "release.yml must run the Alpine Linux smoke container with --network none.",
+  );
+});
+
+it.each([
   ["linux-x86_64", "x86_64"],
   ["linux-aarch64", "aarch64"],
 ])("rejects glibc release targets for %s", (target, arch) => {
@@ -68,14 +108,14 @@ it.each([
     "cache",
     "os: ubuntu-22.04\n            prefix:",
     "os: ubuntu-26.04\n            prefix:",
-    "cache.yml job warm-engine-pin must warm ubuntu-22.04 with prefix engine-pin-ubuntu-22.04.",
+    "cache.yml job warm-engine-pin must warm ubuntu-22.04 with prefix engine-pin-ubuntu-22.04-musl.",
   ],
   [
     "cache warmer using the wrong arm64 prefix",
     "cache",
-    "prefix: engine-pin-ubuntu-22.04-arm",
-    "prefix: engine-pin-ubuntu-26.04-arm",
-    "cache.yml job warm-engine-pin must warm ubuntu-22.04-arm with prefix engine-pin-ubuntu-22.04-arm.",
+    "prefix: engine-pin-ubuntu-22.04-arm-musl",
+    "prefix: engine-pin-ubuntu-26.04-arm-musl",
+    "cache.yml job warm-engine-pin must warm ubuntu-22.04-arm with prefix engine-pin-ubuntu-22.04-arm-musl.",
   ],
   [
     "cache warmer ignoring the matrix prefix",

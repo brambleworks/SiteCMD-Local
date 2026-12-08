@@ -9,7 +9,8 @@ the settings contracts that tooling checks against the live repository.
 - `workflows/ci.yml`: the `CI` workflow. Its final `CI` job is the one required check; it passes
   only when every other job passed or was allowed to skip.
 - `workflows/cache.yml`: warms the Rust and pnpm caches, including those used by the engine pin
-  check, on `main` when dependency lockfiles or toolchains change.
+  check, on `main` when dependency lockfiles or toolchains change. The Linux engine pin caches
+  match the musl targets and prefixes in `workflows/module-pin.yml`.
 - `workflows/module-pin.yml`: builds the CLI with the public engine module, verifies its embedded
   pin, and reports the module load time on all four runner platforms. A new revision cancels its
   pull request's superseded builds.
@@ -54,7 +55,8 @@ the settings contracts that tooling checks against the live repository.
 
 Rust jobs build the stand-in with `node tools/scripts/build-standin.mjs` and set
 `SITECMD_ENGINE_WASM` and `SITECMD_ENGINE_UNPINNED`, so CI never needs the engine module. The
-Rust test job also compiles the runtime with `test-support` for downstream crates. The public tree
+Linux CLI smoke jobs and public engine pin workflow build the shipped musl targets before release.
+The Rust test job also compiles the runtime with `test-support` for downstream crates. The public tree
 job runs only for pull requests in brambleworks/SiteCMD-Local and uses the base commit's copy of the
 history guard to check the pull request's commits. The gate Action installs the
 CLI with `actions/setup-sitecmd/install.sh` and passes `SITECMD_CONNECTION` and the CI token
@@ -75,8 +77,9 @@ verification environment runs without review, and the four signing and publishin
 require approval. Downstream release artifacts are retained for seven days. Each platform verifier
 checks the signed archive and embedded pin before publication. The Linux verifier checks the ELF
 headers for dynamic linking and smoke tests `--version`, `engine info`, and a fixture audit in
-digest-pinned Alpine. The Windows verifier matches the embedded Authenticode signer's subject
-and durable Azure profile EKU to the probe.
+digest-pinned Alpine without network access. It parses the audit JSON and checks for an issues
+array. The Windows verifier matches the embedded Authenticode signer's subject and durable Azure
+profile EKU to the probe.
 [Azure certificate profile EKU](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management#certificate-profile-eku)
 
 The checkout-free publisher creates R2 objects conditionally. On an AWS CLI `PreconditionFailed`

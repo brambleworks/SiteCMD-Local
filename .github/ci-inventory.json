@@ -136,7 +136,7 @@
   },
   {
     "check": "cli-build",
-    "command": "cargo build --locked --manifest-path crates/cli/Cargo.toml",
+    "command": "cargo build --locked --manifest-path crates/cli/Cargo.toml --target x86_64-unknown-linux-musl",
     "job": "cli-build-smoke",
     "stages": ["queue"],
     "was": "gate"
@@ -185,7 +185,7 @@
   },
   {
     "check": "cli-linux-arm64",
-    "command": "cargo build --locked --manifest-path crates/cli/Cargo.toml\ntarget/debug/sitecmd_cli --version",
+    "command": "cargo build --locked --manifest-path crates/cli/Cargo.toml --target aarch64-unknown-linux-musl\ntarget/aarch64-unknown-linux-musl/debug/sitecmd_cli --version",
     "job": "cli-linux-arm64",
     "stages": ["queue"],
     "was": "rust-tests.yml"
@@ -255,7 +255,7 @@
   },
   {
     "check": "embedded-engine-pin",
-    "command": "node tools/scripts/fetch-engine.mjs\ncargo build --release --locked --manifest-path crates/cli/Cargo.toml\nnode tools/scripts/verify-engine-pin.mjs \"$binary\"",
+    "command": "node tools/scripts/fetch-engine.mjs\ncargo build --release --locked --manifest-path crates/cli/Cargo.toml \"$@\"\nnode tools/scripts/verify-engine-pin.mjs \"$binary\"",
     "job": "verify-pin",
     "workflow": "module-pin.yml",
     "stages": ["pr", "push"],

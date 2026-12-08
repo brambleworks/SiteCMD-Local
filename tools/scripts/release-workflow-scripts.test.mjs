@@ -60,6 +60,36 @@ describe("release workflow scripts", () => {
   });
 
   it.each([
+    ["invalid JSON", false],
+    ["{}", false],
+    ['{"issues":[]}', true],
+  ])("rejects a malformed Alpine audit report (%s)", (report, passes) => {
+    const workflow = workflowFields(read(".github/workflows/release.yml"));
+    const step = workflowJobSteps(readJobs(workflow))
+      .get("verify-release")
+      .find((entry) => scalar(entry.get("name")) === "Smoke test the Linux CLI on Alpine");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "sitecmd-alpine-report-"));
+    try {
+      fs.writeFileSync(path.join(root, "docker"), '#!/bin/sh\nprintf "%s\\n" "$AUDIT_REPORT"\n', {
+        mode: 0o700,
+      });
+      const result = spawnSync("bash", ["-eo", "pipefail", "-c", runCommand(step)], {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${root}${path.delimiter}${process.env.PATH}`,
+          AUDIT_REPORT: report,
+        },
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status === 0, result.stderr).toBe(passes);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
     ["SHA256SUMS", 1],
     ["SHA256SUMS.minisig", 1],
     ["none", 0],

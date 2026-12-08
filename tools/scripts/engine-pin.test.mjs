@@ -161,6 +161,22 @@ it.each(["public", "GitHub"])("a_bad_download_keeps_a_valid_cached_module (%s)",
   expect(readdirSync(path.dirname(cached))).toEqual([moduleName]);
 });
 
+it("a_cache_read_error_does_not_hide_the_download_digest_mismatch", async () => {
+  const root = fixture();
+  const cached = path.join(root, modulePath);
+  mkdirSync(cached);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("different module")),
+  );
+  const { fetchEngine } = await import("./fetch-engine.mjs");
+
+  await expect(fetchEngine(root)).rejects.toThrow(
+    /^Engine SHA-256.*engine\.lock[^\n]*\nCould not check the cached engine module: EISDIR/,
+  );
+  expect(readdirSync(path.dirname(cached))).toEqual([moduleName]);
+});
+
 it("fetch_writes_no_bytes_whose_digest_is_wrong", async () => {
   // Downloaded bytes reach the disk before their digest is checked.
   const root = fixture();
