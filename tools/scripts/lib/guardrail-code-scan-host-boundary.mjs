@@ -326,11 +326,14 @@ export function codeScanHostBoundaryFailures(read, listFiles) {
     ...factPaths.filter((path) =>
       boundedHostReaders.some((module) => isModuleFile(path, `${native}/${module}`)),
     ),
+    `${runtime}/cli/init.rs`,
+    `${native}/fix_templates/build_check.rs`,
+    `${native}/fix_templates/hosts.rs`,
   ];
   if (
     rawReadPaths.some((path) =>
       /\bfs\s*::\s*(?:read(?:_to_string)?|File\s*::\s*open)\s*\(|\bFile\s*::\s*open\s*\(/.test(
-        sources.get(path),
+        sources.get(path) ?? stripNonCode(read(path), path),
       ),
     )
   ) {

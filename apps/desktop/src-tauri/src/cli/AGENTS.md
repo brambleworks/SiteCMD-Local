@@ -92,11 +92,13 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `artifact_writer_refuses_a_linked_config_directory` and
   `artifact_writer_replaces_the_link_without_changing_its_target` in `export/artifacts.rs`
   check linked writes.
-- Local scans cap HTTP response bodies. See `local_fetch_rejects_an_oversized_response_body`
-  in `lane_tests.rs` and `bounded_body_reader_rejects_oversized_chunked_response_before_eof`
-  in `../http_client.rs`.
+- Local scans cap HTTP response bodies with and without a declared length. See
+  `local_fetch_rejects_an_oversized_response_body` and
+  `local_fetch_rejects_an_oversized_close_delimited_body` in `lane_tests.rs`.
 - Init refuses linked and oversized project metadata. See
   `init_refuses_linked_and_oversized_package_metadata` in `../../crates/cli/tests/no_desktop_handoff.rs`.
+  The bounded-reader lint guards init's metadata reads in
+  `/tools/scripts/lib/guardrail-code-scan-host-boundary.mjs`.
 - Local checks reuse fresh caches keyed by the SHA-256 digest of the normalized requested URL,
   including scans that were redirected. Local diffs use the same digest to select a baseline.
   Caches with the old plaintext `requestedUrl` field need a fresh scan. The tests
@@ -116,8 +118,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   Publish consumes the build job output as data and verifies the regenerated Git tree against
   the prepared candidate before committing or requesting an installation token. See the staged
   job tests in `autofix/prepare_job_tests.rs` and `../../crates/cli/tests/autofix_stages.rs`.
-- Code Scan findings omit source excerpts and code lines. See
-  `code_issue_wire_output_omits_source_excerpts` in `../../crates/protocol/src/code_scan.rs`.
+- Code Scan reports omit source excerpts and code lines. See
+  `code_scan_report_wire_output_omits_source_excerpts` in `../../crates/protocol/src/code_scan.rs`.
 - Autofix uses only the public engine host and protocol APIs:
   `/tools/scripts/lib/guardrail-code-scan-host-boundary.mjs`.
 - Autofix stages replacements with the original file mode in the verified parent directory.

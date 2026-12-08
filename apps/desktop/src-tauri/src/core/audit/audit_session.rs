@@ -1,6 +1,6 @@
 //! Drive the engine module with bounded host facts and reads.
 
-use super::session_host::{answer_observed_batch, SessionReport};
+use super::session_host::{answer_observed_batch, read_budget, SessionReport};
 #[cfg(feature = "test-support")]
 use super::AuditOptions;
 use super::{AuditDeadline, CodeScanError};
@@ -9,7 +9,7 @@ use crate::core::engine_facts::session_request;
 use crate::core::engine_facts::SessionInputs;
 use crate::core::engine_io::ProjectIo;
 use crate::core::project_listing::ProjectListing;
-use sitecmd_engine_host::{wants::ReadBudget, EngineError, Interrupt};
+use sitecmd_engine_host::{EngineError, Interrupt};
 use sitecmd_protocol::engine_abi::{AuditFailure, Done, Step, Want, WantAnswer};
 
 #[cfg(feature = "test-support")]
@@ -66,10 +66,7 @@ pub(super) fn drive_session(
         remaining_text_bytes,
     } = inputs;
     let io = ProjectIo::with_offers(listing, &files, &databases, Some(deadline.at));
-    let mut budget = ReadBudget::new(
-        remaining_text_bytes,
-        sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES,
-    );
+    let mut budget = read_budget(remaining_text_bytes);
     budget.retain_analysis_reads();
     let timed_engine_error = |error| deadline.engine_error(error);
     let mut session = engine

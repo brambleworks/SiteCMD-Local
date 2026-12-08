@@ -49,3 +49,20 @@ test("PostgreSQL imports stay within the target validator and schema reader", ()
   expect(findings).not.toContain(message(reader));
   expect(findings).toContain(message(file));
 });
+
+test.each([
+  ["cli/init.rs", "std::fs::read"],
+  ["core/fix_templates/build_check.rs", "fs::read_to_string"],
+  ["core/fix_templates/hosts.rs", "std::fs::read"],
+  ["core/engine_facts/npm.rs", "fs::read_to_string"],
+  ["core/engine_facts/inventory.rs", "std::fs::read"],
+])("rejects an unbounded metadata read in %s", (relativePath, read) => {
+  const file = `apps/desktop/src-tauri/src/${relativePath}`;
+  const io = overlayIo(
+    ROOT,
+    new Map([[file, `${realRead(file)}\nfn load() { let _ = ${read}("project.json"); }`]]),
+  );
+  expect(codeScanHostBoundaryFailures(io.read, io.listFiles)).toContain(
+    "Code Scan host readers must use the shared bounded readers.",
+  );
+});

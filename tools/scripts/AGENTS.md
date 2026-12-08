@@ -74,8 +74,9 @@ so a pull request cannot weaken the guard that judges it.
   a tracked issue or pull request (`check-budget-ratchet.mjs`).
 - ESLint covers every `.mjs` script here with js.configs.recommended and Node globals:
   `check-repo-guardrails.mjs` checks `/eslint.config.js`.
-- Rust tests cover bounded project metadata reads and scoped SQLite inspection. See the
-  invariants in `/apps/desktop/src-tauri/src/core/AGENTS.md`.
+- `lib/guardrail-code-scan-host-boundary.mjs` requires bounded readers in init, fix-template
+  metadata readers, and Code Scan host readers. Rust tests cover reader behavior and scoped SQLite
+  inspection. See the invariants in `/apps/desktop/src-tauri/src/core/AGENTS.md`.
 - The public tree guard's files must exist together in the base and head commits:
   `run-public-tree-check.mjs`.
 - `AGENTS.md` files cite only existing paths and pnpm scripts: `audit/check-agents-md.mjs`.

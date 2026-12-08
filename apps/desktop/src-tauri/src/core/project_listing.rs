@@ -50,6 +50,8 @@ pub struct ProjectListing {
     omitted: HashMap<PathBuf, HashSet<OsString>>,
     native_aliases: HashMap<RelPath, PathBuf>,
     skipped_scopes: SkippedScopes,
+    #[cfg(test)]
+    traversal_limits: (usize, usize),
 }
 
 impl ProjectListing {
@@ -390,6 +392,8 @@ impl Walker<'_> {
             omitted,
             native_aliases,
             skipped_scopes: self.skipped_scopes,
+            #[cfg(test)]
+            traversal_limits: (self.max_files, self.max_depth),
         }
     }
 

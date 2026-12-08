@@ -190,18 +190,20 @@ impl<'a> ScopeIo<'a> {
         listing: &'a ProjectListing,
         max_text_bytes: u64,
     ) -> Result<Self, CodeScanError> {
+        let inputs = engine_facts::session_request(
+            listing,
+            false,
+            0,
+            &|| false,
+            listing.root(),
+            max_text_bytes,
+        )
+        .map_err(scan_error)?;
+        let budget = session_host::read_budget(inputs.remaining_text_bytes);
         Ok(Self {
             listing,
-            inputs: engine_facts::session_request(
-                listing,
-                false,
-                0,
-                &|| false,
-                listing.root(),
-                max_text_bytes,
-            )
-            .map_err(scan_error)?,
-            budget: session_host::read_budget(),
+            inputs,
+            budget,
         })
     }
 

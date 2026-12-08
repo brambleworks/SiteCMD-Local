@@ -67,6 +67,15 @@ fn deadline() -> Deadline {
 
 #[tokio::test]
 async fn local_fetch_rejects_an_oversized_response_body() {
+    assert_local_fetch_rejects_an_oversized_body(true).await;
+}
+
+#[tokio::test]
+async fn local_fetch_rejects_an_oversized_close_delimited_body() {
+    assert_local_fetch_rejects_an_oversized_body(false).await;
+}
+
+async fn assert_local_fetch_rejects_an_oversized_body(declare_length: bool) {
     use tokio::io::AsyncWriteExt;
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -75,11 +84,19 @@ async fn local_fetch_rejects_an_oversized_response_body() {
     let (_, result) = tokio::join!(
         async {
             let (mut stream, _) = accept_request(&listener).await;
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                MAX_BODY_SIZE + 1
-            );
+            let length = MAX_BODY_SIZE + 1;
+            let mut response = String::from("HTTP/1.1 200 OK\r\nConnection: close\r\n");
+            if declare_length {
+                response.push_str(&format!("Content-Length: {length}\r\n"));
+            }
+            response.push_str("\r\n");
             stream.write_all(response.as_bytes()).await.unwrap();
+            if !declare_length {
+                stream
+                    .write_all(&vec![b'x'; length as usize])
+                    .await
+                    .unwrap();
+            }
         },
         fetch_local(
             target,

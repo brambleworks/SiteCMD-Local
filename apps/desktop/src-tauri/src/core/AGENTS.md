@@ -68,9 +68,11 @@ access, and the Web Scan vocabulary.
   `/tools/scripts/lib/guardrail-code-scan-host-boundary.mjs`.
 - File collection caps directory entries, bytes, and depth. See
   `traversal_budget_counts_directories_and_skipped_entries` and
-  `project_listing_rejects_paths_beyond_its_depth_budget` in `project_listing_tests.rs`, and
-  `host_text_budget_is_shared_across_rounds` in `audit/session_host/tests.rs`.
-- Project detection uses scoped, bounded metadata reads. See
+  `list_project_passes_the_configured_file_and_depth_limits_to_the_walker` in
+  `project_listing_tests.rs`. The tests in `audit/budget_tests.rs` check the configured
+  text budget and the remaining allowance after preflight.
+- Project detection uses scoped, bounded metadata reads. The host boundary lint covers the
+  fix-template readers and Code Scan inventory. See
   `metadata_offers_do_not_read_past_the_byte_limit` in `audit/metadata_offer_tests.rs`,
   `package_json_refuses_linked_and_oversized_manifests` in `fix_templates/build_check.rs`,
   and `host_detection_refuses_linked_and_oversized_vercel_configs` in `fix_templates/hosts.rs`.
@@ -78,7 +80,7 @@ access, and the Web Scan vocabulary.
   `npm_lockfile_offers_obey_the_dependency_byte_limit` in `engine_io_tests.rs` and
   `listed_and_offered_dependencies_share_a_cumulative_read_budget` in
   `../../crates/engine-host/src/wants_tests.rs`.
-- Code Scan findings omit source excerpts. See `code_issue_wire_output_omits_source_excerpts`
+- Code Scan reports omit source excerpts. See `code_scan_report_wire_output_omits_source_excerpts`
   in `../../crates/protocol/src/code_scan.rs`.
 - `core` never references `crate::commands`: `/tools/scripts/lib/guardrail-core-layering-rules.mjs`.
 - No reqwest client is constructed here: `/tools/scripts/audit/forbid-adhoc-rust-patterns.sh`.
@@ -94,9 +96,10 @@ access, and the Web Scan vocabulary.
   It checks the size and modification time of the opened database around the copy and compares
   the WAL generation before copying and after staging. It retries once when either input
   changes and skips inspection if the retry is unstable. It removes the copies when inspection
-  ends. See `sqlite_discovery_does_not_offer_an_oversized_database` in `engine_io_tests.rs` and
-  `sqlite_inspection_refuses_a_wal_that_exceeds_the_combined_copy_budget` in
-  `database_snapshot/sqlite.rs`. Path scope tests live in `database_targets.rs`.
+  ends. See `sqlite_discovery_does_not_offer_an_oversized_database` in `engine_io_tests.rs`.
+  Tests in `database_snapshot/sqlite.rs` cover the combined WAL budget, growth during
+  copying, and refusal of writes through the inspection connection. Path scope tests live
+  in `database_targets.rs`.
 - Path-kind probes resolve links through the opened project directory. The
   `path_classification_refuses_absolute_symlink_targets` test in `project_listing_tests.rs`
   pins this boundary.

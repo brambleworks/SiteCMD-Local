@@ -501,6 +501,16 @@ fn traversal_budget_counts_directories_and_skipped_entries() {
 }
 
 #[test]
+fn list_project_passes_the_configured_file_and_depth_limits_to_the_walker() {
+    let root = tempdir().unwrap();
+    let listing = list_project(root.path()).unwrap();
+    assert_eq!(
+        listing.traversal_limits,
+        (MAX_PROJECT_FILES, MAX_PROJECT_DEPTH)
+    );
+}
+
+#[test]
 fn project_listing_rejects_paths_beyond_its_depth_budget() {
     let root = tempdir().unwrap();
     let nested = root.path().join("one").join("two");

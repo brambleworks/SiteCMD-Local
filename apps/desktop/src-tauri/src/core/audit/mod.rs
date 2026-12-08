@@ -187,6 +187,8 @@ pub(crate) fn connected_audit_at(
     Ok((wire, native))
 }
 
+#[cfg(test)]
+mod budget_tests;
 #[cfg(all(test, unix))]
 mod metadata_offer_tests;
 #[cfg(test)]
