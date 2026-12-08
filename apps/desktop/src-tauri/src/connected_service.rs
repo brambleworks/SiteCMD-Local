@@ -5,6 +5,7 @@ use reqwest::{Method, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use sitecmd_protocol::sync::wire::{Digest, Identifier, SeverityThreshold};
+use sitecmd_protocol::vocab::Severity;
 use zeroize::Zeroizing;
 
 pub(crate) mod autofix_jobs;
@@ -121,7 +122,7 @@ pub struct GateRequest {
 pub struct GateFinding {
     pub check: String,
     pub identity: String,
-    pub severity: String,
+    pub severity: Severity,
     #[serde(default)]
     pub warned_because: Option<String>,
 }
@@ -143,7 +144,7 @@ pub enum GateOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct GateVerdict {
     pub verdict: GateOutcome,
-    pub threshold: String,
+    pub threshold: Severity,
     pub counts: GateCounts,
     #[serde(default)]
     pub new_findings: Vec<GateFinding>,
@@ -152,7 +153,9 @@ pub struct GateVerdict {
 }
 
 impl GateVerdict {
-    /// Whether the service's verdict blocks the merge.
+    /// Whether the merge should be blocked. Read from the service's own word
+    /// rather than recomputed from the counts: two implementations of one
+    /// verdict is two chances to disagree about whether a build passes.
     pub fn failed(&self) -> bool {
         self.verdict == GateOutcome::Fail
     }

@@ -329,8 +329,18 @@ fn print_issues(issues: &[&Finding]) {
     }
 }
 
+/// Strip control characters and Unicode bidi controls from displayed server text.
 pub(crate) fn clean(input: &str) -> String {
-    input.chars().filter(|ch| !ch.is_control()).collect()
+    input
+        .chars()
+        .filter(|ch| {
+            !ch.is_control()
+                && !matches!(
+                    *ch,
+                    '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .collect()
 }
 
 pub(super) fn finish(
@@ -385,6 +395,16 @@ fn exit_code(view: &View<'_>, args: &ScanArgs) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_strips_bidirectional_format_characters_from_server_text() {
+        let text = concat!(
+            "left\u{061c}\u{200e}\u{200f} ",
+            "\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}שלום",
+            "\u{2066}\u{2067}\u{2068}\u{2069} right",
+        );
+        assert_eq!(clean(text), "left שלום right");
+    }
 
     #[test]
     fn category_filter_keeps_matching_rows_and_full_scan_keeps_unknown_rows() {

@@ -239,14 +239,16 @@ fn clean_gate_text(text: &str) -> String {
     text
 }
 
-/// Format the verdict, counts, threshold, and finding identities for CI.
+/// CI-native output: counts, the threshold that produced the verdict, and the
+/// identities. No evidence, because the service sent none and the gate is not
+/// a way to read a site's findings from a runner.
 fn render_verdict(verdict: &crate::connected_service::GateVerdict) -> String {
     let mut lines = vec![format!(
         "{}: {} new finding(s), {} at or above {}, {} warned",
         if verdict.failed() { "FAIL" } else { "PASS" },
         verdict.counts.new,
         verdict.counts.failing,
-        clean_gate_text(&verdict.threshold),
+        verdict.threshold,
         verdict.counts.warned,
     )];
     for finding in &verdict.new_findings {
@@ -257,7 +259,7 @@ fn render_verdict(verdict: &crate::connected_service::GateVerdict) -> String {
             .unwrap_or_default();
         lines.push(format!(
             "  {} {} {}{}",
-            clean_gate_text(&finding.severity),
+            finding.severity,
             clean_gate_text(&finding.check),
             clean_gate_text(&finding.identity),
             suffix
@@ -329,7 +331,7 @@ mod tests {
     }
 
     /// A verdict as the gate door answers one, naming its new findings.
-    fn gate_verdict(verdict: &str, new: u32) -> String {
+    fn gate_verdict(verdict: &str, new: u32) -> Value {
         serde_json::json!({
             "verdict": verdict,
             "threshold": "high",
@@ -337,7 +339,6 @@ mod tests {
             "new_findings": [],
             "warnings": [],
         })
-        .to_string()
     }
 
     fn written_outputs(workspace: &std::path::Path) -> Option<String> {
@@ -355,7 +356,7 @@ mod tests {
                 root.clone(),
             );
             let (origin, _captured) =
-                respond_in_sequence(vec![(gate_verdict(verdict, new), "200 OK")]).await;
+                respond_in_sequence(vec![(gate_verdict(verdict, new).to_string(), "200 OK")]).await;
 
             let (exit, _summary) = run_gate_with(args, through(&origin))
                 .await
@@ -369,14 +370,12 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn gate_refuses_an_unknown_verdict() {
+    async fn assert_gate_refuses_malformed_response(variable_prefix: &str, response: Value) {
         let (_repo, root, _head) = clean_checkout();
         let workspace = tempfile::tempdir().unwrap();
-        let args = gate_args(workspace.path(), "SITECMD_TEST_GATE_UNKNOWN_VERDICT", root);
+        let args = gate_args(workspace.path(), variable_prefix, root);
         let outputs = args.outputs.clone().unwrap();
-        let (origin, _captured) =
-            respond_in_sequence(vec![(gate_verdict("error", 0), "200 OK")]).await;
+        let (origin, _captured) = respond_in_sequence(vec![(response.to_string(), "200 OK")]).await;
 
         let result = run_gate_with(args, through(&origin)).await;
 
@@ -389,16 +388,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn gate_refuses_an_unknown_verdict() {
+        assert_gate_refuses_malformed_response(
+            "SITECMD_TEST_GATE_UNKNOWN_VERDICT",
+            gate_verdict("error", 0),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn gate_refuses_a_spoofed_finding_severity() {
+        let mut response = gate_verdict("pass", 1);
+        response["new_findings"] = serde_json::json!([{
+            "severity": "::error file=x::spoof",
+            "check": "check-id",
+            "identity": "finding-id",
+        }]);
+        assert_gate_refuses_malformed_response("SITECMD_TEST_GATE_SPOOFED_SEVERITY", response)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn gate_refuses_an_unknown_threshold() {
+        let mut response = gate_verdict("pass", 0);
+        response["threshold"] = "unknown".into();
+        assert_gate_refuses_malformed_response("SITECMD_TEST_GATE_UNKNOWN_THRESHOLD", response)
+            .await;
+    }
+
+    #[tokio::test]
     async fn gate_summary_strips_control_characters_from_server_text() {
         let (_repo, root, _head) = clean_checkout();
         let workspace = tempfile::tempdir().unwrap();
         let args = gate_args(workspace.path(), "SITECMD_TEST_GATE_SUMMARY", root);
         let response = serde_json::json!({
             "verdict": "pass",
-            "threshold": "hi\rgh``",
+            "threshold": "high",
             "counts": { "new": 1, "failing": 0, "warned": 1 },
             "new_findings": [{
-                "severity": "lo\tw",
+                "severity": "low",
                 "check": "check```\r\nid",
                 "identity": "id\u{7}entity",
                 "warned_because": "uncer\ntain``",
@@ -410,7 +438,9 @@ mod tests {
         let (exit, summary) = run_gate_with(args, through(&origin)).await.unwrap();
 
         assert_eq!(exit, 0);
-        let has_workflow_command = summary.lines().any(|line| line.starts_with("::"));
+        let has_workflow_command = summary
+            .lines()
+            .any(|line| line.trim_start().starts_with("::"));
         let has_code_fence = summary.contains("```");
         assert_eq!(
             (has_workflow_command, has_code_fence),
@@ -420,7 +450,7 @@ mod tests {
         assert_eq!(
             summary,
             concat!(
-                "PASS: 1 new finding(s), 0 at or above high`, 1 warned\n",
+                "PASS: 1 new finding(s), 0 at or above high, 1 warned\n",
                 "  low check`id identity (warned: uncertain`)\n",
                 "  note: ok::error file=x::spoof"
             )
@@ -433,7 +463,7 @@ mod tests {
         let workspace = tempfile::tempdir().unwrap();
         let args = gate_args(workspace.path(), "SITECMD_TEST_GATE_SNAPSHOT", root);
         let (origin, captured) =
-            respond_in_sequence(vec![(gate_verdict("pass", 0), "200 OK")]).await;
+            respond_in_sequence(vec![(gate_verdict("pass", 0).to_string(), "200 OK")]).await;
 
         assert_eq!(run_gate_with(args, through(&origin)).await.unwrap().0, 0);
         let request = captured.await.unwrap();
