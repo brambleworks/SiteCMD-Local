@@ -41,10 +41,15 @@ in this repository do not depend on the runtime.
 ## How it works
 
 Commands that reach the connected service go through `connected_service.rs`, which uses
-`http_client::credentialed_service_client`, caps responses, and turns refusals into
+`http_client::connected_transport_for_url`, caps responses, and turns refusals into
 `ConnectedServiceError`. `ConnectedServiceClient::configured` uses the endpoint baked in at build
 time from `SITECMD_CONNECTED_ENDPOINT` (see `../build_config.rs`); `for_origin` targets an origin
 that a command or Action input names.
+
+Connected requests use the system proxy matcher that reqwest uses, including `NO_PROXY`.
+When it selects a proxy, the proxy resolves the service host. The CLI still requires an HTTPS
+origin and checks the URL for prohibited hosts and IP literals. Direct requests validate DNS
+answers before sending and at connection time.
 
 Personal tokens are stored per origin in the platform keyring or a private file
 (`cli/credential_store.rs`). When a storage directory is configured, credential changes hold
@@ -90,7 +95,8 @@ cargo test --locked -p sitecmd-runtime network_policy
 ```
 
 Connected-service tests run against loopback doubles in `connected_service/test_double.rs`; no
-account or external network is needed.
+account or external network is needed. The CONNECT tests run with isolated proxy settings in
+serial subprocesses.
 
 ## Boundaries
 

@@ -1,8 +1,9 @@
 //! Shared pooled HTTP clients, including a narrowly scoped localhost variant.
 
-use reqwest::Client;
+use hyper_util::client::proxy::matcher::{Intercept, Matcher};
+use reqwest::{Client, ClientBuilder, Proxy};
 use std::fmt;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 mod loopback_tls;
@@ -210,14 +211,18 @@ impl reqwest::dns::Resolve for UnpinnedLocalDns {
     }
 }
 
-/// Non-redirecting client with strict DNS policy for credentialed requests.
+fn credentialed_builder() -> ClientBuilder {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    negotiate_bounded_compression(Client::builder())
+        .timeout(crate::constants::API_TIMEOUT_SHORT)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(crate::constants::USER_AGENT.as_str())
+}
+
+/// Non-redirecting client with strict DNS policy for GitHub requests.
 pub fn credentialed_service_client() -> &'static Client {
     static CLIENT: LazyLock<Client> = LazyLock::new(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        negotiate_bounded_compression(Client::builder())
-            .timeout(crate::constants::API_TIMEOUT_SHORT)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(crate::constants::USER_AGENT.as_str())
+        credentialed_builder()
             .dns_resolver(crate::dns_cache::external_callback_resolver())
             .build()
             .expect("Failed to build credentialed service HTTP client")
@@ -236,12 +241,56 @@ pub(crate) fn credentialed_loopback_client() -> &'static Client {
     &CLIENT
 }
 
-pub(crate) fn credentialed_client_for_url(url: &url::Url) -> &'static Client {
+pub(crate) struct ConnectedTransport {
+    pub(crate) client: &'static Client,
+    pub(crate) via_proxy: bool,
+}
+
+pub(crate) fn connected_transport_for_url(
+    url: &url::Url,
+) -> Result<ConnectedTransport, &'static reqwest::Error> {
     if crate::core::localhost::is_strict_localhost(url) {
-        credentialed_loopback_client()
-    } else {
-        credentialed_service_client()
+        return Ok(ConnectedTransport {
+            client: credentialed_loopback_client(),
+            via_proxy: false,
+        });
     }
+
+    // Use the system matcher reqwest delegates to for both routing and DNS policy.
+    static SYSTEM_PROXY: LazyLock<Matcher> = LazyLock::new(Matcher::from_system);
+    static DIRECT: OnceLock<reqwest::Result<Client>> = OnceLock::new();
+    static PROXIED: OnceLock<reqwest::Result<Client>> = OnceLock::new();
+
+    let proxy = url
+        .as_str()
+        .parse()
+        .ok()
+        .and_then(|uri| SYSTEM_PROXY.intercept(&uri));
+    let (client, via_proxy) = match proxy {
+        Some(proxy) => (PROXIED.get_or_init(|| build_proxied_client(&proxy)), true),
+        None => (
+            DIRECT.get_or_init(|| {
+                credentialed_builder()
+                    .no_proxy()
+                    .dns_resolver(crate::dns_cache::external_callback_resolver())
+                    .build()
+            }),
+            false,
+        ),
+    };
+    Ok(ConnectedTransport {
+        client: client.as_ref()?,
+        via_proxy,
+    })
+}
+
+fn build_proxied_client(intercept: &Intercept) -> reqwest::Result<Client> {
+    let proxy = Proxy::https(intercept.uri().to_string())?;
+    let proxy = match intercept.basic_auth() {
+        Some(auth) => proxy.custom_http_auth(auth.clone()),
+        None => proxy,
+    };
+    credentialed_builder().https_only(true).proxy(proxy).build()
 }
 
 /// The policy a client applies to every URL a fetched page steers it to. It is

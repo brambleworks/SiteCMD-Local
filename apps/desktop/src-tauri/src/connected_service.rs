@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
-use reqwest::{Client, Method, Request, StatusCode};
+use reqwest::{Method, Request, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use sitecmd_protocol::sync::wire::{Digest, Identifier, SeverityThreshold};
@@ -16,10 +16,13 @@ use crate::constants::{
     API_TIMEOUT_SHORT, CONNECTED_RETRY_BASE_DELAY, CONNECTED_RETRY_MAX_ATTEMPTS,
     CONNECTED_RETRY_MAX_DELAY, CONNECTED_SUBMIT_TIMEOUT,
 };
+use crate::http_client::{connected_transport_for_url, ConnectedTransport};
 
 pub(crate) mod autofix_jobs;
 pub(crate) mod deployment_ordering;
 mod problem;
+#[cfg(test)]
+mod proxy_tests;
 mod request_body;
 mod request_url;
 pub(crate) use request_body::{EmptyRequest, WireRequest, NO_BODY};
@@ -439,7 +442,7 @@ impl ConnectedServiceClient {
         timeout: Duration,
         sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
     ) -> Result<T, ConnectedServiceError> {
-        let (client, mut request) = self.prepare_request(
+        let (transport, mut request) = self.prepare_request(
             Method::POST,
             url,
             idempotency_key,
@@ -454,7 +457,9 @@ impl ConnectedServiceClient {
                     "connected request could not be replayed",
                 )
             })?;
-            self.send_prepared(&client, request, |_| {}).await?.parse()
+            self.send_prepared(&transport, request, |_| {})
+                .await?
+                .parse()
         })
         .await
     }
@@ -468,9 +473,10 @@ impl ConnectedServiceClient {
         github_oidc_token: Option<&str>,
         observe_headers: impl FnOnce(&HeaderMap),
     ) -> Result<WireResponse, ConnectedServiceError> {
-        let (client, request) =
+        let (transport, request) =
             self.prepare_request(method, url, idempotency_key, body, github_oidc_token)?;
-        self.send_prepared(&client, request, observe_headers).await
+        self.send_prepared(&transport, request, observe_headers)
+            .await
     }
 
     fn prepare_request(
@@ -480,8 +486,15 @@ impl ConnectedServiceClient {
         idempotency_key: Option<&Digest>,
         body: Option<&impl WireRequest>,
         github_oidc_token: Option<&str>,
-    ) -> Result<(Client, Request), ConnectedServiceError> {
-        let mut request = crate::http_client::credentialed_client_for_url(&url.0)
+    ) -> Result<(ConnectedTransport, Request), ConnectedServiceError> {
+        let transport = connected_transport_for_url(&url.0).map_err(|_| {
+            local_error(
+                "transport_failed",
+                "the connected service could not be reached",
+            )
+        })?;
+        let mut request = transport
+            .client
             .request(method, url.0)
             .header(CACHE_CONTROL, "no-store");
         if let Some(authorization) = &self.authorization {
@@ -511,20 +524,19 @@ impl ConnectedServiceClient {
                 .header(CONTENT_TYPE, "application/json")
                 .body(encoded);
         }
-        let (client, request) = request.build_split();
-        let request = request.map_err(|_| {
+        let request = request.build().map_err(|_| {
             local_error(
                 "serialization_failed",
                 "connected request could not be built",
             )
         })?;
-        Ok((client, request))
+        Ok((transport, request))
     }
 
     /// One bounded wire exchange with the configured origin.
     async fn send_prepared(
         &self,
-        client: &Client,
+        transport: &ConnectedTransport,
         request: Request,
         observe_headers: impl FnOnce(&HeaderMap),
     ) -> Result<WireResponse, ConnectedServiceError> {
@@ -538,13 +550,13 @@ impl ConnectedServiceClient {
             };
         #[cfg(not(test))]
         let url_policy = crate::network_policy::UrlPolicy::ExternalCallback;
-        crate::network_policy::validate_url(url.as_str(), url_policy)
+        crate::network_policy::validate_connected_url(url, url_policy, transport.via_proxy)
             .await
             .map_err(|_| {
                 local_error("unsafe_endpoint", "connected-service endpoint was refused")
             })?;
         let timeout = request.timeout().copied().unwrap_or(API_TIMEOUT_SHORT);
-        let response = client.execute(request).await.map_err(|_| {
+        let response = transport.client.execute(request).await.map_err(|_| {
             local_error(
                 "transport_failed",
                 "the connected service could not be reached",

@@ -3059,6 +3059,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hex",
  "htmlize",
+ "hyper-util",
  "icu_properties",
  "ignore",
  "jiff",

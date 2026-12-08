@@ -147,6 +147,18 @@ pub async fn validate_url(url: &str, policy: UrlPolicy) -> Result<(), String> {
     validate_url_target(&parsed, policy).await
 }
 
+pub(crate) async fn validate_connected_url(
+    url: &url::Url,
+    policy: UrlPolicy,
+    via_proxy: bool,
+) -> Result<(), String> {
+    if via_proxy {
+        validate_url_without_dns(url, policy)
+    } else {
+        validate_url_target(url, policy).await
+    }
+}
+
 pub(crate) async fn validate_url_target(url: &url::Url, policy: UrlPolicy) -> Result<(), String> {
     match url.scheme() {
         "http" | "https" => {}
@@ -178,6 +190,10 @@ pub fn validate_redirect_target_nonblocking(
     url: &url::Url,
     policy: UrlPolicy,
 ) -> Result<(), String> {
+    validate_url_without_dns(url, policy)
+}
+
+fn validate_url_without_dns(url: &url::Url, policy: UrlPolicy) -> Result<(), String> {
     match url.scheme() {
         "http" | "https" => {}
         scheme => {

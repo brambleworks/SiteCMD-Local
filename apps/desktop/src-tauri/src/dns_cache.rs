@@ -117,14 +117,14 @@ fn validate_resolved_addrs(
     Ok(())
 }
 
-/// Shared resolver instance used by all HTTP clients.
+/// Shared resolver for clients that use the scan policy.
 pub fn shared() -> Arc<CachedDnsResolver> {
     static RESOLVER: LazyLock<Arc<CachedDnsResolver>> =
         LazyLock::new(|| Arc::new(CachedDnsResolver::new()));
     RESOLVER.clone()
 }
 
-/// Shared resolver enforcing external-callback policy at connection time.
+/// Shared resolver enforcing external-callback policy on locally resolved addresses.
 pub fn external_callback_resolver() -> Arc<CachedDnsResolver> {
     static RESOLVER: LazyLock<Arc<CachedDnsResolver>> =
         LazyLock::new(|| Arc::new(CachedDnsResolver::for_policy(UrlPolicy::ExternalCallback)));
