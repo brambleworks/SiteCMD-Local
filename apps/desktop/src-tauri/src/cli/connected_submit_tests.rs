@@ -664,7 +664,7 @@ async fn a_submission_for_an_inactive_account_exits_zero_with_the_notice() {
     )])
     .await;
 
-    let output = run_submit_with(args, through(&origin))
+    let output = run_submit_with(args, through(&origin), &mut std::io::sink())
         .await
         .expect("an inactive account is not a failure");
 
@@ -701,7 +701,7 @@ async fn evidence_refused_as_inactive_says_the_result_was_not_recorded() {
     ])
     .await;
 
-    let output = run_submit_with(args, through(&origin))
+    let output = run_submit_with(args, through(&origin), &mut std::io::sink())
         .await
         .expect("an inactive account is not a failure");
 
@@ -736,7 +736,7 @@ async fn a_suspended_subscription_still_fails_the_submission() {
     )])
     .await;
 
-    let error = run_submit_with(args, through(&origin))
+    let error = run_submit_with(args, through(&origin), &mut std::io::sink())
         .await
         .expect_err("a suspended subscription still fails the step");
 

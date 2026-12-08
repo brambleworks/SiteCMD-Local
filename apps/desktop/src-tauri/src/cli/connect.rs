@@ -12,13 +12,14 @@ use zeroize::Zeroizing;
 use super::autofix::github_api::GitHubApi;
 use super::connect_repo;
 use super::connect_seal::seal_for_github;
-use super::connected::{audit_checkout, build_candidate_snapshot};
+use super::connected::{audit_checkout, build_candidate_snapshot, CheckoutAudit};
 use crate::connected_codes::{
     printable, wait_for_approval, BaselineRequest, BaselineStatus, CodeRefusal, CodeRequest,
     PollAnswer, ProvisionedReceipt, SecretsToken,
 };
 use crate::connected_export::{encrypt_site_connection, ImportedSiteConnection};
 use crate::connected_service::{ConnectedServiceClient, ConnectedServiceError};
+use crate::core::audit::escape_terminal_text;
 
 const ADDRESS: &str = "The address must be the site's https address, such as https://example.com.";
 const WRITE_REFUSED: &str = "GitHub refused to write the secrets. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.";
@@ -196,9 +197,7 @@ async fn connect_with(
         Ok(receipt) => receipt,
         Err(error) => {
             if error.code_refusal() == Some(CodeRefusal::RotationIncomplete) {
-                for line in &audit.coverage_notes {
-                    notice(stderr, line)?;
-                }
+                notice_incomplete_coverage(stderr, &audit)?;
             }
             return Err(baseline_refusal(&error, &display_repository));
         }
@@ -261,6 +260,30 @@ fn notice(output: &mut impl Write, line: &str) -> Result<(), String> {
     writeln!(output, "{line}")
         .and_then(|_| output.flush())
         .map_err(|_| "could not display SiteCMD connection progress".into())
+}
+
+fn notice_incomplete_coverage(
+    stderr: &mut impl Write,
+    audit: &CheckoutAudit,
+) -> Result<(), String> {
+    if let Some(note) = audit.coverage_notes.file_note() {
+        notice(stderr, &note)?;
+        for path in &audit.refused_paths {
+            notice(stderr, &format!("  {}", escape_terminal_text(path)))?;
+        }
+        let remaining = audit.coverage_notes.file_count - audit.refused_paths.len();
+        if remaining > 0 {
+            notice(stderr, &format!("and {remaining} more"))?;
+        }
+        notice(
+            stderr,
+            "Run sitecmd audit --format json to list every skipped file.",
+        )?;
+    }
+    if let Some(note) = &audit.coverage_notes.rule_note {
+        notice(stderr, note)?;
+    }
+    Ok(())
 }
 
 fn baseline_refusal(error: &ConnectedServiceError, repository: &str) -> String {

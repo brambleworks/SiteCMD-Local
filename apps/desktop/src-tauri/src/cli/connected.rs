@@ -2,12 +2,12 @@
 
 use crate::time::now_millis;
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use sitecmd_protocol::coverage::ScanCoverageManifest;
-use sitecmd_protocol::sync::{wire::CommitSha, CodeSnapshot, ProjectFingerprintKey};
+use sitecmd_protocol::sync::{wire::CommitSha, CodeSnapshot, ProjectFingerprintKey, WireCoverage};
 use zeroize::Zeroizing;
 
 use crate::connected_export::{
@@ -15,7 +15,8 @@ use crate::connected_export::{
 };
 use crate::connected_service::ConnectedServiceClient;
 use crate::connected_snapshot::{build_code_snapshot, ObservedOccurrence};
-use crate::core::audit::{connected_audit_at, coverage_notes};
+use crate::constants::CONNECT_REFUSED_FILE_DISPLAY_LIMIT;
+use crate::core::audit::{connected_audit_at, coverage_notes, CoverageNotes};
 use crate::core::code_provenance::CodeCheckoutProvenance;
 use crate::core::normalized_scan::code_coverage;
 
@@ -72,11 +73,41 @@ impl CheckoutAudit {
     pub(super) fn notice(&self) -> Option<String> {
         self.suppressions.notice()
     }
+
+    pub(super) fn write_coverage_notice(
+        &self,
+        coverage: &WireCoverage,
+        stderr: &mut impl Write,
+    ) -> Result<(), String> {
+        if coverage.complete {
+            return Ok(());
+        }
+        let notes = &self.coverage_notes;
+        let reasons = if notes.file_count > 0 {
+            &notes.file_reasons
+        } else if notes.rule_note.is_some() {
+            "rules analysis incomplete"
+        } else {
+            "connected evidence could not be encoded"
+        };
+        writeln!(
+            stderr,
+            "Code Scan skipped {} files ({reasons}), so SiteCMD can't confirm fixes in them. Run sitecmd audit --format json to list them.",
+            notes.file_count
+        )
+        .and_then(|()| stderr.flush())
+        .map_err(|_| "could not display Code Scan coverage".into())
+    }
 }
 
 /// Evaluate a checkout candidate without mutating connected site state.
 pub async fn run_gate(args: GateArgs) -> Result<(u8, String), String> {
-    run_gate_with(args, ConnectedServiceClient::configured).await
+    run_gate_with(
+        args,
+        ConnectedServiceClient::configured,
+        &mut std::io::stderr(),
+    )
+    .await
 }
 
 /// `run_gate` through the client `connect` builds from the CI token, which is
@@ -84,9 +115,10 @@ pub async fn run_gate(args: GateArgs) -> Result<(u8, String), String> {
 pub(super) async fn run_gate_with(
     args: GateArgs,
     connect: impl Fn(&str) -> Result<ConnectedServiceClient, String>,
+    stderr: &mut impl Write,
 ) -> Result<(u8, String), String> {
     let outputs = args.outputs.clone();
-    let outcome = gate(args, connect).await;
+    let outcome = gate(args, connect, stderr).await;
     if let Some(outputs) = &outputs {
         // The workflow reads the verdict here rather than from the summary
         // printed for people, and a gate that could not run names none.
@@ -116,6 +148,7 @@ struct Graded {
 async fn gate(
     args: GateArgs,
     connect: impl Fn(&str) -> Result<ConnectedServiceClient, String>,
+    stderr: &mut impl Write,
 ) -> Result<Graded, ConnectStop> {
     let serialized = read_connection_export(&args.connection_export)?;
     let passphrase = Zeroizing::new(std::env::var(&args.passphrase_env).map_err(|_| {
@@ -137,6 +170,7 @@ async fn gate(
     let audit = audit_checkout(args.project_path.as_deref())?;
     let snapshot = build_candidate_snapshot(&connection, &audit, None)?;
     let client = connect(token.trim())?;
+    audit.write_coverage_notice(&snapshot.coverage, stderr)?;
     let verdict = client
         .gate(
             &connection.site_id,
@@ -179,7 +213,8 @@ pub(super) struct CheckoutAudit {
     occurrences: Vec<ObservedOccurrence>,
     provenance: CodeCheckoutProvenance,
     coverage: ScanCoverageManifest,
-    pub(super) coverage_notes: Vec<String>,
+    pub(super) coverage_notes: CoverageNotes,
+    pub(super) refused_paths: Vec<String>,
     pub(super) suppressions: CheckoutSuppressions,
 }
 
@@ -209,6 +244,13 @@ pub(super) fn audit_checkout(project_path: Option<&Path>) -> Result<CheckoutAudi
         provenance,
         coverage: code_coverage(engine.info(), &audit.report),
         coverage_notes: coverage_notes(&audit.report),
+        refused_paths: audit
+            .report
+            .coverage
+            .into_iter()
+            .take(CONNECT_REFUSED_FILE_DISPLAY_LIMIT)
+            .map(|entry| entry.relative_path)
+            .collect(),
         suppressions,
     })
 }
@@ -360,7 +402,7 @@ mod tests {
             let (origin, _captured) =
                 respond_in_sequence(vec![(gate_verdict(verdict, new).to_string(), "200 OK")]).await;
 
-            let (exit, _summary) = run_gate_with(args, through(&origin))
+            let (exit, _summary) = run_gate_with(args, through(&origin), &mut std::io::sink())
                 .await
                 .expect("a graded gate");
 
@@ -379,7 +421,7 @@ mod tests {
         let outputs = args.outputs.clone().unwrap();
         let (origin, _captured) = respond_in_sequence(vec![(response.to_string(), "200 OK")]).await;
 
-        let result = run_gate_with(args, through(&origin)).await;
+        let result = run_gate_with(args, through(&origin), &mut std::io::sink()).await;
 
         // The CLI exits 2 when the runtime returns an error.
         let exit = result.as_ref().map_or(2, |(code, _)| *code);
@@ -437,7 +479,9 @@ mod tests {
         });
         let (origin, _captured) = respond_in_sequence(vec![(response.to_string(), "200 OK")]).await;
 
-        let (exit, summary) = run_gate_with(args, through(&origin)).await.unwrap();
+        let (exit, summary) = run_gate_with(args, through(&origin), &mut std::io::sink())
+            .await
+            .unwrap();
 
         assert_eq!(exit, 0);
         let has_workflow_command = summary
@@ -467,7 +511,13 @@ mod tests {
         let (origin, captured) =
             respond_in_sequence(vec![(gate_verdict("pass", 0).to_string(), "200 OK")]).await;
 
-        assert_eq!(run_gate_with(args, through(&origin)).await.unwrap().0, 0);
+        assert_eq!(
+            run_gate_with(args, through(&origin), &mut std::io::sink())
+                .await
+                .unwrap()
+                .0,
+            0
+        );
         let request = captured.await.unwrap();
         let (_, body) = request[0].split_once("\r\n\r\n").unwrap();
         let payload: Value = serde_json::from_str(body).unwrap();
@@ -484,7 +534,7 @@ mod tests {
         let (origin, captured) =
             respond_in_sequence(vec![(ACCOUNT_INACTIVE_PROBLEM.into(), "403 Forbidden")]).await;
 
-        let (code, output) = run_gate_with(args, through(&origin))
+        let (code, output) = run_gate_with(args, through(&origin), &mut std::io::sink())
             .await
             .expect("an inactive account is not a failure");
 
@@ -517,7 +567,7 @@ mod tests {
         )])
         .await;
 
-        let error = run_gate_with(args, through(&origin))
+        let error = run_gate_with(args, through(&origin), &mut std::io::sink())
             .await
             .expect_err("a suspended subscription still fails the gate");
 

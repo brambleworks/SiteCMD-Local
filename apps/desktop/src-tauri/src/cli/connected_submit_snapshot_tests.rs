@@ -130,10 +130,34 @@ mod standin_coverage {
 }
 
 mod standin_snapshots {
+    use super::super::{run_submit_with, UNATTESTED_HEAD};
     use super::*;
     use crate::cli::connected::{run_gate_with, GateArgs};
     use crate::connected_service::test_double::respond_in_sequence;
     use serde_json::{json, Value};
+
+    fn gate_args(args: &SubmitArgs) -> GateArgs {
+        GateArgs {
+            connection_export: args.connection_export.clone(),
+            passphrase_env: args.passphrase_env.clone(),
+            token_env: args.token_env.clone(),
+            project_path: args.project_path.clone(),
+            threshold: "high".into(),
+            strict: false,
+            outputs: None,
+        }
+    }
+
+    fn passing_verdict() -> String {
+        json!({
+            "verdict": "pass",
+            "threshold": "high",
+            "counts": { "new": 0, "failing": 0, "warned": 0 },
+            "new_findings": [],
+            "warnings": [],
+        })
+        .to_string()
+    }
 
     #[tokio::test]
     async fn submit_and_gate_encode_the_same_occurrences() {
@@ -148,25 +172,16 @@ mod standin_snapshots {
                 &head,
             )
         };
-        let gate = GateArgs {
-            connection_export: args.connection_export.clone(),
-            passphrase_env: args.passphrase_env.clone(),
-            token_env: args.token_env.clone(),
-            project_path: args.project_path.clone(),
-            threshold: "high".into(),
-            strict: false,
-            outputs: None,
-        };
-        let verdict = json!({
-            "verdict": "pass",
-            "threshold": "high",
-            "counts": { "new": 0, "failing": 0, "warned": 0 },
-            "new_findings": [],
-            "warnings": [],
-        });
-        let (origin, captured) = respond_in_sequence(vec![(verdict.to_string(), "200 OK")]).await;
+        let gate = gate_args(&args);
+        let (origin, captured) = respond_in_sequence(vec![(passing_verdict(), "200 OK")]).await;
         let submit_payload: Value = serde_json::from_str(&run_submit(args).await.unwrap()).unwrap();
-        assert_eq!(run_gate_with(gate, through(&origin)).await.unwrap().0, 0);
+        assert_eq!(
+            run_gate_with(gate, through(&origin), &mut std::io::sink())
+                .await
+                .unwrap()
+                .0,
+            0
+        );
         let requests = captured.await.unwrap();
         let gate_payload: Value =
             serde_json::from_str(requests[0].split_once("\r\n\r\n").unwrap().1).unwrap();
@@ -192,5 +207,73 @@ mod standin_snapshots {
         let submitted = occurrences(submit_payload);
         assert!(!submitted.is_empty(), "fixture must produce findings");
         assert_eq!(submitted, occurrences(gate_payload));
+    }
+
+    async fn submit_and_gate_stderr(args: SubmitArgs, complete: bool) -> (String, String) {
+        let gate = gate_args(&args);
+        let (origin, captured) = respond_in_sequence(vec![
+            (UNATTESTED_HEAD.into(), "200 OK"),
+            ("{}".into(), "200 OK"),
+            (passing_verdict(), "200 OK"),
+        ])
+        .await;
+        let mut submit_stderr = Vec::new();
+        run_submit_with(args, through(&origin), &mut submit_stderr)
+            .await
+            .unwrap();
+        let mut gate_stderr = Vec::new();
+        assert_eq!(
+            run_gate_with(gate, through(&origin), &mut gate_stderr)
+                .await
+                .unwrap()
+                .0,
+            0
+        );
+        let requests = captured.await.unwrap();
+        for request in &requests[1..] {
+            assert!(!request.contains("oversized.txt"));
+            let body: Value =
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(body["snapshot"]["coverage"]["complete"], complete);
+        }
+        (
+            String::from_utf8(submit_stderr).unwrap(),
+            String::from_utf8(gate_stderr).unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn submit_and_gate_warn_when_coverage_is_incomplete() {
+        let (_repo, root, head) = clean_checkout();
+        std::fs::File::create(root.join("oversized.txt"))
+            .unwrap()
+            .set_len(sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES + 1)
+            .unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let args = live_submit_args(
+            workspace.path(),
+            "SITECMD_TEST_INCOMPLETE_NOTICE",
+            Some(root),
+            &head,
+        );
+        let (submit, gate) = submit_and_gate_stderr(args, false).await;
+        let expected = "Code Scan skipped 1 files (file exceeds the size limit (1)), so SiteCMD can't confirm fixes in them. Run sitecmd audit --format json to list them.\n";
+        assert_eq!(submit, expected);
+        assert_eq!(gate, expected);
+    }
+
+    #[tokio::test]
+    async fn complete_coverage_prints_no_skipped_file_notice() {
+        let (_repo, root, head) = clean_checkout();
+        let workspace = tempfile::tempdir().unwrap();
+        let args = live_submit_args(
+            workspace.path(),
+            "SITECMD_TEST_COMPLETE_NOTICE",
+            Some(root),
+            &head,
+        );
+        let (submit, gate) = submit_and_gate_stderr(args, true).await;
+        assert!(submit.is_empty(), "{submit}");
+        assert!(gate.is_empty(), "{gate}");
     }
 }

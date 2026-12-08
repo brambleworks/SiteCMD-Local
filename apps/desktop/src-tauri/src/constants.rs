@@ -32,6 +32,8 @@ pub const MAX_BODY_SIZE: u64 = 10 * 1024 * 1024;
 
 /// Cumulative retained source and configuration text admitted by one Code Scan.
 pub const CODE_SCAN_MAX_TEXT_BYTES: u64 = 64_000_000;
+/// Maximum refused file paths shown when Connect rejects a baseline.
+pub const CONNECT_REFUSED_FILE_DISPLAY_LIMIT: usize = 20;
 /// Maximum `.sitecmd/config.json` size accepted by CLI and deep-link imports.
 pub const MAX_CLI_CONFIG_BYTES: u64 = 64 * 1024;
 /// Maximum `.sitecmd/last-scan.json` size accepted by CLI and deep-link imports.

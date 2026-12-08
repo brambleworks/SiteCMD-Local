@@ -59,9 +59,11 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - **Connected and gate.** Submit, connect, and gate build snapshots from checkout audits in
   memory. `sitecmd connected --submit --dry-run` prints the CI payload without contacting Connect.
   The gate sends its candidate to Connect for comparison against the site's baseline.
+  Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard; the token is stored for that origin.
 - **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
-  to stderr before provisioning repository secrets.
+  to stderr before provisioning repository secrets. If Connect refuses a baseline for incomplete
+  coverage, `connect` reports the refusal reasons and up to 20 refused file paths to stderr.
 
 ## Invariants
 

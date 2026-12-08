@@ -1,5 +1,6 @@
 //! Connected-service CI submission and deployment publication.
 
+use std::io::Write;
 use std::path::PathBuf;
 
 use sitecmd_protocol::engine_abi::{AuditReport, EngineInfo};
@@ -71,7 +72,12 @@ fn open_connection(
 /// Audit and submit this checkout's findings for a deployment.
 /// Dry runs omit credential-derived publish ordering and print only local data.
 pub async fn run_submit(args: SubmitArgs) -> Result<String, String> {
-    run_submit_with(args, ConnectedServiceClient::configured).await
+    run_submit_with(
+        args,
+        ConnectedServiceClient::configured,
+        &mut std::io::stderr(),
+    )
+    .await
 }
 
 /// `run_submit` through the client `connect` builds from the CI token, which
@@ -79,13 +85,15 @@ pub async fn run_submit(args: SubmitArgs) -> Result<String, String> {
 async fn run_submit_with(
     args: SubmitArgs,
     connect: impl Fn(&str) -> Result<ConnectedServiceClient, String>,
+    stderr: &mut impl Write,
 ) -> Result<String, String> {
-    settle(submit(args, connect).await, |notice| notice)
+    settle(submit(args, connect, stderr).await, |notice| notice)
 }
 
 async fn submit(
     mut args: SubmitArgs,
     connect: impl Fn(&str) -> Result<ConnectedServiceClient, String>,
+    stderr: &mut impl Write,
 ) -> Result<String, ConnectStop> {
     args.deployment.validate()?;
     // Fail on a missing send credential before running the project audit.
@@ -148,6 +156,7 @@ async fn submit(
         return Ok(body);
     };
 
+    audit_summary.write_coverage_notice(&snapshot.coverage, stderr)?;
     let receipt = client
         .submit_ci_evidence(
             &connection.site_id,

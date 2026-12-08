@@ -421,6 +421,43 @@ mod standin_coverage {
     use super::*;
 
     #[tokio::test]
+    async fn connect_refusal_lists_the_skipped_files_locally() {
+        let mut replies = success(1);
+        replies[2] = Reply::json(409, json!({"code": "rotation_incomplete"}));
+        let harness = Harness::new(replies).await;
+        let root = harness.args.path.as_ref().unwrap();
+        std::fs::create_dir(root.join("assets")).unwrap();
+        let paths: Vec<_> = (0..23)
+            .map(|index| format!("assets/refused-{index}.txt"))
+            .collect();
+        for path in &paths {
+            std::fs::write(root.join(path), [0xff]).unwrap();
+        }
+
+        let (result, stderr) = harness.run().await;
+        assert!(result.is_err());
+        assert_eq!(harness.routes().len(), 3);
+        for request in harness.requests.lock().unwrap().iter() {
+            for path in &paths {
+                assert!(!request.route.contains(path) && !request.body.contains(path));
+            }
+        }
+        let (_, details) = stderr
+            .split_once("Affected inputs (23): file is not text (23).\n")
+            .unwrap();
+        let (listed, hint) = details.split_once("and 3 more\n").expect(&stderr);
+        let listed: std::collections::BTreeSet<_> = listed.lines().map(str::trim).collect();
+        assert_eq!(listed.len(), 20, "{stderr}");
+        assert!(listed
+            .iter()
+            .all(|path| paths.iter().any(|expected| expected.as_str() == *path)));
+        assert_eq!(
+            hint,
+            "Run sitecmd audit --format json to list every skipped file.\n"
+        );
+    }
+
+    #[tokio::test]
     async fn connect_with_incomplete_coverage_names_the_skipped_reasons() {
         let mut replies = success(1);
         replies[2] = Reply::json(
