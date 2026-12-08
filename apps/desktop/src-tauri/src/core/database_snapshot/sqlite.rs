@@ -3,7 +3,7 @@ use crate::core::database_snapshot::drizzle::{DrizzleMigrations, DEFAULT_TABLE};
 use crate::core::database_snapshot::schema::{schema, Table};
 use crate::core::project_listing::ProjectListing;
 use crate::core::safe_fs::{open_project_file, open_project_parent};
-use cap_std::fs::{Dir, File};
+use cap_std::fs::{Dir, File, Metadata};
 use rusqlite::Connection;
 use sitecmd_protocol::engine_abi::{
     SchemaIndex, SchemaIndexExpression, SchemaSnapshot, SchemaSource,
@@ -189,7 +189,7 @@ fn inspect_local_sqlite_file_with_hook(
     ))
 }
 
-/// Return `None` when a WAL generation change makes the pair unsafe to inspect.
+/// Return `None` when the database or WAL changes make the copy unsafe to inspect.
 fn copy_sqlite_snapshot(
     parent: &Dir,
     name: &Path,
@@ -218,10 +218,15 @@ fn copy_sqlite_snapshot(
     };
     let temporary = builder.tempdir()?;
     let mut remaining = SQLITE_INSPECTION_MAX_BYTES;
-    let path = copy_sqlite_file(database, temporary.path(), &mut remaining)?.into_temp_path();
+    let (copy, before) = copy_sqlite_file(&database, temporary.path(), &mut remaining)?;
     after_main_copy();
+    let after = database.metadata()?;
+    if before.len() != after.len() || before.modified()? != after.modified()? {
+        return Ok(None);
+    }
+    let path = copy.into_temp_path();
     let copied_generation = if let Some((wal, expected)) = live_wal {
-        let mut copy = copy_sqlite_file(wal, temporary.path(), &mut remaining)?;
+        let (mut copy, _) = copy_sqlite_file(&wal, temporary.path(), &mut remaining)?;
         if read_wal_generation(copy.as_file_mut())? != Some(expected) {
             return Ok(None);
         }
@@ -277,10 +282,10 @@ fn wal_path(path: &Path) -> PathBuf {
 }
 
 fn copy_sqlite_file(
-    source: File,
+    source: &File,
     directory: &Path,
     remaining: &mut u64,
-) -> io::Result<tempfile::NamedTempFile> {
+) -> io::Result<(tempfile::NamedTempFile, Metadata)> {
     let metadata = source.metadata()?;
     if !metadata.is_file() || metadata.len() > *remaining {
         return Err(io::ErrorKind::InvalidData.into());
@@ -290,7 +295,7 @@ fn copy_sqlite_file(
     *remaining = remaining
         .checked_sub(copied)
         .ok_or(io::ErrorKind::InvalidData)?;
-    Ok(copy)
+    Ok((copy, metadata))
 }
 
 fn sqlite_index_keys(conn: &Connection, index_name: &str) -> Option<Vec<(u32, Option<String>)>> {
@@ -382,24 +387,111 @@ mod tests {
     #[test]
     fn sqlite_inspection_retries_when_the_live_wal_disappears() {
         let temp = tempfile::tempdir().unwrap();
-        let mut writer = Some(Connection::open(temp.path().join("local.db")).unwrap());
+        let path = temp.path().join("local.db");
+        let mut writer = Some(Connection::open(&path).unwrap());
         writer
             .as_ref()
             .unwrap()
-            .execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE live_schema (id INTEGER);")
+            .execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 CREATE TABLE live_schema (id INTEGER);
+                 PRAGMA wal_checkpoint(FULL);",
+            )
             .unwrap();
         assert!(temp.path().join("local.db-wal").is_file());
+        let before = std::fs::metadata(&path).unwrap();
         let listing = list_project(temp.path()).unwrap();
+        let mut copies = 0;
         let result = inspect_local_sqlite_file_with_hook(
             &listing,
             Path::new("local.db"),
             &DrizzleMigrations::default(),
             || {
+                copies += 1;
                 drop(writer.take());
                 assert!(!temp.path().join("local.db-wal").exists());
+                let after = std::fs::metadata(&path).unwrap();
+                assert_eq!(after.len(), before.len());
+                assert_eq!(after.modified().unwrap(), before.modified().unwrap());
             },
         );
+        assert_eq!(copies, 2);
         assert_eq!(result.unwrap().tables, ["live_schema"]);
+    }
+
+    #[test]
+    fn sqlite_inspection_retries_when_the_main_file_changes_without_a_visible_wal() {
+        for mode in ["WAL", "DELETE"] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("local.db");
+            let writer = Connection::open(&path).unwrap();
+            writer
+                .execute_batch(&format!(
+                    "PRAGMA auto_vacuum = NONE; PRAGMA journal_mode = {mode};
+                     CREATE TABLE _prisma_migrations (migration_name TEXT);
+                     INSERT INTO _prisma_migrations VALUES ('0001_initial');"
+                ))
+                .unwrap();
+            if mode == "WAL" {
+                writer
+                    .execute_batch(
+                        "CREATE TABLE reserve_page (id INTEGER); DROP TABLE reserve_page;",
+                    )
+                    .unwrap();
+            }
+            drop(writer);
+            let wal = temp.path().join("local.db-wal");
+            assert!(!wal.exists());
+            let handle = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            let original_time = std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH);
+            handle.set_times(original_time).unwrap();
+            let before = handle.metadata().unwrap();
+            let listing = list_project(temp.path()).unwrap();
+            let mut copies = 0;
+
+            let result = inspect_local_sqlite_file_with_hook(
+                &listing,
+                Path::new("local.db"),
+                &DrizzleMigrations::default(),
+                || {
+                    copies += 1;
+                    if copies == 1 {
+                        let writer = Connection::open(&path).unwrap();
+                        writer
+                            .execute_batch(
+                                "BEGIN; CREATE TABLE added (id INTEGER);
+                                 INSERT INTO _prisma_migrations VALUES ('0002_added'); COMMIT;",
+                            )
+                            .unwrap();
+                        assert_eq!(wal.exists(), mode == "WAL");
+                        drop(writer);
+                        assert!(!wal.exists());
+                        if mode == "DELETE" {
+                            handle.set_times(original_time).unwrap();
+                        }
+                        let after = handle.metadata().unwrap();
+                        if mode == "WAL" {
+                            assert_eq!(after.len(), before.len());
+                            assert_ne!(after.modified().unwrap(), before.modified().unwrap());
+                        } else {
+                            assert_ne!(after.len(), before.len());
+                            assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+                        }
+                    }
+                },
+            );
+
+            assert_eq!(
+                copies, 2,
+                "{mode} changed the main database during the copy"
+            );
+            let snapshot = result.unwrap();
+            assert!(snapshot.tables.iter().any(|table| table == "added"));
+            assert_eq!(
+                snapshot.migration_names.prisma.unwrap(),
+                ["0001_initial", "0002_added"]
+            );
+        }
     }
 
     #[test]

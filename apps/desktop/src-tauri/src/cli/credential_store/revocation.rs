@@ -4,8 +4,7 @@ use super::{decode_token, CredentialStore, Error, Removal, StoreLocation, Stored
 use crate::connected_codes::CodeRefusal;
 use crate::connected_service::ConnectedServiceClient;
 
-const KEYCHAIN_LOCKED: &str =
-    "could not access your system's keychain. Unlock it and run sitecmd logout again.";
+const KEYCHAIN_LOCKED: &str = "could not access your system's keychain. Unlock it";
 
 #[derive(Default)]
 pub(in crate::cli) struct StoredCredentials {
@@ -72,7 +71,9 @@ impl CredentialStore {
                     Err(error) => stored.errors.push(error),
                 },
                 Err(Error::NoEntry) => {}
-                Err(Error::NoStorageAccess(_)) => stored.errors.push(KEYCHAIN_LOCKED.into()),
+                Err(Error::NoStorageAccess(_)) => stored
+                    .errors
+                    .push(format!("{KEYCHAIN_LOCKED} and run sitecmd logout again.")),
                 Err(_) => stored
                     .errors
                     .push("could not read your system's keychain".into()),
@@ -95,6 +96,7 @@ impl CredentialStore {
         location: &StoreLocation,
         expected: &StoredToken,
     ) -> Result<Removal, String> {
+        self.validate_origin()?;
         let _lock = self.lock_file()?;
         match location {
             StoreLocation::Keyring => self.remove_matching_keyring_record(expected),
@@ -109,19 +111,17 @@ impl CredentialStore {
         let token = match entry.get_secret() {
             Ok(bytes) => decode_token(bytes)?,
             Err(Error::NoEntry) => return Ok(Removal::Missing),
-            Err(Error::NoStorageAccess(_)) => return Err(KEYCHAIN_LOCKED.into()),
+            Err(Error::NoStorageAccess(_)) => return Err(format!("{KEYCHAIN_LOCKED}.")),
             Err(_) => return Err("could not read your system's keychain".into()),
         };
         if token.token != expected.token {
             return Ok(Removal::Changed);
         }
-        self.remove_keyring_record().map(|removed| {
-            if removed {
-                Removal::Removed
-            } else {
-                Removal::Missing
-            }
-        })
+        match entry.delete_credential() {
+            Ok(()) => Ok(Removal::Removed),
+            Err(Error::NoEntry) => Ok(Removal::Missing),
+            Err(_) => Err("could not remove the credential from your system's keychain".into()),
+        }
     }
 }
 

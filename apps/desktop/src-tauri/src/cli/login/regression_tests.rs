@@ -290,6 +290,41 @@ async fn logout_retires_the_file_token_when_the_keychain_is_locked() {
 }
 
 #[tokio::test]
+async fn logout_reports_one_retry_when_the_keychain_locks_after_revocation_starts() {
+    use std::sync::OnceLock;
+
+    let locking = Arc::new(OnceLock::<Arc<CredentialStore>>::new());
+    let lock_on_revoke = Arc::clone(&locking);
+    let double = ConnectDouble::serve_with_delete_hook(
+        vec![(String::new(), "204 No Content")],
+        Arc::new(move || lock_on_revoke.get().unwrap().lock_keychain_on_next_access()),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(CredentialStore::for_test(
+        &double.origin,
+        OriginSource::Command,
+        Some(keyring_core::mock::Store::new().unwrap()),
+        Some(dir.path().join("credentials.json")),
+    ));
+    store.save(&stored("old-bearer"), &|_| {}).unwrap();
+    assert!(locking.set(Arc::clone(&store)).is_ok());
+
+    let error = logout_with(&double.origin, &store, &mut Vec::new())
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.matches("sitecmd logout").count(), 1, "{error}");
+    assert!(
+        error.contains("Unlock it") && error.contains("The token was revoked"),
+        "{error}"
+    );
+    assert!(store.read_stored().unwrap().is_some());
+    assert_eq!(double.captured.await.unwrap().len(), 1);
+    assert!(double.live.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn logout_preserves_the_bearer_saved_while_revoking_an_older_one() {
     use std::sync::OnceLock;
 

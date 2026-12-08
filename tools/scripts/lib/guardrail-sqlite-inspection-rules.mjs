@@ -31,12 +31,14 @@ export function sqliteInspectionFailures(read) {
       "open_file_nofollow(&parent, name, false)",
     ) &&
     inspect.includes("open_project_parent(project.directory(), relative)") &&
-    orderedBefore(snapshot, "open_project_file(parent, name)", "copy_sqlite_file(database,") &&
+    orderedBefore(snapshot, "open_project_file(parent, name)", "copy_sqlite_file(&database,") &&
     functionBodyContains(inspection, "open_live_wal", "open_project_file(parent, name)") &&
-    orderedBefore(snapshot, "read_wal_generation(&mut wal)", "copy_sqlite_file(database,") &&
-    orderedBefore(snapshot, "copy_sqlite_file(database,", "copy_sqlite_file(wal,") &&
+    orderedBefore(snapshot, "read_wal_generation(&mut wal)", "copy_sqlite_file(&database,") &&
+    orderedBefore(snapshot, "copy_sqlite_file(&database,", "let after = database.metadata()?") &&
+    orderedBefore(snapshot, "let after = database.metadata()?", "copy_sqlite_file(&wal,") &&
     snapshot.includes("let mut remaining = SQLITE_INSPECTION_MAX_BYTES") &&
-    snapshot.includes("copy_sqlite_file(wal, temporary.path(), &mut remaining)") &&
+    snapshot.includes("before.len() != after.len() || before.modified()? != after.modified()?") &&
+    snapshot.includes("copy_sqlite_file(&wal, temporary.path(), &mut remaining)") &&
     snapshot.includes("read_wal_generation(copy.as_file_mut())? != Some(expected)") &&
     snapshot.includes(".persist_noclobber(wal_path(&path))") &&
     snapshot.includes("current_generation != copied_generation") &&
@@ -53,6 +55,9 @@ export function sqliteInspectionFailures(read) {
     inspection.includes("sqlite_inspection_sees_schema_committed_only_to_the_wal") &&
     inspection.includes(
       "sqlite_inspection_retries_a_restarted_wal_and_refuses_repeated_restarts",
+    ) &&
+    inspection.includes(
+      "sqlite_inspection_retries_when_the_main_file_changes_without_a_visible_wal",
     ) &&
     tests.includes("sqlite_inspection_reads_the_verified_file_not_a_swapped_link")
   ) {

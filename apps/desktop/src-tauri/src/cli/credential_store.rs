@@ -224,27 +224,6 @@ impl CredentialStore {
         }
         Ok(location)
     }
-
-    fn remove_keyring_record(&self) -> Result<bool, String> {
-        match self.entry.as_ref().map(|entry| entry.delete_credential()) {
-            Some(Ok(())) => Ok(true),
-            None | Some(Err(Error::NoEntry)) => Ok(false),
-            _ => Err("could not remove the credential from your system's keychain".into()),
-        }
-    }
-
-    /// Remove local copies from both stores.
-    pub fn delete(&self) -> Result<Option<StoreLocation>, String> {
-        self.validate_origin()?;
-        let _lock = self.lock_file()?;
-        let keyring = self.remove_keyring_record();
-        let file = self.remove_file_record(None);
-        match (keyring?, file?) {
-            (true, _) => Ok(Some(StoreLocation::Keyring)),
-            (false, Removal::Removed) => Ok(self.file_path.clone().map(StoreLocation::File)),
-            (false, _) => Ok(None),
-        }
-    }
 }
 
 fn decode_token(bytes: Vec<u8>) -> Result<StoredToken, String> {

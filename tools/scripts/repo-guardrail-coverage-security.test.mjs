@@ -181,9 +181,11 @@ describe.concurrent(
       ],
       ["source.take(*remaining + 1)", "source"],
       [
-        "copy_sqlite_file(wal, temporary.path(), &mut remaining)",
+        "copy_sqlite_file(&wal, temporary.path(), &mut remaining)",
         "copy_wal_without_charging_budget(wal)",
       ],
+      ["before.len() != after.len()", "false"],
+      ["before.modified()? != after.modified()?", "false"],
       ["read_wal_generation(copy.as_file_mut())? != Some(expected)", "false"],
       ["current_generation != copied_generation", "false"],
     ])("fails when SQLite inspection drops %s", (original, replacement) => {
