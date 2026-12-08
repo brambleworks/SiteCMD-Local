@@ -16,7 +16,7 @@ fn standin_publication_omits_source_from_reports_prompts_and_briefs() {
     let markers = ["PRIVATE_FIXTURE_EXCERPT_8zKx", "PRIVATE_FIXTURE_EXCERPT"];
     let source = format!("\n{}\n", markers[0]);
     std::fs::write(root.path().join(path), &source).unwrap();
-    let report = audit_project(root.path()).unwrap();
+    let report = audit_project(root.path(), Default::default()).unwrap();
     assert_eq!(report.issues.len(), 1);
     let issue = &report.issues[0];
     assert_eq!(issue.relative_path, path);
@@ -244,8 +244,8 @@ fn collect_connected_outputs(root: &Path, outputs: &mut Vec<(String, String)>) {
         "connected submission".into(),
         ci_submission_body(
             &connection.site_id,
-            &snapshot,
-            &DeploymentFacts {
+            snapshot,
+            DeploymentFacts {
                 provider_deployment_id: "run_canary".parse().unwrap(),
                 commit_sha: "a".repeat(40).parse().unwrap(),
                 target: None,
@@ -255,6 +255,7 @@ fn collect_connected_outputs(root: &Path, outputs: &mut Vec<(String, String)>) {
                 ordering: None,
             },
         )
-        .unwrap(),
+        .unwrap()
+        .into_string(),
     ));
 }

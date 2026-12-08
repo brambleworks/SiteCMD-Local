@@ -150,10 +150,13 @@ repository is public:
   [docs/engineering/engine-boundary.md](docs/engineering/engine-boundary.md)
   shows how to check that yourself.
 - `sitecmd connected --submit --dry-run` audits the checkout and prints the CI
-  submission JSON without contacting SiteCMD. Pass `--connection-export`,
-  `--deployment-id`, and `--commit` to identify the site and deployment. Supply
-  explicit publish ordering flags to preview ordering that a live run would
-  otherwise derive from the site.
+  submission JSON without contacting SiteCMD. It reads the connection export
+  from `SITECMD_CONNECTION` by default. Use `--connection-env <NAME>` to name a
+  different variable or `--connection-export <PATH>` to read a file. Pass
+  `--deployment-id` and `--commit` to identify the deployment. Supply explicit
+  publish ordering flags to preview ordering that a live run would derive
+  from the site. `sitecmd connect` writes the connection export as one
+  repository secret after dashboard approval.
 - Site operators reading SiteCMD's identity out of an access log get the same
   treatment at [sitecmd.com/scanner](https://sitecmd.com/scanner): every kind
   of request, why some look hostile, and how to block them.

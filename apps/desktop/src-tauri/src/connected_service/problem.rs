@@ -96,7 +96,7 @@ fn parse_http_date(value: &str) -> Option<jiff::Timestamp> {
         .ok()
 }
 
-fn retry_after(headers: &HeaderMap, now: Option<jiff::Timestamp>) -> Option<u64> {
+pub(crate) fn retry_after(headers: &HeaderMap, now: Option<jiff::Timestamp>) -> Option<u64> {
     let value = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
     if value.bytes().all(|byte| byte.is_ascii_digit()) {
         return value.parse().ok();

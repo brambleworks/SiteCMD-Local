@@ -2,8 +2,8 @@
 
 use super::session_host::{answer_observed_batch, SessionReport};
 #[cfg(feature = "test-support")]
-use super::CodeScanOptions;
-use super::{AuditDeadline, CodeScanAuditProgress, CodeScanError};
+use super::AuditOptions;
+use super::{AuditDeadline, CodeScanError};
 #[cfg(feature = "test-support")]
 use crate::core::engine_facts::session_request;
 use crate::core::engine_facts::SessionInputs;
@@ -15,56 +15,24 @@ use sitecmd_protocol::engine_abi::{AuditFailure, Done, Step, Want, WantAnswer};
 #[cfg(feature = "test-support")]
 pub(in crate::core) fn drive_module_for_test(
     listing: &ProjectListing,
-    options: CodeScanOptions,
+    options: AuditOptions,
     now_ms: i64,
-    progress: &dyn Fn(CodeScanAuditProgress),
-    cancelled: impl Fn() -> bool + Send + 'static,
+    interrupt: &Interrupt,
     max_text_bytes: u64,
     observe: impl FnMut(&[Want]),
 ) -> Result<SessionReport, CodeScanError> {
-    drive_module_for_test_with_deadline(
-        listing,
-        options,
-        now_ms,
-        AuditDeadline::from_env()?,
-        progress,
-        cancelled,
-        max_text_bytes,
-        observe,
-    )
-}
-
-#[cfg(feature = "test-support")]
-pub(super) fn drive_module_for_test_with_deadline(
-    listing: &ProjectListing,
-    options: CodeScanOptions,
-    now_ms: i64,
-    deadline: AuditDeadline,
-    progress: &dyn Fn(CodeScanAuditProgress),
-    cancelled: impl Fn() -> bool + Send + 'static,
-    max_text_bytes: u64,
-    observe: impl FnMut(&[Want]),
-) -> Result<SessionReport, CodeScanError> {
+    let deadline = AuditDeadline::from_env()?;
     let inputs = session_request(
         listing,
         options.inspect_local_databases,
         now_ms,
-        &|| cancelled() || deadline.is_elapsed(),
+        &|| interrupt.is_triggered() || deadline.is_elapsed(),
         listing.root(),
         max_text_bytes,
     );
     deadline.check()?;
     let inputs = inputs.map_err(scan_error)?;
-    drive_session(
-        listing,
-        inputs,
-        &Interrupt::new(),
-        deadline,
-        progress,
-        cancelled,
-        observe,
-        &mut |_| {},
-    )
+    drive_session(listing, inputs, interrupt, deadline, observe, &mut |_| {})
 }
 
 pub(in crate::core) fn scan_error(error: AuditFailure) -> CodeScanError {
@@ -86,8 +54,6 @@ pub(super) fn drive_session(
     inputs: SessionInputs<'_>,
     interrupt: &Interrupt,
     deadline: AuditDeadline,
-    progress: &dyn Fn(CodeScanAuditProgress),
-    cancelled: impl Fn() -> bool + Send + 'static,
     mut observe: impl FnMut(&[Want]),
     handed_file: &mut dyn FnMut(&[u8]),
 ) -> Result<SessionReport, CodeScanError> {
@@ -107,10 +73,9 @@ pub(super) fn drive_session(
     budget.retain_analysis_reads();
     let timed_engine_error = |error| deadline.engine_error(error);
     let mut session = engine
-        .session_with_cancellation(interrupt, deadline.at, cancelled)
+        .session_with_deadline(interrupt, deadline.at)
         .map_err(timed_engine_error)?;
     log::debug!("Running Code Scan in the engine module");
-    super::emit_progress(progress, "code-scan.analyze-source", "running", 48, 0);
     let mut step = session.begin(&request).map_err(timed_engine_error)?;
     loop {
         if session.is_interrupted() {
@@ -148,23 +113,9 @@ pub(super) fn drive_session(
             Step::Done {
                 done: Done::Audit(report),
             } => {
-                super::emit_progress(
-                    progress,
-                    "code-scan.analyze-source",
-                    "complete",
-                    80,
-                    report.issues.len(),
-                );
                 if session.is_interrupted() {
                     return Err(CodeScanError::Cancelled);
                 }
-                super::emit_progress(
-                    progress,
-                    "code-scan.finalize",
-                    "complete",
-                    86,
-                    report.issues.len(),
-                );
                 deadline.check()?;
                 return Ok(SessionReport {
                     report,

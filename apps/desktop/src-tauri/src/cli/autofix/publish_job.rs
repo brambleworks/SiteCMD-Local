@@ -10,8 +10,8 @@ use super::artifact::{read_artifact, template_tree, Manifest};
 use super::exit_check::{check_publish_brief, HandedLines};
 use super::github_api::GitHubApi;
 use super::repo;
-use super::secrets::ExportSource;
 use crate::cli::{settle, ConnectStop};
+use crate::connected_export::ExportSource;
 use crate::connected_service::deployment_ordering::CiSubmissionAttestation;
 use crate::connected_service::{
     ClaimedJob, ConnectedServiceClient, FindingOutcomeReport, PullRequestReport, ResultReport,
@@ -31,7 +31,6 @@ pub struct PublishJobArgs {
     pub build_result: Option<String>,
     pub path: PathBuf,
     pub export: ExportSource,
-    pub passphrase_env: String,
 }
 
 pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJobArgs, String> {
@@ -43,8 +42,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
     let mut artifact_dir = None;
     let mut build_result = None;
     let mut path = PathBuf::from(".");
-    let mut export = ExportSource::Env("SITECMD_CONNECTION_EXPORT".into());
-    let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".into();
+    let mut export = ExportSource::default();
     while let Some(token) = args.next() {
         match token.as_str() {
             "--connect-origin" => {
@@ -56,14 +54,15 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
                     "--artifact-dir",
                 )?))
             }
-            "--connection-export-env" => {
-                export = ExportSource::Env(super::next_value(&mut args, "--connection-export-env")?)
+            "--connection-export" => {
+                export =
+                    ExportSource::File(super::next_value(&mut args, "--connection-export")?.into())
+            }
+            "--connection-env" => {
+                export = ExportSource::Env(super::next_value(&mut args, "--connection-env")?)
             }
             "--build-result" => {
                 build_result = Some(args.next().ok_or("--build-result requires a value")?)
-            }
-            "--passphrase-env" => {
-                passphrase_env = super::next_value(&mut args, "--passphrase-env")?
             }
             "--path" => path = PathBuf::from(super::next_value(&mut args, "--path")?),
             other => return Err(format!("Unknown option: {other}")),
@@ -76,7 +75,6 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
         job_id,
         path,
         export,
-        passphrase_env,
     })
 }
 

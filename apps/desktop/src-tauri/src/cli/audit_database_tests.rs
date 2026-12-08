@@ -122,9 +122,9 @@ fn standin_database_offer_findings_for_ignored_databases_are_relative_to_each_au
     let project = local_database_project();
     std::fs::write(project.path().join(".gitignore"), "prisma/\n").unwrap();
     for root in audit_roots(&project) {
-        let report = crate::core::audit::audit_project_with_options(
+        let report = crate::core::audit::audit_project(
             &root,
-            CodeScanOptions {
+            AuditOptions {
                 inspect_local_databases: true,
             },
         )

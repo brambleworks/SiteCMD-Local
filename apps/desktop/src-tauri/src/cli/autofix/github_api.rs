@@ -1,5 +1,6 @@
 //! Bounded GitHub REST operations using Connect's per-operation tokens.
 
+use crate::connected_service::{local_error, retry_after, ConnectedServiceError};
 use std::path::Path;
 
 use super::exit_check::CheckedBrief;
@@ -63,11 +64,11 @@ impl GitHubApi {
         path: &str,
         token: &str,
         body: Option<String>,
-    ) -> Result<(reqwest::StatusCode, Zeroizing<Vec<u8>>), String> {
+    ) -> Result<(reqwest::StatusCode, Option<u64>, Zeroizing<Vec<u8>>), ConnectedServiceError> {
         let url = self
             .base
             .join(path)
-            .map_err(|error| format!("GitHub URL: {error}"))?;
+            .map_err(|error| local_error("invalid_endpoint", &format!("GitHub URL: {error}")))?;
         // Only a test points this at a loopback double; the command always
         // holds api.github.com to the external-callback policy.
         #[cfg(test)]
@@ -78,15 +79,26 @@ impl GitHubApi {
         };
         #[cfg(not(test))]
         let policy = crate::network_policy::UrlPolicy::ExternalCallback;
-        let transport = crate::http_client::credentialed_transport_for_url(&url)
-            .map_err(|error| error.message("GitHub's HTTP client could not be initialized"))?;
-        transport
-            .validate_url(&url, policy)
-            .await
-            .map_err(|_| "GitHub endpoint refused by network policy".to_string())?;
+        let transport =
+            crate::http_client::credentialed_transport_for_url(&url).map_err(|error| {
+                local_error(
+                    "invalid_endpoint",
+                    &error.message("GitHub's HTTP client could not be initialized"),
+                )
+            })?;
+        transport.validate_url(&url, policy).await.map_err(|_| {
+            local_error(
+                "unsafe_endpoint",
+                "GitHub endpoint refused by network policy",
+            )
+        })?;
         let bearer = Zeroizing::new(format!("Bearer {token}"));
-        let mut authorization = HeaderValue::from_str(&bearer)
-            .map_err(|_| "installation token is not a valid header value".to_string())?;
+        let mut authorization = HeaderValue::from_str(&bearer).map_err(|_| {
+            local_error(
+                "invalid_credential",
+                "installation token is not a valid header value",
+            )
+        })?;
         authorization.set_sensitive(true);
         let mut request = transport
             .client
@@ -98,11 +110,14 @@ impl GitHubApi {
         if let Some(body) = body {
             request = request.header(CONTENT_TYPE, "application/json").body(body);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| crate::http_client::fetch_failure("api.github.com", &error))?;
+        let response = request.send().await.map_err(|error| {
+            local_error(
+                "transport_failed",
+                &crate::http_client::fetch_failure("api.github.com", &error),
+            )
+        })?;
         let status = response.status();
+        let wait = retry_after(response.headers(), Some(jiff::Timestamp::now()));
         let bytes = Zeroizing::new(
             crate::http_client::read_body_limited(
                 response,
@@ -110,9 +125,9 @@ impl GitHubApi {
                 crate::constants::API_TIMEOUT_SHORT,
             )
             .await
-            .map_err(|_| "GitHub response could not be read".to_string())?,
+            .map_err(|_| local_error("response_failed", "GitHub response could not be read"))?,
         );
-        Ok((status, bytes))
+        Ok((status, wait, bytes))
     }
 
     pub(super) fn push_branch(
@@ -139,14 +154,15 @@ impl GitHubApi {
         let payload =
             serde_json::json!({ "base": base, "body": body, "head": head, "title": title })
                 .to_string();
-        let (status, bytes) = self
+        let (status, _, bytes) = self
             .send(
                 reqwest::Method::POST,
                 &format!("repos/{repository}/pulls"),
                 token,
                 Some(payload),
             )
-            .await?;
+            .await
+            .map_err(|error| error.message)?;
         if status != reqwest::StatusCode::CREATED {
             return Err(format!(
                 "GitHub refused the pull request ({status}){}",
@@ -174,14 +190,15 @@ impl GitHubApi {
     ) -> Result<u64, String> {
         let sitecmd_protocol::engine_abi::Brief { title, body } = brief.as_brief();
         let payload = serde_json::json!({ "body": body, "title": title }).to_string();
-        let (status, bytes) = self
+        let (status, _, bytes) = self
             .send(
                 reqwest::Method::POST,
                 &format!("repos/{repository}/issues"),
                 token,
                 Some(payload),
             )
-            .await?;
+            .await
+            .map_err(|error| error.message)?;
         if status != reqwest::StatusCode::CREATED {
             return Err(format!(
                 "GitHub refused the issue ({status}){}",
@@ -196,13 +213,14 @@ impl GitHubApi {
     }
 
     /// GitHub's public sealing key and the identifier each secret PUT must name.
-    pub async fn repository_public_key(
+    pub(crate) async fn repository_public_key(
         &self,
         token: &str,
         repository: &str,
-    ) -> Result<(String, String), String> {
-        crate::cli::connect_repo::repository_name(repository).ok_or("invalid GitHub repository")?;
-        let (status, bytes) = self
+    ) -> Result<(String, String), ConnectedServiceError> {
+        crate::cli::connect_repo::repository_name(repository)
+            .ok_or_else(|| local_error("invalid_repository", "invalid GitHub repository"))?;
+        let (status, wait, bytes) = self
             .send(
                 reqwest::Method::GET,
                 &format!("repos/{repository}/actions/secrets/public-key"),
@@ -211,41 +229,48 @@ impl GitHubApi {
             )
             .await?;
         if status != reqwest::StatusCode::OK {
-            return Err("GitHub refused the repository public key".into());
+            return Err(secret_refusal(
+                status,
+                wait,
+                "GitHub refused the repository public key",
+            ));
         }
         #[derive(serde::Deserialize)]
         struct Key {
             key_id: String,
             key: String,
         }
-        let key: Key = serde_json::from_slice(&bytes)
-            .map_err(|_| "GitHub returned an invalid repository public key")?;
+        let key: Key = serde_json::from_slice(&bytes).map_err(|_| invalid_public_key())?;
         if key.key_id.is_empty() || key.key.is_empty() {
-            return Err("GitHub returned an invalid repository public key".into());
+            return Err(invalid_public_key());
         }
         Ok((key.key_id, key.key))
     }
 
     /// Store only a sealed value; GitHub never receives the plaintext here.
-    pub async fn put_repository_secret(
+    pub(crate) async fn put_repository_secret(
         &self,
         token: &str,
         repository: &str,
         name: &str,
         encrypted_value: &str,
         key_id: &str,
-    ) -> Result<(), String> {
-        crate::cli::connect_repo::repository_name(repository).ok_or("invalid GitHub repository")?;
+    ) -> Result<(), ConnectedServiceError> {
+        crate::cli::connect_repo::repository_name(repository)
+            .ok_or_else(|| local_error("invalid_repository", "invalid GitHub repository"))?;
         if name.is_empty()
             || !name
                 .bytes()
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
         {
-            return Err("invalid GitHub secret name".into());
+            return Err(local_error(
+                "invalid_secret_name",
+                "invalid GitHub secret name",
+            ));
         }
         let body =
             serde_json::json!({ "encrypted_value": encrypted_value, "key_id": key_id }).to_string();
-        let (status, _) = self
+        let (status, wait, _) = self
             .send(
                 reqwest::Method::PUT,
                 &format!("repos/{repository}/actions/secrets/{name}"),
@@ -259,7 +284,11 @@ impl GitHubApi {
         ) {
             Ok(())
         } else {
-            Err("GitHub refused the repository secret".into())
+            Err(secret_refusal(
+                status,
+                wait,
+                "GitHub refused the repository secret",
+            ))
         }
     }
 
@@ -270,8 +299,27 @@ impl GitHubApi {
         matches!(
             self.send(reqwest::Method::DELETE, "installation/token", token, None)
                 .await,
-            Ok((status, _)) if status == reqwest::StatusCode::NO_CONTENT
+            Ok((status, _, _)) if status == reqwest::StatusCode::NO_CONTENT
         )
+    }
+}
+
+fn invalid_public_key() -> ConnectedServiceError {
+    local_error(
+        "malformed_response",
+        "GitHub returned an invalid repository public key",
+    )
+}
+
+fn secret_refusal(
+    status: reqwest::StatusCode,
+    retry_after: Option<u64>,
+    message: &str,
+) -> ConnectedServiceError {
+    ConnectedServiceError {
+        status: status.as_u16(),
+        retry_after,
+        ..local_error("github_secret_refused", message)
     }
 }
 

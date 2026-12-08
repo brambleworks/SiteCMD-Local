@@ -14,7 +14,7 @@ fn fixture() -> (tempfile::TempDir, crate::core::audit::CodeScanReport) {
         r#"{"name":"fixture","dependencies":{"react":"*"}}"#,
     )
     .unwrap();
-    let report = audit_project(root.path()).unwrap();
+    let report = audit_project(root.path(), Default::default()).unwrap();
     assert!(!report.issues.is_empty());
     (root, report)
 }
@@ -113,7 +113,7 @@ fn local_audit_summary_with_source_controls() -> String {
     std::fs::write(root.path().join("app/api/signin/fixture-evidence.txt"), format!(
         "export function GET(request: Request) {{\n const returnTo = new URL(request.url).searchParams.get('returnTo');\n return Response.redirect(new URL(returnTo, request.url), 302); // {marker}\u{1b}]52;c;Y2xpcGJvYXJk\u{7}\n}}\n"
     )).unwrap();
-    let report = audit_project(root.path()).unwrap();
+    let report = audit_project(root.path(), Default::default()).unwrap();
     assert!(report
         .issues
         .iter()
@@ -207,7 +207,7 @@ fn standin_terminal_summary_does_not_emit_source_control_sequences() {
             assert!(!rendered.contains('\u{85}'));
         }
     }
-    let mut report = audit_project(root.path()).unwrap();
+    let mut report = audit_project(root.path(), Default::default()).unwrap();
     report.checked_at = format!("Checked {controls}");
     report.framework = Some(format!("Framework {controls}"));
     for issue in &mut report.issues {

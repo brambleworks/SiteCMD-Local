@@ -13,7 +13,6 @@ const extensions = await Promise.all(
 
 export default defineConfig([
   globalIgnores([
-    "**/.astro",
     "**/.wrangler",
     "**/dist",
     // Ignore leftover output from the removed MCP server.

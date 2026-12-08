@@ -58,7 +58,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd autofix --help",
     args: ["autofix", "--help"],
-    sha256: "69168fe31a82000a2a241648d9a86dc1670bd4474c7c3a0d1369971f235ce13d",
+    sha256: "86afc20a39089fee1adcfb9aac385d997d178b301d6c0c324809ad0ca28c6293",
   },
   {
     label: "sitecmd scan --help",
@@ -83,17 +83,17 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd connected --help",
     args: ["connected", "--help"],
-    sha256: "db6a32d18ed340c93165fb7062f781f70c293f3387123119c0242f184c23469c",
+    sha256: "486f6c32570de2a646b0ba9978d2caab2858c63598ab2b0f031c8f87b43f49ac",
   },
   {
     label: "sitecmd deploy --help",
     args: ["deploy", "--help"],
-    sha256: "fb7f618f989b04916c07ce0b4d46046873c7dff570e101d611ed62ab0b8459ff",
+    sha256: "2d7c18ac36e095655b0c37af94dd034845ab8f9ecb40f478f972799b4e4ea89d",
   },
   {
     label: "sitecmd gate --help",
     args: ["gate", "--help"],
-    sha256: "28e90d23a3ee2eb52358c8b9ea6b467d4901780f43048fcf360af6aef5d1d4a1",
+    sha256: "081aa045c8acc29a8e8fcc1f185d326564733f9000903ad45d86d75eb5a4fb9d",
   },
 ];
 

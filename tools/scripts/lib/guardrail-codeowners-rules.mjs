@@ -19,7 +19,6 @@ const REQUIRED_PATTERNS = [
   "/apps/desktop/src-tauri/src/network_policy.rs",
   "/apps/desktop/src-tauri/crates/protocol/src/network_class.rs",
   "/apps/desktop/src-tauri/crates/protocol/src/database_env.rs",
-  "/apps/desktop/src-tauri/src/updates/",
 ];
 
 export function codeOwnerSafetyFailures(read) {

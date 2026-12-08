@@ -21,7 +21,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - `login.rs`, `login/`, `credential_store.rs`, `credential_store/`: `sitecmd login` and `logout`,
   and per-origin token storage in the keyring or a private file.
 - `connect.rs`, `connect_repo.rs`, `connect_seal.rs`: `sitecmd connect`, which writes a site's
-  connection secrets into its GitHub repository after a dashboard approval.
+  connection export to one GitHub repository secret after dashboard approval.
 - `connected.rs`: checkout audits and `sitecmd gate`. `connected_submit.rs` runs
   `sitecmd connected --submit`, its `--dry-run` preview, and `sitecmd deploy`.
 - `init.rs`, `fix.rs`, `watch.rs`, `check.rs`: `sitecmd init`, `fix`, `watch`, and `check`.
@@ -67,6 +67,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   memory. Submit and gate default to the Git repository root and require an explicit
   `--path` to resolve to that root. Submit resolves the root before contacting Connect.
   `sitecmd connected --submit --dry-run` prints the CI payload without contacting Connect.
+  CI commands read `SITECMD_CONNECTION` by default or use `--connection-env` or `--connection-export`.
+  CI commands read `SITECMD_CONNECTION` by default or use `--connection-env` or `--connection-export`.
   The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard and the token is stored for that origin.
@@ -75,8 +77,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   under the credential lock when a storage directory is configured. Report signed-out copies,
   concurrent replacements, and stores that still need attention.
 - **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
-  to stderr before provisioning repository secrets. If Connect refuses a baseline for incomplete
-  coverage, `connect` reports the refusal reasons and up to 20 refused file paths to stderr.
+  to stderr before provisioning the connection secret. Secrets token requests, GitHub public key
+  reads, and secret writes retry transient failures. A post-baseline rotation failure exits 2 with
+  a command to run the rotation again. If Connect refuses a baseline for incomplete coverage,
+  `connect` reports the refusal reasons and up to 20 refused file paths to stderr.
 
 ## Invariants
 
@@ -117,9 +121,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `submit_creates_no_local_database` in `connected_submit_snapshot_tests.rs` tests this behavior.
 - `SITECMD_TOKEN` never applies to an origin read from repository configuration:
   `credential_store/tests.rs`.
-- Connection exports carry the fingerprint key but no installation token or plaintext site
-  metadata: the `export_round_trips_without_a_credential_or_plaintext_metadata` test in
-  `../connected_export.rs`.
+- Connection exports carry the site metadata and fingerprint key without an installation token.
+  See `connection_secret_round_trips_in_one_value` in `../connected_export.rs`.
 - Messages that tell the reader to run `sitecmd <name>` name a real subcommand:
   `/tools/scripts/lib/guardrail-cli-surface-rules.mjs`.
 
@@ -140,7 +143,7 @@ Hosted and connected tests use loopback doubles; no account or external network 
   `/docs/engineering/connected-service/connected-protocol-spec.md`.
 - GitHub: `connect` and `autofix` call api.github.com, and CI submissions and fix jobs request
   GitHub Actions OIDC tokens. Both use the shared credentialed HTTPS transport and system
-  proxy matcher. `connect` writes encrypted repository secrets; autofix publication sends
+  proxy matcher. `connect` seals the export to the repository public key. Autofix publication sends
   patches and issues only to the site's own repository.
 - `/.github/actions/sitecmd-gate/` runs `sitecmd gate`; `/README.md` documents every command here.
 

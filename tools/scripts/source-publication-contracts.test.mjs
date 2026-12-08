@@ -44,7 +44,7 @@ test("brief validation describes exact lines", () => {
 
 const rustCanaryCalls = [
   "fixture-evidence.txt",
-  "audit_project(root.path())",
+  "audit_project(root.path(), Default::default())",
   "format_report(report,",
   "run_with_output(",
   "args.output = Some(",

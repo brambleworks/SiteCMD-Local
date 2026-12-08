@@ -282,7 +282,6 @@ pub(super) fn success(version: i64) -> Vec<Reply> {
             retry_after: None,
         },
         Reply::json(201, json!({})),
-        Reply::json(204, json!({})),
         Reply {
             status: 204,
             body: Zeroizing::new(String::new()),

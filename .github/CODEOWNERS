@@ -34,4 +34,3 @@
 /apps/desktop/src-tauri/src/network_policy.rs @brambleworks
 /apps/desktop/src-tauri/crates/protocol/src/network_class.rs @brambleworks
 /apps/desktop/src-tauri/crates/protocol/src/database_env.rs @brambleworks
-/apps/desktop/src-tauri/src/updates/       @brambleworks

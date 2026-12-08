@@ -30,7 +30,6 @@ const EXPECT_BUDGETS = new Map();
 // immediately preceding non-empty line.
 const INLINE_DURATION_BUDGETS = new Map([
   ["apps/desktop/src-tauri/src/core/git.rs", 4],
-  ["apps/desktop/src-tauri/src/dns_cache.rs", 2],
   ["apps/desktop/src-tauri/src/cli/watch.rs", 1],
 ]);
 

@@ -5,6 +5,7 @@
 mod snapshot_tests;
 
 use super::*;
+use crate::connected_export::ImportedSiteConnection;
 
 use crate::cli::test_support::{clean_checkout, exported_site, through, CI_TOKEN, ENVIRONMENT_URL};
 use crate::connected_service::deployment_ordering::CiSubmissionAttestation;
@@ -72,10 +73,7 @@ fn deployment_head(current: Option<&str>) -> CiDeploymentHead {
 
 fn submit_args() -> SubmitArgs {
     SubmitArgs {
-        connection_export: PathBuf::from(MISSING_EXPORT),
-        passphrase_env: "SITECMD_CONNECTION_PASSPHRASE"
-            .parse()
-            .expect("fixture identifier"),
+        connection_export: ExportSource::File(PathBuf::from(MISSING_EXPORT)),
         token_env: UNSET_TOKEN_ENV.parse().expect("fixture identifier"),
         project_path: None,
         deployment: facts(),
@@ -121,11 +119,17 @@ fn a_refusal_carries_neither_the_token_nor_the_tenant_content_it_was_handed() {
 
     let rendered = refusal(&leaky, "submission", "SITECMD_CI_TOKEN");
 
-    assert!(!rendered.contains(CI_TOKEN), "{rendered}");
-    assert!(!rendered.contains("sitecmd_ci_"), "{rendered}");
-    assert!(!rendered.contains("customer-secret-branch"), "{rendered}");
-    assert!(!rendered.contains("customer-production"), "{rendered}");
-    assert!(!rendered.contains("deadbeefcafe"), "{rendered}");
+    assert!(!rendered.as_str().contains(CI_TOKEN), "{rendered}");
+    assert!(!rendered.as_str().contains("sitecmd_ci_"), "{rendered}");
+    assert!(
+        !rendered.as_str().contains("customer-secret-branch"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.as_str().contains("customer-production"),
+        "{rendered}"
+    );
+    assert!(!rendered.as_str().contains("deadbeefcafe"), "{rendered}");
     // Still actionable despite carrying none of it.
     assert!(rendered.contains("one id per deploy"), "{rendered}");
 }
@@ -160,7 +164,7 @@ fn in_progress_issued_secret_and_media_type_refusals_name_a_next_action() {
 
 #[test]
 fn fingerprint_key_refusals_point_to_sitecmd_connect() {
-    // Fingerprint-key recovery needs the site URL and writes both secrets.
+    // Fingerprint-key recovery needs the site URL and writes the connection secret.
     for code in [
         "stale_key_version",
         "key_commitment_mismatch",
@@ -171,7 +175,7 @@ fn fingerprint_key_refusals_point_to_sitecmd_connect() {
         assert_eq!(
             action.as_deref(),
             Some(
-                "The connection export in this pipeline was made under a different project fingerprint key. From the repository checkout, run `sitecmd connect <url>` with the site's URL. To replace the keys for an existing connection, run `sitecmd connect <url> --rotate`. After approval, SiteCMD writes SITECMD_CONNECTION_EXPORT and SITECMD_CONNECTION_PASSPHRASE to the repository's GitHub Actions secrets."
+                "The connection export in this pipeline was made under a different project fingerprint key. From the repository checkout, run `sitecmd connect <url>` with the site's URL. To replace the keys for an existing connection, run `sitecmd connect <url> --rotate`. After approval, SiteCMD writes SITECMD_CONNECTION to the repository's GitHub Actions secrets."
             ),
             "{code}"
         );
@@ -284,10 +288,7 @@ fn deployment_facts_are_checked_before_anything_is_opened() {
 fn a_deploy_without_a_site_says_which_flags_name_one() {
     let error = block_on(run_deploy(DeployArgs {
         site_id: None,
-        connection_export: None,
-        passphrase_env: "SITECMD_CONNECTION_PASSPHRASE"
-            .parse()
-            .expect("fixture identifier"),
+        connection_export: ExportSource::default(),
         token_env: UNSET_TOKEN_ENV.parse().expect("fixture identifier"),
         deployment: facts(),
     }))
@@ -525,15 +526,21 @@ fn an_audited_checkout_renders_as_the_ci_submission_the_service_reads() {
         ..facts()
     };
     let rendered =
-        crate::connected_ci::ci_submission_body(SITE_ID, &snapshot, &deployment).expect("render");
-    let body: serde_json::Value = serde_json::from_str(&rendered).expect("body JSON");
+        crate::connected_ci::ci_submission_body(SITE_ID, snapshot, deployment).expect("render");
+    let body: serde_json::Value = serde_json::from_str(rendered.as_str()).expect("body JSON");
     assert_eq!(body["site_id"], SITE_ID);
     assert_eq!(body["deployment"]["commit_sha"], head.as_str());
     assert_eq!(body["snapshot"]["code_basis"]["kind"], "exact_checkout");
     assert!(body.get("submission_sequence").is_none());
 
-    assert!(!rendered.contains("app.js"), "{rendered}");
-    assert!(!rendered.contains(&root.to_string_lossy().to_string()));
+    assert!(
+        !rendered.as_str().contains("app.js"),
+        "{}",
+        rendered.as_str()
+    );
+    assert!(!rendered
+        .as_str()
+        .contains(&root.to_string_lossy().to_string()));
 }
 
 #[test]
@@ -642,11 +649,9 @@ fn live_submit_args(
     project_path: Option<PathBuf>,
     commit_sha: &str,
 ) -> SubmitArgs {
-    let (connection_export, passphrase_env, token_env) =
-        exported_site(workspace, SITE_ID, variable_prefix);
+    let (connection_export, token_env) = exported_site(workspace, SITE_ID, variable_prefix);
     SubmitArgs {
         connection_export,
-        passphrase_env,
         token_env,
         project_path,
         deployment: DeploymentFacts {
@@ -662,10 +667,7 @@ fn deploy_args(variable_prefix: &str) -> DeployArgs {
     std::env::set_var(&token_env, CI_TOKEN);
     DeployArgs {
         site_id: Some(SITE_ID.parse().expect("fixture identifier")),
-        connection_export: None,
-        passphrase_env: "SITECMD_CONNECTION_PASSPHRASE"
-            .parse()
-            .expect("fixture identifier"),
+        connection_export: ExportSource::default(),
         token_env,
         deployment: facts(),
     }
@@ -1141,7 +1143,7 @@ fn module_audit(rule: &str, lines: &[u32], claimed_count: usize) -> (AuditReport
 
 #[test]
 fn standin_postgres_remote_finding_keeps_only_host_class() {
-    use crate::core::audit::{audit_project_with_options, published_issue, CodeScanOptions};
+    use crate::core::audit::{audit_project, published_issue, AuditOptions};
     use sitecmd_protocol::engine_abi::AuditIssue;
 
     let directory = tempfile::tempdir().unwrap();
@@ -1149,9 +1151,9 @@ fn standin_postgres_remote_finding_keeps_only_host_class() {
     std::fs::write(directory.path().join(".env.local"),
         "DATABASE_URL=postgresql://example_user:example_pass@private-db.example:5432/example_database?sslmode=require\n",
     ).unwrap();
-    let mut report = audit_project_with_options(
+    let mut report = audit_project(
         directory.path(),
-        CodeScanOptions {
+        AuditOptions {
             inspect_local_databases: true,
         },
     )

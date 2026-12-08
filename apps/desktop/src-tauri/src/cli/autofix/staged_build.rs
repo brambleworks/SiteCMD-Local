@@ -132,8 +132,7 @@ pub(super) fn write_prepared(args: &PrepareJobArgs, prepared: &PreparedFix) -> R
 
 pub(super) fn refuse_credentials() -> Result<(), String> {
     for name in [
-        "SITECMD_CONNECTION_EXPORT",
-        "SITECMD_CONNECTION_PASSPHRASE",
+        "SITECMD_CONNECTION",
         "SITECMD_TOKEN",
         "SITECMD_CI_TOKEN",
         "ACTIONS_ID_TOKEN_REQUEST_TOKEN",

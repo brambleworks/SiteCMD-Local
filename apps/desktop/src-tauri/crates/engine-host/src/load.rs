@@ -209,15 +209,12 @@ impl Engine {
     }
 
     /// Open a session whose guest and workers share an absolute deadline.
-    pub fn session_with_cancellation(
+    pub fn session_with_deadline(
         &self,
         interrupt: &Interrupt,
         deadline: Instant,
-        cancelled: impl Fn() -> bool + Send + 'static,
     ) -> Result<ModuleSession, EngineError> {
-        let mut session = self.open_session(interrupt, Some(deadline))?;
-        session.set_cancellation(cancelled);
-        Ok(session)
+        self.open_session(interrupt, Some(deadline))
     }
 
     pub fn local_site_evaluate(

@@ -365,7 +365,7 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
 - **Owner:** the project. The shipped desktop generates the key locally:
   32 random bytes, never derived from anything.
 - **Storage:** the desktop stores the key in the OS keychain. The CLI
-  reads it from an encrypted connection export. The key stays out of
+  reads it from the connection export. The key stays out of
   SQLite, repository configuration files, and submission payloads.
 - **The server never holds it.** Nothing in the protocol transmits the key
   or anything derived from it except the HMAC outputs and a one-way key
@@ -394,16 +394,15 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
   is treated as a rotation even without `--rotate`. A claim belonging to
   another caller remains in progress. The first accepted complete project
   baseline completes the claim; the server never receives the key itself.
-- **Distribution to CI:** the CI door needs the key to compute matching
-  code fingerprints inside the checkout. It travels as one secret
-  alongside the CI token, pasted into the repository's secret store once.
-- **Distribution to a second desktop:** an explicit local export and
-  import of the site connection. The export file is encrypted and
-  authenticated under a user-supplied passphrase, contains the site
-  connection metadata and the fingerprint key, and **never contains any
-  credential**, so the export authorizes nothing by itself. There is no cloud
-  channel for the key, by construction, because any cloud channel would
-  put it on SiteCMD infrastructure.
+- **Distribution to CI:** the CLI writes the versioned connection export to
+  `SITECMD_CONNECTION` alongside the separate App-written CI token. The
+  export is JSON with `schema_version: 1`, `site_id`,
+  `environment_scope_key`, `fingerprint_key_version`, and the hex-encoded
+  `fingerprint_key`. The CLI refuses any other format version. CI reads the
+  secret from the environment or the same format from a local file.
+- **Local transfer:** a connection export carries site metadata and the
+  fingerprint key without service credentials. Treat it as secret material.
+  SiteCMD infrastructure never receives the key.
 - **Account access is separate from key transfer.** Direct client access
   requires a personal token with the required scope and site access. The
   shipped desktop instead sends an installation token, refused with `401`.
@@ -1581,9 +1580,9 @@ there is no such thing as an unlisted way in.
   write revokes its minted token. Revoking this App token through the site
   token route, secret scanning or site disconnect clears `ci_token_id`,
   `ci_token_written_at` and `secrets_provisioned_at` in the same transaction;
-  after reconnect where needed, the next minute pass writes a replacement. The connection export and its passphrase are written
-  by the CLI; Connect never receives either. Provisioning completes only when
-  both the App CI token and the two connection secrets have written stamps.
+  after reconnect where needed, the next minute pass writes a replacement.
+  The CLI writes the connection export directly to GitHub. Provisioning
+  completes once both the App CI token and the connection secret have written stamps.
 - **Connection token.** An approved `sitecmd connect` code redeems once at
   `POST /v1/cli/token` for `{ kind: "connect", connection_token, site_id,
 site_url, key_version, repository }`. The `sitecmd_cnx_` token is stored
@@ -1598,8 +1597,8 @@ site_url, key_version, repository }`. The `sitecmd_cnx_` token is stored
   Connect rechecks repository admin access with the approving person's own
   GitHub user id. The GitHub installation token requests exactly
   `repository_ids: [<linked repository id>]` and `permissions: { secrets: "write" }`.
-  Connect stores no copy. The CLI writes `SITECMD_CONNECTION_EXPORT` and
-  `SITECMD_CONNECTION_PASSPHRASE`, revokes this token through GitHub, then
+  Connect stores no copy. The CLI writes `SITECMD_CONNECTION`,
+  revokes this token through GitHub, then
   reports `{ token_revoked: boolean }` to `POST /v1/connect/secrets-provisioned`.
   A false records the revoke failure and still records the secrets as written.
   With setup available, before the baseline issuance answers
@@ -1621,7 +1620,7 @@ site_url, key_version, repository }`. The `sitecmd_cnx_` token is stored
   report answers `200 { provisioned: boolean, workflow_state: "setup_pending" |
 "setup_pr_open" | "installed" | "setup_pr_closed" }` and ends the connection token,
   even if the App CI token is still awaiting its write. Later calls answer
-  `401 unauthorized`. All three secrets count as provisioned once both
+  `401 unauthorized`. Both secrets count as provisioned once both
   writers have recorded their writes. With an installed workflow, that
   releases jobs awaiting setup. A rotation's report writes a fresh App CI
   token before revoking its predecessor. A transient failed CI write or setup
@@ -2199,8 +2198,8 @@ tokens with `403 signed_in_required`):
   `503 unavailable`. GitHub failures during setup leave the link standing
   for the minute pass to retry.
 - `DELETE /v1/sites/{site}/repository` (`site.repository.unlink`) revokes
-  the App's CI credentials, deletes `SITECMD_CONNECTION_EXPORT`,
-  `SITECMD_CONNECTION_PASSPHRASE` and `SITECMD_CI_TOKEN`, closes an open setup
+  the App's CI credentials, deletes `SITECMD_CONNECTION` and
+  `SITECMD_CI_TOKEN`, closes an open setup
   pull request and removes the link. A ledger outage does not fail the unlink.
   `200` returns `{ secrets: deleted }`, or `{ secrets: unreachable }` when
   GitHub could not delete the secrets; either answer removes the local link.
@@ -2286,8 +2285,8 @@ The released Action commit must be a 40-character hex SHA named in
 calls the reusable workflow at that same pinned commit and runs only when
 prepare outputs `publish = true` and an immutable candidate artifact ID. The
 build job passes its verdict as a job output. Publish requires a passing verdict
-and a matching regenerated Git tree for template edits. The caller passes `SITECMD_CONNECTION_EXPORT`
-and `SITECMD_CONNECTION_PASSPHRASE` as secrets to the reusable workflow,
+and a matching regenerated Git tree for template edits. The caller passes
+`SITECMD_CONNECTION` as a secret to the reusable workflow,
 which exposes them only to the `publish-job` step. The CLI decrypts the
 export for issue briefs to verify the freshly audited file against the
 claimed location hash before asking for an issue token. Rejections report
@@ -4871,17 +4870,13 @@ recovery sentences by code, even without detail. At both secret doors only
 Connect's sanitized nonempty detail on its own. Both doors map suspension to
 the CLI sentence including the unsuspend instruction. All other codes, absent
 detail or a transport failure use "SiteCMD couldn't finish connecting
-{repository}. Run the same command again." The CLI generates a passphrase
-from 32 random bytes encoded as base64url and encrypts
-the connection export with the approved site id, key version and Connect's
-exact `site_url`, including its entry path. It reads GitHub's repository
-public key, seals each value with a libsodium-compatible sealed box, and
-writes `SITECMD_CONNECTION_EXPORT` followed by
-`SITECMD_CONNECTION_PASSPHRASE` as standard-base64 sealed values. The key,
-passphrase, export and owned token buffers use zeroizing memory, outside the
-temporary database, files and environment. Export plaintext is serialized into
-a pre-sized zeroizing buffer, with room for the authentication tag, so JSON
-growth cannot free a buffer containing the key. Received application buffers
+{repository}. Run the same command again." The versioned plaintext export contains the
+approved site ID, key and version, and Connect's exact `site_url`, including
+its entry path. The CLI seals it once with GitHub's repository public key in
+a libsodium-compatible sealed box and writes it to `SITECMD_CONNECTION`.
+The CLI retries transient failures fetching the secrets token, reading the
+public key, and writing the secret. The key, export, and owned token buffers
+use zeroizing memory during provisioning. Received application buffers
 and formatted bearer temporaries are zeroizing; HTTP header storage and
 reqwest, hyper and TLS transport buffers can retain copies outside application
 zeroization. By-value key copies on the stack remain best effort. Repository
@@ -4922,11 +4917,12 @@ issuance and revocation can leave that secrets-write token live for up to one
 hour. The CLI holds it in memory only and cannot guarantee remote revocation
 after process termination.
 
-The two GitHub secret PUTs are not atomic. A refused passphrase PUT can leave a
-new export beside the old passphrase. The baseline has already advanced the
-key version, so the old pair is obsolete as well. The CLI attempts revocation,
-prints the secret-write refusal, sends no provisioning report, and recovers
-through the same command with a new code and key.
+A single GitHub PUT replaces the whole connection export. The rotation
+baseline already advanced the key version, so a later failure can leave CI
+with the retired key. If the CLI receives an error after the baseline during
+`connect --rotate`, it exits 2 and prints: "SiteCMD rotated this site's key but
+couldn't save it to GitHub. Run sitecmd connect --rotate again." A new approved
+rotation can replace the secret.
 
 The CLI builds connected Code Scan snapshots in memory for `connect`,
 `connected --submit`, and `gate`. Snapshots carry the module manifest digest,

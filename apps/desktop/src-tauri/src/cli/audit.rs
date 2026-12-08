@@ -8,7 +8,7 @@ use crate::cli::audit_suppressions::{
     apply_project_suppressions_at, IgnoredFinding, SuppressedAudit, SuppressionState,
 };
 use crate::core::audit::{
-    audit_with_interrupt_at, escape_terminal_text, format_report, CodeIssueView, CodeScanOptions,
+    audit_with_interrupt_at, escape_terminal_text, format_report, AuditOptions, CodeIssueView,
     CodeScanReportFormat, CodeScanReportView,
 };
 use crate::core::scan_types::Severity;
@@ -184,7 +184,7 @@ fn run_with_interrupt_at(
     };
     let report = audit_with_interrupt_at(
         &args.project_path,
-        CodeScanOptions {
+        AuditOptions {
             inspect_local_databases: args.inspect_local_databases,
         },
         now_ms,
@@ -328,10 +328,11 @@ fn format_audit_report(
     baseline: &std::collections::HashSet<String>,
     local_summary: bool,
 ) -> Result<String, String> {
-    let published = published_audit(audit, rules)?;
+    let published;
     let audit = if local_summary && format == CodeScanReportFormat::Summary {
         audit
     } else {
+        published = published_audit(audit, rules)?;
         &published
     };
     if format == CodeScanReportFormat::Json {

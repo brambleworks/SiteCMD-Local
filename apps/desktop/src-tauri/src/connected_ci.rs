@@ -3,6 +3,7 @@
 //! CI submissions omit local sequences and producer-supplied provenance. The
 //! service assigns provenance and applies presence only; retries use idempotency.
 
+use crate::connected_service::EncodedBody;
 use sitecmd_protocol::sync::wire::{
     CommitSha, DeploymentId, DeploymentTarget, Identifier, OrderingAuthorityId, OrderingKind,
     Timestamp,
@@ -16,7 +17,7 @@ use sha2::{Digest as _, Sha256};
 use sitecmd_protocol::sync::{CodeSnapshot, SCHEMA_VERSION};
 
 use crate::connected_service::deployment_ordering::CiSubmissionAttestation;
-use crate::connected_service::{local_error, ConnectedServiceClient, ConnectedServiceError};
+use crate::connected_service::{ConnectedServiceClient, ConnectedServiceError};
 use crate::constants::{API_TIMEOUT_SHORT, CONNECTED_SUBMIT_TIMEOUT};
 use zeroize::Zeroizing;
 
@@ -280,20 +281,20 @@ impl From<CodeSnapshot> for CiCodeSnapshot {
 
 /// Render a CI submission without desktop-only occurrence provenance.
 /// CI ordering comes from the embedded deployment, not a producer watermark.
-pub fn ci_submission_body(
+pub(crate) fn ci_submission_body(
     site_id: &str,
-    snapshot: &CodeSnapshot,
-    deployment: &DeploymentFacts,
-) -> Result<String, String> {
+    snapshot: CodeSnapshot,
+    deployment: DeploymentFacts,
+) -> Result<EncodedBody, String> {
     let body = CiSubmission {
         schema_version: SCHEMA_VERSION,
         site_id: site_id
             .try_into()
             .map_err(|error| format!("site id: {error}"))?,
-        snapshot: CiCodeSnapshot::from(snapshot.clone()),
-        deployment: deployment.clone(),
+        snapshot: CiCodeSnapshot::from(snapshot),
+        deployment,
     };
-    serde_json::to_string_pretty(&body)
+    crate::connected_service::encode_request_body(&body)
         .map_err(|error| format!("failed to encode the CI submission: {error}"))
 }
 
@@ -395,22 +396,21 @@ impl ConnectedServiceClient {
     }
 
     /// Submit the typed CI envelope, deriving idempotency from its wire bytes.
-    pub async fn submit_ci_evidence(
+    pub(crate) async fn submit_ci_evidence(
         &self,
         site_id: &str,
-        body: &str,
+        body: EncodedBody,
         github_oidc_token: Option<&str>,
         sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
     ) -> Result<CiSubmissionReceipt, ConnectedServiceError> {
-        let submission: CiSubmission = serde_json::from_str(body)
-            .map_err(|_| local_error("invalid_payload", "invalid CI submission"))?;
-        let body = serde_json::to_string_pretty(&submission)
-            .map_err(|_| local_error("invalid_payload", "invalid CI submission"))?;
         let url = self.url(&ci_sync_path(site_id))?;
-        self.post_retrying(
+        let idempotency = ci_idempotency_key(body.as_str())
+            .parse()
+            .expect("SHA-256 digest");
+        self.post_encoded_retrying(
             url,
-            Some(&ci_idempotency_key(&body).parse().expect("SHA-256 digest")),
-            &submission,
+            Some(&idempotency),
+            body,
             github_oidc_token,
             CONNECTED_SUBMIT_TIMEOUT,
             sleep,

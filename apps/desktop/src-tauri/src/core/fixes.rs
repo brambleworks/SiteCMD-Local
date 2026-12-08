@@ -42,7 +42,7 @@ fn run_fix_session(
     mut handed_file: impl FnMut(&RelPath, &[u8]),
 ) -> Result<Done, String> {
     let mut session = engine
-        .session_with_cancellation(interrupt, deadline, || false)
+        .session_with_deadline(interrupt, deadline)
         .map_err(|error| error.to_string())?;
     let request = SessionBegin {
         task,

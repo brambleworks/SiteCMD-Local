@@ -29,9 +29,9 @@ synthetic module with the same ABI that tests and CI use in place of the real on
 ## Entry points
 
 - `load()` returns the embedded `Engine` once per process.
-- `Engine::session` and `Engine::session_with_cancellation` open a `ModuleSession`; `begin` and
+- `Engine::session` and `Engine::session_with_deadline` open a `ModuleSession`; `begin` and
   `resume` advance it, and `analyze_files` runs per-file analysis. Code Scan and fix requests use
-  `session_with_cancellation` to give the session and its workers one absolute deadline.
+  `session_with_deadline` to give the session and its workers one absolute deadline.
 - `Engine::local_site_evaluate` runs one local page evaluation under `LOCAL_SITE_DEADLINE`.
 - `wants::answer` answers a want through a caller's `HostIo`.
 - `embedded_module()` returns the original `.wasm` bytes for `sitecmd engine info --save`.
@@ -60,7 +60,7 @@ synthetic module with the same ABI that tests and CI use in place of the real on
    64 MiB answer limit, the scan fails with that file's incomplete-coverage entry.
 5. Every store allows one memory up to `MODULE_MEMORY_LIMIT`, one table up to
    `MODULE_TABLE_ELEMENT_LIMIT`, and one instance. Answers larger than `MODULE_ANSWER_LIMIT` are
-   refused before parsing. An `Interrupt`, a cancellation callback, or a deadline stops the guest.
+   refused before parsing. An `Interrupt` or a deadline stops the guest.
 
 ## Invariants
 

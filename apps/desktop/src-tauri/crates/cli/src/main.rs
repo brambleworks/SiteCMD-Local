@@ -7,6 +7,7 @@ use sitecmd_runtime::cli::fix::{self, FixArgs};
 use sitecmd_runtime::cli::init::{self, InitArgs};
 use sitecmd_runtime::cli::scan::{self, ScanArgs};
 use sitecmd_runtime::cli::watch::{self, WatchArgs};
+use sitecmd_runtime::connected_export::ExportSource;
 use sitecmd_runtime::core::scan_types::{Category, Severity};
 use sitecmd_runtime::deployment_input::{DeploymentInput, PublishOrderingInput};
 use std::process::ExitCode;
@@ -300,8 +301,7 @@ fn take_deployment_flag(
 fn parse_connected_args(mut args: impl Iterator<Item = String>) -> Result<SubmitArgs, String> {
     let mut dry_run = false;
     let mut submit = false;
-    let mut connection_export = None;
-    let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".to_string();
+    let mut connection_export = ExportSource::default();
     let mut token_env = "SITECMD_CI_TOKEN".to_string();
     let mut project_path = None;
     let mut deployment = DeploymentInput::default();
@@ -318,13 +318,15 @@ fn parse_connected_args(mut args: impl Iterator<Item = String>) -> Result<Submit
             "--dry-run" => dry_run = true,
             "--submit" => submit = true,
             "--connection-export" => {
-                connection_export = Some(next_value(&mut args, "--connection-export")?.into());
+                connection_export =
+                    ExportSource::File(next_value(&mut args, "--connection-export")?.into());
             }
-            "--passphrase-env" => {
-                passphrase_env = next_value(&mut args, "--passphrase-env")?;
-                if passphrase_env.trim().is_empty() {
-                    return Err("--passphrase-env cannot be empty".into());
+            "--connection-env" => {
+                let name = next_value(&mut args, "--connection-env")?;
+                if name.trim().is_empty() {
+                    return Err("--connection-env cannot be empty".into());
                 }
+                connection_export = ExportSource::Env(name);
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;
@@ -344,12 +346,9 @@ fn parse_connected_args(mut args: impl Iterator<Item = String>) -> Result<Submit
             "--submit is required. Use `sitecmd connected --submit --dry-run` to preview.".into(),
         );
     }
-    let connection_export =
-        connection_export.ok_or_else(|| "--connection-export is required".to_string())?;
 
     Ok(SubmitArgs {
         connection_export,
-        passphrase_env,
         token_env,
         project_path,
         deployment: deployment.finish()?,
@@ -359,8 +358,7 @@ fn parse_connected_args(mut args: impl Iterator<Item = String>) -> Result<Submit
 
 fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArgs, String> {
     let mut site_id = None;
-    let mut connection_export = None;
-    let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".to_string();
+    let mut connection_export = ExportSource::default();
     let mut token_env = "SITECMD_CI_TOKEN".to_string();
     let mut deployment = DeploymentInput::default();
 
@@ -375,13 +373,15 @@ fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArg
             }
             "--site" => site_id = Some(next_value(&mut args, "--site")?),
             "--connection-export" => {
-                connection_export = Some(next_value(&mut args, "--connection-export")?.into());
+                connection_export =
+                    ExportSource::File(next_value(&mut args, "--connection-export")?.into());
             }
-            "--passphrase-env" => {
-                passphrase_env = next_value(&mut args, "--passphrase-env")?;
-                if passphrase_env.trim().is_empty() {
-                    return Err("--passphrase-env cannot be empty".into());
+            "--connection-env" => {
+                let name = next_value(&mut args, "--connection-env")?;
+                if name.trim().is_empty() {
+                    return Err("--connection-env cannot be empty".into());
                 }
+                connection_export = ExportSource::Env(name);
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;
@@ -396,7 +396,6 @@ fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArg
     Ok(DeployArgs {
         site_id,
         connection_export,
-        passphrase_env,
         token_env,
         deployment: deployment.finish()?,
     })
@@ -408,8 +407,7 @@ fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<Str
 }
 
 fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, String> {
-    let mut connection_export = None;
-    let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".to_string();
+    let mut connection_export = ExportSource::default();
     let mut token_env = "SITECMD_CI_TOKEN".to_string();
     let mut project_path = None;
     let mut threshold = "high".to_string();
@@ -423,13 +421,15 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
                 std::process::exit(0);
             }
             "--connection-export" => {
-                connection_export = Some(next_value(&mut args, "--connection-export")?.into());
+                connection_export =
+                    ExportSource::File(next_value(&mut args, "--connection-export")?.into());
             }
-            "--passphrase-env" => {
-                passphrase_env = next_value(&mut args, "--passphrase-env")?;
-                if passphrase_env.trim().is_empty() {
-                    return Err("--passphrase-env cannot be empty".into());
+            "--connection-env" => {
+                let name = next_value(&mut args, "--connection-env")?;
+                if name.trim().is_empty() {
+                    return Err("--connection-env cannot be empty".into());
                 }
+                connection_export = ExportSource::Env(name);
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;
@@ -455,9 +455,7 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
         }
     }
     Ok(GateArgs {
-        connection_export: connection_export
-            .ok_or_else(|| "--connection-export is required".to_string())?,
-        passphrase_env,
+        connection_export,
         project_path,
         strict,
         threshold,

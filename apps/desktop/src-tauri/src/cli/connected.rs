@@ -2,7 +2,7 @@
 
 use crate::time::now_millis;
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -10,9 +10,7 @@ use sitecmd_protocol::coverage::ScanCoverageManifest;
 use sitecmd_protocol::sync::{wire::CommitSha, CodeSnapshot, ProjectFingerprintKey, WireCoverage};
 use zeroize::Zeroizing;
 
-use crate::connected_export::{
-    decrypt_site_connection, ImportedSiteConnection, MAX_CONNECTION_EXPORT_BYTES,
-};
+use crate::connected_export::{ExportSource, ImportedSiteConnection};
 use crate::connected_service::ConnectedServiceClient;
 use crate::connected_snapshot::{build_code_snapshot, ObservedOccurrence};
 use crate::constants::CONNECT_REFUSED_FILE_DISPLAY_LIMIT;
@@ -22,27 +20,9 @@ use crate::core::normalized_scan::code_coverage;
 
 use super::{connect_repo, hosted::report::clean, settle, ConnectStop};
 
-pub(crate) fn read_connection_export(path: &std::path::Path) -> Result<String, String> {
-    crate::app_identity::validate_private_file_target(path)
-        .map_err(|error| format!("refused unsafe connection export: {error}"))?;
-    let mut file = std::fs::File::open(path)
-        .map_err(|error| format!("failed to open {}: {error}", path.display()))?;
-    let metadata = file
-        .metadata()
-        .map_err(|error| format!("failed to inspect {}: {error}", path.display()))?;
-    if !metadata.is_file() || metadata.len() > MAX_CONNECTION_EXPORT_BYTES as u64 {
-        return Err("connection export is not a bounded regular file".into());
-    }
-    let mut serialized = String::with_capacity(metadata.len() as usize);
-    file.read_to_string(&mut serialized)
-        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
-    Ok(serialized)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateArgs {
-    pub connection_export: PathBuf,
-    pub passphrase_env: String,
+    pub connection_export: ExportSource,
     pub token_env: String,
     pub project_path: Option<PathBuf>,
     pub threshold: String,
@@ -150,13 +130,7 @@ async fn gate(
     connect: impl Fn(&str) -> Result<ConnectedServiceClient, String>,
     stderr: &mut impl Write,
 ) -> Result<Graded, ConnectStop> {
-    let serialized = read_connection_export(&args.connection_export)?;
-    let passphrase = Zeroizing::new(std::env::var(&args.passphrase_env).map_err(|_| {
-        format!(
-            "set {} to the connection export passphrase",
-            args.passphrase_env
-        )
-    })?);
+    let connection = args.connection_export.open()?;
     let token = Zeroizing::new(std::env::var(&args.token_env).map_err(|_| {
         format!(
             "set {} to the CI token minted for this site",
@@ -166,7 +140,6 @@ async fn gate(
     if token.trim().is_empty() {
         return Err(format!("{} is empty", args.token_env).into());
     }
-    let connection = decrypt_site_connection(&serialized, &passphrase)?;
     let root = checkout_root(args.project_path.as_deref())?;
     let audit = audit_checkout(&root)?;
     let snapshot = build_candidate_snapshot(&connection, &audit, None)?;
@@ -415,11 +388,10 @@ mod tests {
         variable_prefix: &str,
         project_path: PathBuf,
     ) -> GateArgs {
-        let (connection_export, passphrase_env, token_env) =
+        let (connection_export, token_env) =
             exported_site(workspace, GATE_SITE_ID, variable_prefix);
         GateArgs {
             connection_export,
-            passphrase_env,
             token_env,
             project_path: Some(project_path),
             threshold: "high".into(),

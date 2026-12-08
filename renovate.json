@@ -43,19 +43,6 @@
       "automerge": false
     },
     {
-      "description": "Group React core - react + react-dom + types should bump together",
-      "matchPackageNames": ["react", "react-dom", "@types/react", "@types/react-dom"],
-      "groupName": "React core",
-      "automerge": false
-    },
-    {
-      "description": "Group Radix UI - safe to bundle together",
-      "matchPackageNames": ["@radix-ui/**"],
-      "groupName": "Radix UI",
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
-      "automerge": true
-    },
-    {
       "description": "Group ESLint ecosystem",
       "matchPackageNames": ["eslint**", "@eslint/**", "@typescript-eslint/**", "typescript-eslint"],
       "groupName": "ESLint",
@@ -83,13 +70,6 @@
       "automerge": true
     },
     {
-      "description": "Group all Tauri Rust crates",
-      "matchManagers": ["cargo"],
-      "matchPackageNames": ["tauri", "tauri-**"],
-      "groupName": "Tauri (Rust)",
-      "automerge": false
-    },
-    {
       "description": "Group all reqwest/tokio/serde stack updates - rarely safe individually",
       "matchManagers": ["cargo"],
       "matchPackageNames": ["reqwest", "tokio", "serde", "serde_json", "url"],
@@ -98,7 +78,7 @@
     },
     {
       "description": "Auto-merge minor + patch updates for tooling",
-      "matchPackageNames": ["knip", "size-limit", "@size-limit/file", "lefthook", "react-scan"],
+      "matchPackageNames": ["knip", "lefthook"],
       "matchUpdateTypes": ["minor", "patch"],
       "automerge": true
     },
@@ -106,13 +86,6 @@
       "description": "Pre-1.0 packages require manual review because minor releases may break compatibility.",
       "matchCurrentVersion": "/^0\\./",
       "automerge": false
-    },
-    {
-      "description": "Pinned to ^4 - upstream had a breaking change in v5 that needs review",
-      "matchManagers": ["cargo"],
-      "matchPackageNames": ["tauri-plugin-prevent-default"],
-      "enabled": true,
-      "rangeStrategy": "in-range-only"
     }
   ],
   "cargo": {

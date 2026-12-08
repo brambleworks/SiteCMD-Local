@@ -22,14 +22,6 @@ pub const HOSTED_REPORT_MAX_PAGES: usize = 100;
 /// endpoint cannot make a CI process buffer an arbitrary response.
 pub const GITHUB_OIDC_RESPONSE_MAX_BYTES: u64 = 64 * 1024;
 
-/// Timeout for reading HTTP response body
-pub const BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Batch size for OSV.dev vulnerability API requests
-pub const OSV_BATCH_SIZE: usize = 1000;
-
-pub const OSV_RESPONSE_MAX_BYTES: u64 = 8 * 1024 * 1024;
-
 /// Maximum response body size (10 MB). Responses larger than this are rejected.
 pub const MAX_BODY_SIZE: u64 = 10 * 1024 * 1024;
 
@@ -46,7 +38,10 @@ pub const MAX_CLI_CONFIG_BYTES: u64 = 64 * 1024;
 /// Maximum `.sitecmd/last-scan.json` size accepted by CLI and deep-link imports.
 pub const MAX_CLI_SCAN_BYTES: u64 = MAX_BODY_SIZE;
 
-/// Default HTTP client timeout for integration API calls and registry lookups.
+/// Maximum size of a connection export in a file or CI secret.
+pub const MAX_CONNECTION_EXPORT_BYTES: usize = 64 * 1024;
+
+/// Default HTTP client timeout for loopback scans.
 pub const HTTP_CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Local database inspection must not stall Code Scan during socket setup.
@@ -58,12 +53,6 @@ pub const POSTGRES_INSPECTION_TIMEOUT: Duration = Duration::from_secs(30);
 /// Shared outbound User-Agent built from the shipped version.
 pub static USER_AGENT: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| sitecmd_protocol::agent::user_agent(env!("CARGO_PKG_VERSION")));
-
-/// Maximum hostnames retained by the process-wide DNS cache.
-pub const DNS_CACHE_MAX_ENTRIES: u64 = 1_024;
-
-/// Lifetime of a process-wide cached DNS answer.
-pub const DNS_CACHE_TTL: Duration = Duration::from_secs(300);
 
 /// A local git operation in the fix engine (apply, commit, rev-parse).
 pub const AUTOFIX_GIT_TIMEOUT: Duration = Duration::from_secs(60);

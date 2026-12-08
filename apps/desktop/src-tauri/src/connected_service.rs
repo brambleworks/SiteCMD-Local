@@ -27,13 +27,15 @@ mod problem;
 mod proxy_tests;
 mod request_body;
 mod request_url;
-pub(crate) use request_body::{EmptyRequest, WireRequest, NO_BODY};
+pub(crate) use request_body::{
+    encode as encode_request_body, EmptyRequest, EncodedBody, WireRequest, NO_BODY,
+};
 use request_url::RequestUrl;
 #[cfg(test)]
 pub(crate) mod test_double;
 
-pub(crate) use problem::local_error;
 use problem::parse_response;
+pub(crate) use problem::{local_error, retry_after};
 
 pub use autofix_jobs::{
     ClaimedFinding, ClaimedJob, FindingOutcomeReport, PullRequestReport, ResultReport,
@@ -446,6 +448,27 @@ impl ConnectedServiceClient {
         timeout: Duration,
         sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
     ) -> Result<T, ConnectedServiceError> {
+        let body = encode_body(body)?;
+        self.post_encoded_retrying(
+            url,
+            idempotency_key,
+            body,
+            github_oidc_token,
+            timeout,
+            sleep,
+        )
+        .await
+    }
+
+    pub(crate) async fn post_encoded_retrying<T: DeserializeOwned>(
+        &self,
+        url: RequestUrl,
+        idempotency_key: Option<&Digest>,
+        body: EncodedBody,
+        github_oidc_token: Option<&str>,
+        timeout: Duration,
+        sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
+    ) -> Result<T, ConnectedServiceError> {
         let (transport, mut request) = self.prepare_request(
             Method::POST,
             url,
@@ -477,6 +500,7 @@ impl ConnectedServiceClient {
         github_oidc_token: Option<&str>,
         observe_headers: impl FnOnce(&HeaderMap),
     ) -> Result<WireResponse, ConnectedServiceError> {
+        let body = body.map(encode_body).transpose()?;
         let (transport, request) =
             self.prepare_request(method, url, idempotency_key, body, github_oidc_token)?;
         self.send_prepared(&transport, request, observe_headers)
@@ -488,7 +512,7 @@ impl ConnectedServiceClient {
         method: Method,
         url: RequestUrl,
         idempotency_key: Option<&Digest>,
-        body: Option<&impl WireRequest>,
+        body: Option<EncodedBody>,
         github_oidc_token: Option<&str>,
     ) -> Result<(CredentialedTransport, Request), ConnectedServiceError> {
         let transport = credentialed_transport_for_url(&url.0).map_err(|error| {
@@ -519,15 +543,9 @@ impl ConnectedServiceClient {
             request = request.header("X-GitHub-OIDC-Token", token);
         }
         if let Some(body) = body {
-            let encoded = request_body::encode(body).map_err(|error| {
-                local_error(
-                    "serialization_failed",
-                    &format!("connected request could not be encoded: {error}"),
-                )
-            })?;
             request = request
                 .header(CONTENT_TYPE, "application/json")
-                .body(encoded);
+                .body(body.into_string());
         }
         let request = request.build().map_err(|_| {
             local_error(
@@ -599,6 +617,15 @@ impl ConnectedServiceClient {
 #[cfg(test)]
 #[path = "connected_service_tests.rs"]
 mod tests;
+
+fn encode_body(body: &impl WireRequest) -> Result<EncodedBody, ConnectedServiceError> {
+    encode_request_body(body).map_err(|error| {
+        local_error(
+            "serialization_failed",
+            &format!("connected request could not be encoded: {error}"),
+        )
+    })
+}
 
 pub(crate) fn normalize_origin_host(url: &mut url::Url) -> Result<(), String> {
     if let Some(url::Host::Domain(host)) = url.host() {

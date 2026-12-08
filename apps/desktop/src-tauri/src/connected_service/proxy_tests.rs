@@ -20,7 +20,7 @@ async fn connected_client_uses_a_proxy_on_a_private_address() {
         return;
     }
 
-    crate::dns_cache::TEST_LOOKUP.with_borrow_mut(|lookup| {
+    crate::dns_resolver::TEST_LOOKUP.with_borrow_mut(|lookup| {
         *lookup = Some(Box::new(|host, port| {
             let ip = match host {
                 SERVICE_HOST => [93, 184, 215, 14],
@@ -32,6 +32,39 @@ async fn connected_client_uses_a_proxy_on_a_private_address() {
     });
     let error = request_to(SERVICE_HOST).await;
     assert_eq!(error.code, "transport_failed");
+}
+
+#[tokio::test]
+async fn an_http_proxy_match_cannot_override_the_https_proxy() {
+    const TEST: &str = "an_http_proxy_match_cannot_override_the_https_proxy";
+    if std::env::var_os(PROXY_CHILD).is_none() {
+        let (child, captured) =
+            respond_during(vec![(String::new(), "502 Bad Gateway")], async |origin| {
+                proxy_child(TEST)
+                    .env("HTTP_PROXY", "http://localhost:1")
+                    .env("HTTPS_PROXY", origin)
+                    .output()
+                    .await
+                    .unwrap()
+            })
+            .await;
+        assert_proxy_child(child);
+        assert_eq!(
+            captured.len(),
+            1,
+            "HTTPS must receive its own proxy's CONNECT"
+        );
+        assert_eq!(
+            request_line(&captured[0]),
+            format!("CONNECT {SERVICE_HOST}:443 HTTP/1.1")
+        );
+        return;
+    }
+
+    refuse_local_dns();
+    let url = url::Url::parse(&format!("http://{SERVICE_HOST}")).unwrap();
+    let _ = crate::http_client::credentialed_transport_for_url(&url);
+    assert_eq!(request_to(SERVICE_HOST).await.code, "transport_failed");
 }
 
 #[tokio::test]
@@ -147,7 +180,7 @@ async fn direct_client_refuses_a_private_dns_answer_at_connection_time() {
         return;
     }
 
-    crate::dns_cache::TEST_LOOKUP.with_borrow_mut(|lookup| {
+    crate::dns_resolver::TEST_LOOKUP.with_borrow_mut(|lookup| {
         *lookup = Some(Box::new(|host, port| {
             assert_eq!(host, BYPASS_HOST);
             let ip = if port == 0 {
@@ -173,7 +206,7 @@ async fn direct_client_refuses_a_private_dns_answer_at_connection_time() {
 }
 
 fn refuse_local_dns() {
-    crate::dns_cache::TEST_LOOKUP.with_borrow_mut(|lookup| {
+    crate::dns_resolver::TEST_LOOKUP.with_borrow_mut(|lookup| {
         *lookup = Some(Box::new(|_, _| Err(std::io::ErrorKind::NotFound.into())));
     });
 }
@@ -213,6 +246,7 @@ async fn request_github_api() -> String {
         .repository_public_key(BEARER, "example-org/example-site")
         .await
         .unwrap_err()
+        .message
 }
 
 async fn assert_connect_reaches_proxy(test: &str, proxy_var: &str, host: &str) {

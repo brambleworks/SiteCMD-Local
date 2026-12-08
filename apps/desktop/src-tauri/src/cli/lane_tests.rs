@@ -81,7 +81,7 @@ async fn a_redirect_off_the_machine_is_not_followed() {
         .await
     });
     let shared_lookups = Rc::new(Cell::new(0));
-    let previous = crate::dns_cache::TEST_LOOKUP.replace(Some(Box::new({
+    let previous = crate::dns_resolver::TEST_LOOKUP.replace(Some(Box::new({
         let shared_lookups = shared_lookups.clone();
         move |host, port| {
             assert_eq!(host, "example.com");
@@ -96,7 +96,7 @@ async fn a_redirect_off_the_machine_is_not_followed() {
         .unwrap();
     assert_eq!(shared_lookups.get(), 1);
     use reqwest::dns::Resolve;
-    crate::dns_cache::CachedDnsResolver::for_policy(UrlPolicy::ScanTarget)
+    crate::dns_resolver::policy_resolver(UrlPolicy::ScanTarget)
         .resolve("example.com".parse().unwrap())
         .await
         .map(|mut addresses| assert!(addresses.next().is_some()))
@@ -116,7 +116,7 @@ async fn a_redirect_off_the_machine_is_not_followed() {
         },
     )
     .await;
-    crate::dns_cache::TEST_LOOKUP.replace(None);
+    crate::dns_resolver::TEST_LOOKUP.replace(None);
     assert_eq!(server.await.unwrap(), "GET /initial HTTP/1.1\r\n");
     assert!(matches!(result, Err(Error::Refused(message)) if message == OFF_MACHINE));
     assert_eq!(resolved.get(), 0);

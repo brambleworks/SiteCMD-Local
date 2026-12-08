@@ -38,10 +38,24 @@ impl WireRequest for crate::connected_codes::ProvisionedRequest {}
 pub(crate) struct EmptyRequest {}
 pub(crate) const NO_BODY: Option<&EmptyRequest> = None;
 
-pub(super) fn encode<B: WireRequest>(body: &B) -> Result<String, serde_json::Error> {
+/// JSON bytes produced by an audited wire serializer.
+pub(crate) struct EncodedBody(String);
+
+impl EncodedBody {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub(crate) fn into_string(self) -> String {
+        self.0
+    }
+}
+
+pub(crate) fn encode<B: WireRequest>(body: &B) -> Result<EncodedBody, serde_json::Error> {
     if B::PRETTY {
         serde_json::to_string_pretty(body)
     } else {
         serde_json::to_string(body)
     }
+    .map(EncodedBody)
 }

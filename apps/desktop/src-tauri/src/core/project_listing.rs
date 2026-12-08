@@ -46,6 +46,7 @@ pub struct ProjectListing {
     dir: Dir,
     files: Vec<NativeFile>,
     listed_files: HashMap<RelPath, usize>,
+    unlisted_indices: Vec<usize>,
     omitted: HashMap<PathBuf, HashSet<OsString>>,
     native_aliases: HashMap<RelPath, PathBuf>,
     skipped_scopes: SkippedScopes,
@@ -160,11 +161,9 @@ impl ProjectListing {
     }
 
     pub(super) fn unlisted_files(&self) -> impl Iterator<Item = (usize, &NativeFile)> {
-        let listed: HashSet<_> = self.listed_files.values().copied().collect();
-        self.files
+        self.unlisted_indices
             .iter()
-            .enumerate()
-            .filter(move |(index, _)| !listed.contains(index))
+            .map(|&index| (index, &self.files[index]))
     }
 
     pub(super) fn read_file(&self, path: &RelPath, limit: u64) -> io::Result<Vec<u8>> {
@@ -322,6 +321,7 @@ impl Walker<'_> {
         });
         let mut entries: Vec<ListingEntry> = Vec::with_capacity(self.entries.len());
         let mut listed_files = HashMap::new();
+        let mut unlisted = vec![true; self.files.len()];
         let mut listed_dirs = HashSet::new();
         let mut native_aliases = HashMap::new();
         for (path, pending) in self.entries {
@@ -350,6 +350,7 @@ impl Walker<'_> {
                 }
                 PendingEntry::File(index) => {
                     listed_files.insert(path.clone(), index);
+                    unlisted[index] = false;
                     let file = &self.files[index];
                     (EntryKind::File, file.size, file.ignored)
                 }
@@ -381,6 +382,11 @@ impl Walker<'_> {
             dir,
             files: self.files,
             listed_files,
+            unlisted_indices: unlisted
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, flag)| flag.then_some(index))
+                .collect(),
             omitted,
             native_aliases,
             skipped_scopes: self.skipped_scopes,

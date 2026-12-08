@@ -25,5 +25,3 @@ allowBuilds:
   # postinstall would install them from whichever checkout ran pnpm install.
   lefthook: false
   esbuild: false
-  sharp: false
-  workerd: false

@@ -8,7 +8,7 @@ use super::test_support::{success, Harness, Reply};
 async fn connect_installed_workflow_reports_in_place() {
     // Bug: a repository whose workflow is merged still prints the merge instruction.
     let mut replies = success(1);
-    replies[8] = Reply::fixture("secrets-provisioned-installed");
+    replies[7] = Reply::fixture("secrets-provisioned-installed");
     let harness = Harness::new(replies).await;
     let (result, _) = harness.run().await;
     assert_eq!(
@@ -30,7 +30,7 @@ async fn connect_open_workflow_reports_merge_instruction() {
 async fn connect_closed_workflow_reports_fixes_blocked() {
     // Bug: a closed setup pull request still prints the merge instruction.
     let mut replies = success(1);
-    replies[8] = Reply::fixture("secrets-provisioned-setup-pr-closed");
+    replies[7] = Reply::fixture("secrets-provisioned-setup-pr-closed");
     let harness = Harness::new(replies).await;
     let (result, _) = harness.run().await;
     assert_eq!(result.unwrap().lines().last().unwrap(),
@@ -47,7 +47,7 @@ async fn connect_workflow_fallback_preserves_pending_and_rotation_messages() {
         ("setup_pr_closed", true),
     ] {
         let mut replies = success(if rotate { 2 } else { 1 });
-        replies[8] = Reply::json(200, json!({"provisioned":false, "workflow_state":state}));
+        replies[7] = Reply::json(200, json!({"provisioned":false, "workflow_state":state}));
         let mut harness = Harness::new(replies).await;
         harness.args.rotate = rotate;
         let (result, _) = harness.run().await;
@@ -57,7 +57,7 @@ async fn connect_workflow_fallback_preserves_pending_and_rotation_messages() {
         assert_eq!(
             output.lines().last().unwrap(),
             if rotate {
-                "Replaced example.com's connection keys. The old export and passphrase no longer work."
+                "Replaced example.com's connection keys. The old connection export no longer works."
             } else {
                 "example-org/example-site is connected. SiteCMD's workflow runs once you merge its setup pull request."
             }

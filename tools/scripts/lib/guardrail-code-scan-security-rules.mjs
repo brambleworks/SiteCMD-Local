@@ -14,7 +14,7 @@ export function codeScanSecurityFailures(read) {
   const networkPolicy =
     read("apps/desktop/src-tauri/src/network_policy.rs") +
     read("apps/desktop/src-tauri/src/network_policy_tests.rs");
-  const dnsCache = read("apps/desktop/src-tauri/src/dns_cache.rs");
+  const dnsResolver = read("apps/desktop/src-tauri/src/dns_resolver.rs");
   const constants = read("apps/desktop/src-tauri/src/constants.rs");
   if (
     /\bsource_excerpt\b|\bsourceExcerpt\b|\bexcerpt_for_(?:config_)?line\b|\bexcerpt\s*:/.test(
@@ -55,16 +55,12 @@ export function codeScanSecurityFailures(read) {
     );
   }
   if (!(
-    dnsCache.includes("validate_resolved_addrs(&host, &addrs, policy)?") &&
-    dnsCache.includes("security_regression_cached_public_host_cannot_rebind_to_loopback") &&
-    dnsCache.includes(".max_capacity(max_entries)") &&
-    dnsCache.includes(".time_to_live(ttl)") &&
-    dnsCache.includes("crate::constants::DNS_CACHE_TTL") &&
-    constants.includes("pub const DNS_CACHE_TTL: Duration") &&
-    dnsCache.includes("cache_evicts_by_capacity_and_ttl")
+    dnsResolver.includes("validate_resolved_addrs(&host, &addrs, policy)?") &&
+    dnsResolver.includes("validate_resolved_domain_ip_target(host, addr.ip(), policy)") &&
+    dnsResolver.includes("resolver_refuses_a_private_answer_without_a_cache")
   )) {
     failures.push(
-      "HTTP DNS resolution must re-check cached and fresh answers against the shared scan URL policy and keep a bounded TTL cache.",
+      "Direct HTTP DNS resolution must check each answer against the shared URL policy.",
     );
   }
   return failures;

@@ -89,6 +89,8 @@ The integration tests find the binary through `CARGO_BIN_EXE_sitecmd_cli` or
 - README.md, `/tools/scripts/sitecmd.mjs`, the installers, and the Actions in `/.github/actions/`
   call this binary. `/.github/workflows/release.yml` builds and packages it as `sitecmd`.
 - `sitecmd gate`, `sitecmd connect`, and `sitecmd connected --submit` build snapshots in memory.
+  Connected commands can read the export from `SITECMD_CONNECTION`, a variable named by
+  `--connection-env`, or a file named by `--connection-export`.
 - `/packaging/npm/cli/bin/sitecmd.js` launches the binary from the platform npm package.
 
 ## Guide triggers

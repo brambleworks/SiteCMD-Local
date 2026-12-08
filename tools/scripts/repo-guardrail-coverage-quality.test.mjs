@@ -359,7 +359,7 @@ describe.concurrent(
             writeFixtureFile(
               fixtureRoot,
               "apps/desktop/src-tauri/src/cli/connected.rs",
-              mustMutate(cli, "connection export is not a bounded regular file", example),
+              mustMutate(cli, "set {} to the CI token minted for this site", example),
             );
           },
           "scan argument parser rejects",

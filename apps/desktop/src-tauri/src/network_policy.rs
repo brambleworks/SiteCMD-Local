@@ -18,17 +18,11 @@ pub enum UrlPolicy {
     Scan,
     /// External callbacks/webhooks must never target local or private networks.
     ExternalCallback,
-    /// Redirects inherit the local-dev allowance of the originating client.
-    Redirect { allow_local_dev: bool },
 }
 
 impl UrlPolicy {
     fn allow_local_dev(self) -> bool {
-        match self {
-            Self::ScanTarget | Self::Scan => true,
-            Self::ExternalCallback => false,
-            Self::Redirect { allow_local_dev } => allow_local_dev,
-        }
+        matches!(self, Self::ScanTarget | Self::Scan)
     }
 
     /// Whether this policy may reach the private networks this machine is
@@ -42,7 +36,6 @@ impl UrlPolicy {
         match self {
             Self::ScanTarget | Self::Scan => "URL",
             Self::ExternalCallback => "External callback URL",
-            Self::Redirect { .. } => "Redirect target",
         }
     }
 }
@@ -178,14 +171,13 @@ pub(crate) async fn validate_url_target(url: &url::Url, policy: UrlPolicy) -> Re
         url::Host::Ipv4(ip) => validate_ip_target(IpAddr::V4(ip), policy),
         url::Host::Ipv6(ip) => validate_ip_target(IpAddr::V6(ip), policy),
         url::Host::Domain(domain) => {
-            validate_domain_target_async(domain, url, policy, crate::dns_cache::lookup_host).await
+            validate_domain_target_async(domain, url, policy, crate::dns_resolver::lookup_host)
+                .await
         }
     }
 }
 
-/// Validate redirect targets without blocking DNS on the async runtime.
-/// IP literals are checked here; domain addresses are checked by
-/// `CachedDnsResolver` at connection time to prevent DNS rebinding.
+/// Validate a local redirect's target before the loopback lane checks its origin.
 pub fn validate_redirect_target_nonblocking(
     url: &url::Url,
     policy: UrlPolicy,

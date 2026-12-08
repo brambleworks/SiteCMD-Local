@@ -1,8 +1,5 @@
 use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
-    },
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -274,26 +271,6 @@ fn interrupt_stops_every_worker() {
     assert_all_workers_stop(session, &interrupt, || interrupt.trigger());
 }
 
-#[test]
-fn desktop_cancellation_stops_every_worker() {
-    // Bug: Worker stores can lose the desktop cancellation probe and keep running.
-    let engine = looping_worker_engine();
-    let interrupt = Interrupt::new();
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let probe = Arc::clone(&cancelled);
-    let session = engine
-        .session_with_cancellation(
-            &interrupt,
-            Instant::now() + Duration::from_secs(30),
-            move || probe.load(Ordering::Relaxed),
-        )
-        .unwrap();
-    assert_all_workers_stop(session, &interrupt, || {
-        cancelled.store(true, Ordering::Relaxed)
-    });
-    assert!(!interrupt.is_triggered());
-}
-
 fn looping_worker_engine() -> Engine {
     Fixture {
         declarations: r#"(global (export "in_loop") (mut i32) (i32.const 0))"#,
@@ -308,9 +285,7 @@ fn spinning_workers_cannot_outlive_the_audit_deadline() {
     let engine = looping_worker_engine();
     let interrupt = Interrupt::new();
     let deadline = Instant::now() + Duration::from_millis(100);
-    let session = engine
-        .session_with_cancellation(&interrupt, deadline, || false)
-        .unwrap();
+    let session = engine.session_with_deadline(&interrupt, deadline).unwrap();
     let factory = session.worker_factory().unwrap();
     let cleanup = interrupt.clone();
     let (finished, result) = mpsc::channel();

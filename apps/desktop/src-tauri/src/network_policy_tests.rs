@@ -2,8 +2,7 @@
 //! and which spellings of a private address must never slip past it.
 
 use super::{
-    validate_ip_target, validate_redirect_target_nonblocking, validate_resolved_domain_ip_target,
-    validate_url, LocalOrigin, UrlPolicy,
+    validate_ip_target, validate_resolved_domain_ip_target, validate_url, LocalOrigin, UrlPolicy,
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -223,32 +222,6 @@ async fn no_policy_reaches_link_local_or_the_addresses_that_are_not_hosts() {
 }
 
 #[test]
-fn redirect_policy_preserves_the_target_reach() {
-    let public_origin =
-        LocalOrigin::classify(&url::Url::parse("https://example.com/").expect("url"));
-    assert_eq!(public_origin, LocalOrigin::Public);
-    let public = UrlPolicy::Redirect {
-        allow_local_dev: false,
-    };
-    for stolen in [
-        "http://192.168.1.40/",
-        "http://127.0.0.1/",
-        "http://10.0.0.5/",
-    ] {
-        assert!(
-            redirect_nonblocking(stolen, public).is_err(),
-            "{stolen} from a public page"
-        );
-    }
-
-    // A target the person named on their own network keeps its own reach.
-    let lan = LocalOrigin::classify(&url::Url::parse("http://192.168.1.40:8080/").expect("url"));
-    assert_eq!(lan, LocalOrigin::PrivateNetwork);
-    assert!(redirect_nonblocking("http://192.168.1.41/app.css", UrlPolicy::ScanTarget).is_ok());
-    assert!(redirect_nonblocking("http://169.254.169.254/", UrlPolicy::ScanTarget).is_err());
-}
-
-#[test]
 fn a_name_earns_private_reach_only_when_every_answer_is_private() {
     let resolved = |answers: &[&str]| {
         LocalOrigin::from_resolved_addresses(
@@ -440,68 +413,4 @@ fn local_dev_domain_resolution_must_stay_loopback() {
     let private = ipv4(192, 168, 1, 10);
     assert!(validate_resolved_domain_ip_target("localhost", lo, UrlPolicy::Scan).is_ok());
     assert!(validate_resolved_domain_ip_target("localhost", private, UrlPolicy::Scan).is_err());
-}
-
-fn redirect_nonblocking(url: &str, policy: UrlPolicy) -> Result<(), String> {
-    validate_redirect_target_nonblocking(&url::Url::parse(url).expect("parse url"), policy)
-}
-
-#[test]
-fn redirect_policy_rejects_ip_literal_internal_targets_inline() {
-    // reqwest dials IP-literal redirect targets directly, bypassing the DNS
-    // resolver, so the redirect policy must reject them inline.
-    let policy = UrlPolicy::Redirect {
-        allow_local_dev: false,
-    };
-    assert!(redirect_nonblocking("http://169.254.169.254/latest/meta-data/", policy).is_err());
-    assert!(redirect_nonblocking("http://10.0.0.5/admin", policy).is_err());
-    assert!(redirect_nonblocking("http://[::1]/", policy).is_err());
-    assert!(redirect_nonblocking("http://[::ffff:127.0.0.1]/", policy).is_err());
-}
-
-fn redirect_with_local_dev(url: &str, allow_local_dev: bool) -> Result<(), String> {
-    redirect_nonblocking(url, UrlPolicy::Redirect { allow_local_dev })
-}
-
-#[test]
-fn redirect_target_rejects_ip_literal_internal_targets() {
-    assert!(redirect_with_local_dev("http://169.254.169.254/latest/meta-data/", false).is_err());
-    assert!(redirect_with_local_dev("http://10.0.0.5/admin", false).is_err());
-    assert!(redirect_with_local_dev("http://192.168.1.1/reboot", false).is_err());
-    assert!(redirect_with_local_dev("http://127.0.0.1:11434/api", false).is_err());
-    assert!(redirect_with_local_dev("http://[::1]/", false).is_err());
-    assert!(redirect_with_local_dev("http://[::ffff:127.0.0.1]/", false).is_err());
-}
-
-#[test]
-fn redirect_target_allows_public_targets() {
-    assert!(redirect_with_local_dev("https://cdn.example.com/style.css", false).is_ok());
-    assert!(redirect_with_local_dev("https://fonts.example.org/f.css", false).is_ok());
-}
-
-#[test]
-fn redirect_target_allows_loopback_only_when_scanning_local_dev() {
-    // Scanning a localhost dev server must still fetch its own same-origin
-    // assets (allow_local_dev=true), but a public scan (false) must not.
-    assert!(redirect_with_local_dev("http://127.0.0.1:5173/app.css", true).is_ok());
-    assert!(redirect_with_local_dev("http://127.0.0.1:5173/app.css", false).is_err());
-    // Even under local-dev, a private (non-loopback) LAN target stays blocked.
-    assert!(redirect_with_local_dev("http://192.168.1.10/x.css", true).is_err());
-}
-
-#[test]
-fn redirect_target_rejects_non_http_schemes() {
-    assert!(redirect_with_local_dev("file:///etc/passwd", false).is_err());
-    assert!(redirect_with_local_dev("ftp://internal/x", false).is_err());
-}
-
-#[test]
-fn redirect_policy_defers_domain_targets_without_blocking_dns() {
-    let policy = UrlPolicy::Redirect {
-        allow_local_dev: false,
-    };
-    assert!(redirect_nonblocking("https://this-host-does-not-resolve.invalid/", policy).is_ok());
-    assert!(redirect_nonblocking("https://example.com/", policy).is_ok());
-    assert!(redirect_nonblocking("http://metadata.google.internal/", policy).is_err());
-    assert!(redirect_nonblocking("http://localhost/", policy).is_err());
 }

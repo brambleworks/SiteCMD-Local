@@ -7,6 +7,5 @@
   "bracketSpacing": true,
   "bracketSameLine": true,
   "arrowParens": "always",
-  "endOfLine": "lf",
-  "plugins": ["prettier-plugin-astro"]
+  "endOfLine": "lf"
 }

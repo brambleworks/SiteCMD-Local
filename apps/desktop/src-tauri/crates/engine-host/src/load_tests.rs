@@ -316,9 +316,7 @@ fn a_spinning_guest_times_out_without_an_interrupt() {
     let engine = engine("(loop br 0) unreachable", "unreachable");
     let interrupt = Interrupt::new();
     let deadline = Instant::now() + Duration::from_millis(100);
-    let mut session = engine
-        .session_with_cancellation(&interrupt, deadline, || false)
-        .unwrap();
+    let mut session = engine.session_with_deadline(&interrupt, deadline).unwrap();
     let (finished, result) = mpsc::channel();
     let worker = thread::spawn(move || finished.send(session.begin(&audit())).unwrap());
     let outcome = result.recv_timeout(Duration::from_secs(2));

@@ -14,11 +14,10 @@ pub(crate) mod connected_snapshot;
 pub mod constants;
 pub mod core;
 pub mod deployment_input;
-pub mod dns_cache;
+mod dns_resolver;
 pub mod http_client;
 pub mod network_policy;
 pub mod time;
-pub mod updates;
 
 #[cfg(feature = "test-support")]
 pub use core::test_support;

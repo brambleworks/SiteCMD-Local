@@ -57,8 +57,8 @@ Rust jobs build the stand-in with `node tools/scripts/build-standin.mjs` and set
 Rust test job also compiles the runtime with `test-support` for downstream crates. The public tree
 job runs only for pull requests in brambleworks/SiteCMD-Local and uses the base commit's copy of the
 history guard to check the pull request's commits. The gate Action installs the
-CLI with `actions/setup-sitecmd/install.sh`, writes the connection export to an owner-only
-runner file, and runs `sitecmd gate` with the inputs as environment variables.
+CLI with `actions/setup-sitecmd/install.sh` and passes `SITECMD_CONNECTION` and the CI token
+to `sitecmd gate` as environment variables.
 Both composite Actions use `scripts/install-minisign.sh` when the verifier is missing. The script
 checks the pinned upstream archive's SHA-256 before extracting the verifier for the runner.
 When the version input is omitted, the installer uses the version in the CLI crate's manifest.
@@ -127,7 +127,7 @@ pnpm exec vitest run tools/scripts/actions-inputs.test.mjs tools/scripts/release
 - The Actions install releases from releases.sitecmd.com, signed with the updater key in
   `actions/setup-sitecmd/updater-public-key.pub`, the same key `/install.sh` uses.
 - The gate Action calls the connected service through `sitecmd gate`, using the connection
-  export and CI token that `sitecmd connect` writes to the user's repository secrets.
+  export that `sitecmd connect` writes and the CI token that Connect writes.
 - The release workflow calls `scripts/release/` and publishes
   `/packaging/npm/` through npm trusted publishing.
 - `/tools/scripts/` holds every script these workflows run.

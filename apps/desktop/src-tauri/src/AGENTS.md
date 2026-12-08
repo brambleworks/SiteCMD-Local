@@ -18,18 +18,17 @@ and outbound URL policy, credentials, and the client for the connected service. 
 - `connected_codes.rs` and `connected_codes/`: device authorization for `sitecmd login` and
   one-use connection setup codes. `connected_codes/types.rs` reads baseline receipts with a
   withheld-route count that defaults to zero for older Connect responses.
-- `connected_export.rs`: the encrypted connection export that carries a site's fingerprint key.
+- `connected_export.rs`: the versioned connection export and its file and environment readers.
 - `connected_ci.rs`, `deployment_input.rs`: CI submission, gate, and
   deployment contracts, payload decisions, and deployment flag parsing.
 - `http_client.rs` and `http_client/`: the shared pooled clients, bounded body readers,
   system proxy selection, and loopback TLS.
 - `network_policy.rs`: SSRF validation for scan targets, redirects, sitemaps, and callbacks.
-- `dns_cache.rs`: the bounded process-wide DNS cache behind the clients.
+- `dns_resolver.rs`: the policy-checking resolver for direct HTTP connections.
 - `audit_log.rs`: inline best-effort JSONL appends for sensitive operations.
 - `app_identity.rs`: the per-user storage directory and owner-only file writes.
 - `constants.rs`: timeouts, limits, and tuning values.
 - `time.rs`: the native clock helpers `now_utc` and `now_millis`.
-- `updates/`: an OSV vulnerability lookup for installed packages that no command calls.
 - `*_tests.rs` and `test_home.rs`: tests and home-directory fixtures.
 
 ## Entry points
@@ -49,7 +48,7 @@ that a command or Action input names.
 Connected-service, GitHub API, and GitHub Actions OIDC requests use the system proxy matcher
 that reqwest uses, including `NO_PROXY`. When it selects a proxy, the proxy resolves the
 destination. The CLI requires HTTPS and checks the URL for prohibited hosts and IP literals.
-Direct requests validate DNS answers before sending and at connection time.
+Direct requests check DNS answers before sending and resolve and check them again when opening a connection.
 
 Personal tokens are stored per origin in the platform keyring or a private file
 (`cli/credential_store.rs`). When a storage directory is configured, credential changes hold
@@ -68,7 +67,7 @@ are scanned by the hosted scanner through the connected service.
 - Validate scan targets, redirects, callbacks, webhooks, and sitemap fetches through
   `network_policy::validate_url` with the correct policy (convention, not checked). The
   credentialed transport selects the matching URL checks for direct and proxied requests.
-  The local resolver re-checks DNS answers against the policy and refuses non-localhost names
+  The connection resolver checks fresh DNS answers against the policy and refuses non-localhost names
   that resolve to loopback: `/tools/scripts/lib/guardrail-code-scan-security-rules.mjs`.
 - rustls client configs bind a crypto provider with `builder_with_provider`:
   `/tools/scripts/lib/guardrail-rustls-provider-rules.mjs`.
@@ -78,7 +77,9 @@ are scanned by the hosted scanner through the connected service.
 - App-data and log directories and audit and secret files stay owner-only, and file
   writes refuse symlinks: `/tools/scripts/lib/guardrail-private-storage-rules.mjs`.
 - Connected requests serialize only audited request types; `connected_service/request_body.rs`
-  is pinned by digest in `/tools/scripts/lib/guardrail-connected-request-rules.mjs`.
+  is pinned by digest in `/tools/scripts/lib/guardrail-connected-request-rules.mjs`. CI submission
+  hashes and sends the encoded bytes that dry-run previews print. CI submission
+  hashes and sends the encoded bytes that dry-run previews print.
 - Dashboard-only Connect calls stay out of this client:
   `/tools/scripts/lib/guardrail-connected-setup-rules.mjs`.
 - Durations live in `constants.rs`: `/tools/scripts/lib/guardrail-rust-ratchets.mjs`.
@@ -116,6 +117,8 @@ service, GitHub API, and GitHub Actions OIDC paths.
 - `connected_service/request_body.rs`
 - `http_client.rs`
 - `http_client/system_proxy.rs`
+- `dns_resolver.rs`
+- `dns_resolver.rs`
 - `network_policy.rs`
 - `constants.rs`
 - `connected_codes.rs`

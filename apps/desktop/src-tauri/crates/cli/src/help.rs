@@ -124,15 +124,15 @@ pub(crate) fn print_check_help() {
 pub(crate) fn print_connected_help() {
     eprintln!(
         "SiteCMD connected - Preview or submit a connected-service payload\n\n\
-Usage:\n  sitecmd connected --submit --connection-export <PATH> \\\n    \
+Usage:\n  sitecmd connected --submit \\\n    \
                     --deployment-id <ID> --commit <SHA> [options]\n  \
-  sitecmd connected --submit --dry-run --connection-export <PATH> \\\n    \
+  sitecmd connected --submit --dry-run \\\n    \
                     --deployment-id <ID> --commit <SHA> [options]\n\n\
 Options:\n  \
   --submit                Audit this checkout for the named deployment\n  \
   --dry-run               Print the CI payload without sending it\n  \
-  --connection-export <PATH>\n                          Encrypted, credential-free connection export\n  \
-  --passphrase-env <NAME> Read the export passphrase from this environment\n                          variable (default: SITECMD_CONNECTION_PASSPHRASE)\n  \
+  --connection-export <PATH>\n                          Read the connection export from this file\n  \
+  --connection-env <NAME> Read the connection export from this environment\n                          variable (default: SITECMD_CONNECTION)\n  \
   --token-env <NAME>      Read the CI token from this environment variable\n                          (default: SITECMD_CI_TOKEN)\n  \
   --deployment-id <ID>    The provider's own identity for this deployment\n  \
   --commit <SHA>          The commit this deployment carries\n  \
@@ -166,11 +166,11 @@ payload."
 pub(crate) fn print_deploy_help() {
     eprintln!(
         "SiteCMD deploy - Tell the connected service a deployment happened\n\n\
-Usage:\n  sitecmd deploy --site <ID> --deployment-id <ID> --commit <SHA> [options]\n\n\
+Usage:\n  sitecmd deploy --deployment-id <ID> --commit <SHA> [options]\n\n\
 Options:\n  \
   --site <ID>             The connected site this deployment belongs to\n  \
   --connection-export <PATH>\n                          Name the site from a connection export instead\n  \
-  --passphrase-env <NAME> Read the export passphrase from this environment\n                          variable (default: SITECMD_CONNECTION_PASSPHRASE)\n  \
+  --connection-env <NAME> Read the connection export from this environment\n                          variable (default: SITECMD_CONNECTION)\n  \
   --token-env <NAME>      Read the CI token from this environment variable\n                          (default: SITECMD_CI_TOKEN)\n  \
   --deployment-id <ID>    The provider's own identity for this deployment\n  \
   --commit <SHA>          The commit this deployment carries\n  \
@@ -197,10 +197,10 @@ move the site's current head. Other deployments remain history."
 pub(crate) fn print_gate_help() {
     eprintln!(
         "SiteCMD gate - Fail the build on findings new against the connected baseline\n\n\
-Usage:\n  sitecmd gate --connection-export <PATH> [options]\n\n\
+Usage:\n  sitecmd gate [options]\n\n\
 Options:\n  \
-  --connection-export <PATH>\n                          Encrypted, credential-free connection export\n  \
-  --passphrase-env <NAME> Read the export passphrase from this environment\n                          variable (default: SITECMD_CONNECTION_PASSPHRASE)\n  \
+  --connection-export <PATH>\n                          Read the connection export from this file\n  \
+  --connection-env <NAME> Read the connection export from this environment\n                          variable (default: SITECMD_CONNECTION)\n  \
   --token-env <NAME>      Read the CI token from this environment variable\n                          (default: SITECMD_CI_TOKEN)\n  \
   --fail-on <LEVEL>       Fail on new findings at or above this severity:\n                          critical, high (default), medium, low\n  \
   --strict                Also fail on findings the service cannot rule out\n                          as a detector or corpus change\n  \

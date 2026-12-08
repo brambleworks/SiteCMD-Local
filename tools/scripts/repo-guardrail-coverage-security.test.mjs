@@ -216,18 +216,19 @@ describe.concurrent(
       );
     });
 
-    it("fails when the process-wide DNS cache loses its capacity bound", () => {
+    it("fails when the resolver skips the URL policy check", () => {
       expectGuardrailFailure(
         codeScanSecurityFailures,
         (fixtureRoot) => {
-          const cache = readFixtureFile(fixtureRoot, "apps/desktop/src-tauri/src/dns_cache.rs");
+          const file = "apps/desktop/src-tauri/src/dns_resolver.rs";
+          const resolver = readFixtureFile(fixtureRoot, file);
           writeFixtureFile(
             fixtureRoot,
-            "apps/desktop/src-tauri/src/dns_cache.rs",
-            cache.replace(".max_capacity(max_entries)", ".max_capacity(u64::MAX)"),
+            file,
+            mustMutate(resolver, "validate_resolved_addrs(&host, &addrs, policy)?;", ""),
           );
         },
-        "HTTP DNS resolution must re-check cached and fresh answers against the shared scan URL policy and keep a bounded TTL cache.",
+        "Direct HTTP DNS resolution must check each answer against the shared URL policy.",
       );
     });
   },

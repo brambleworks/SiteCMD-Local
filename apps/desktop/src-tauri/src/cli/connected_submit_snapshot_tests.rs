@@ -166,7 +166,6 @@ mod standin_snapshots {
     fn gate_args(args: &SubmitArgs) -> GateArgs {
         GateArgs {
             connection_export: args.connection_export.clone(),
-            passphrase_env: args.passphrase_env.clone(),
             token_env: args.token_env.clone(),
             project_path: args.project_path.clone(),
             threshold: "high".into(),

@@ -1,10 +1,9 @@
-//! Provision a repository's connection secrets after a dashboard approval.
+//! Provision a repository's connection secret after a dashboard approval.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use futures_util::future::BoxFuture;
 use sitecmd_protocol::sync::ProjectFingerprintKey;
 use zeroize::Zeroizing;
@@ -17,12 +16,13 @@ use crate::connected_codes::{
     printable, wait_for_approval, BaselineRequest, BaselineStatus, CodeRefusal, CodeRequest,
     PollAnswer, ProvisionedReceipt, SecretsToken,
 };
-use crate::connected_export::{encrypt_site_connection, ImportedSiteConnection};
-use crate::connected_service::{ConnectedServiceClient, ConnectedServiceError};
+use crate::connected_export::{encode_site_connection, ImportedSiteConnection, CONNECTION_SECRET};
+use crate::connected_service::{retry_transient, ConnectedServiceClient, ConnectedServiceError};
 use crate::core::audit::escape_terminal_text;
 
 const ADDRESS: &str = "The address must be the site's https address, such as https://example.com.";
 const WRITE_REFUSED: &str = "GitHub refused to write the secrets. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.";
+const ROTATION_FAILED: &str = "SiteCMD rotated this site's key but couldn't save it to GitHub. Run sitecmd connect --rotate again.";
 const DENIED: &str = "The request was denied in SiteCMD. Nothing was saved.";
 const EXPIRED: &str =
     "The code expired before it was approved. Run the command again for a new code.";
@@ -202,45 +202,54 @@ async fn connect_with(
             return Err(baseline_refusal(&error, &display_repository));
         }
     };
-    if receipt.key_version != i64::from(connection.fingerprint_key_version) {
-        return Err("SiteCMD returned an unexpected baseline key version".into());
-    }
-    let baseline_notice = match receipt.status {
-        BaselineStatus::Bootstrapped => {
-            format!("Sent this checkout's findings as {host}'s first code baseline.")
+    let provisioned = async {
+        if receipt.key_version != i64::from(connection.fingerprint_key_version) {
+            return Err("SiteCMD returned an unexpected baseline key version".into());
         }
-        BaselineStatus::Applied => "Sent this checkout's findings under the new key.".into(),
-    };
-    notice(stderr, &baseline_notice)?;
-    if receipt.withheld_routes > 0 {
-        let left_out = if receipt.withheld_routes == 1 {
-            "SiteCMD left out 1 page whose address looks like it holds a secret.".to_string()
-        } else {
-            format!(
-                "SiteCMD left out {} pages whose addresses look like they hold secrets.",
-                receipt.withheld_routes
-            )
+        let baseline_notice = match receipt.status {
+            BaselineStatus::Bootstrapped => {
+                format!("Sent this checkout's findings as {host}'s first code baseline.")
+            }
+            BaselineStatus::Applied => "Sent this checkout's findings under the new key.".into(),
         };
-        notice(stderr, &left_out)?;
-    }
-    let token = client
-        .connect_secrets_token(&connection_token)
+        notice(stderr, &baseline_notice)?;
+        if receipt.withheld_routes > 0 {
+            let left_out = if receipt.withheld_routes == 1 {
+                "SiteCMD left out 1 page whose address looks like it holds a secret.".to_string()
+            } else {
+                format!(
+                    "SiteCMD left out {} pages whose addresses look like they hold secrets.",
+                    receipt.withheld_routes
+                )
+            };
+            notice(stderr, &left_out)?;
+        }
+        connection.environment_scope_key = site_url;
+        let token = retry_transient(&sleep, || client.connect_secrets_token(&connection_token))
+            .await
+            .map_err(|error| secrets_refusal(&error, &display_repository))?;
+        let written = write_secret(github, &token, &approved_repository, &connection, &sleep).await;
+        let revoked = github.revoke_installation_token(&token.token).await;
+        written?;
+        record_provisioned(
+            client,
+            &connection_token,
+            revoked,
+            &display_repository,
+            sleep,
+        )
         .await
-        .map_err(|error| secrets_refusal(&error, &display_repository))?;
-    // Every returned installation token is revoked, including local preparation and GitHub failures.
-    let written = write_secrets(github, &token, &approved_repository, &connection, &site_url).await;
-    let revoked = github.revoke_installation_token(&token.token).await;
-    written?;
-    let receipt = record_provisioned(
-        client,
-        &connection_token,
-        revoked,
-        &display_repository,
-        sleep,
-    )
-    .await?;
+    }
+    .await;
+    let receipt = provisioned.map_err(|error| {
+        if args.rotate {
+            ROTATION_FAILED.into()
+        } else {
+            error
+        }
+    })?;
     let final_line = if args.rotate {
-        format!("Replaced {host}'s connection keys. The old export and passphrase no longer work.")
+        format!("Replaced {host}'s connection keys. The old connection export no longer works.")
     } else {
         match receipt.workflow_state.as_str() {
             "installed" => format!("{display_repository} is connected, and SiteCMD's workflow is in place."),
@@ -253,7 +262,7 @@ async fn connect_with(
     } else {
         "\nSiteCMD could not write SITECMD_CI_TOKEN yet. It tries again on its own."
     };
-    Ok(format!("Wrote SITECMD_CONNECTION_EXPORT and SITECMD_CONNECTION_PASSPHRASE to {display_repository}'s Actions secrets.{pending}\n{final_line}"))
+    Ok(format!("Wrote {CONNECTION_SECRET} to {display_repository}'s Actions secrets.{pending}\n{final_line}"))
 }
 
 fn notice(output: &mut impl Write, line: &str) -> Result<(), String> {
@@ -350,60 +359,39 @@ async fn record_provisioned(
     repository: &str,
     sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
 ) -> Result<ProvisionedReceipt, String> {
-    crate::connected_service::retry_transient(sleep, || {
-        client.connect_secrets_provisioned(token, revoked)
-    })
-    .await
-    .map_err(|error| setup_refusal(&error, repository))
+    retry_transient(sleep, || client.connect_secrets_provisioned(token, revoked))
+        .await
+        .map_err(|error| setup_refusal(&error, repository))
 }
 
-async fn write_secrets(
+async fn write_secret(
     github: &GitHubApi,
     token: &SecretsToken,
     repository: &str,
     connection: &ImportedSiteConnection,
-    site_url: &str,
+    sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
 ) -> Result<(), String> {
     if !token.repository.eq_ignore_ascii_case(repository) {
         return Err(WRITE_REFUSED.into());
     }
-    let mut random = Zeroizing::new([0; 32]);
-    getrandom::fill(random.as_mut()).map_err(|_| "could not generate a connection passphrase")?;
-    let passphrase = Zeroizing::new(URL_SAFE_NO_PAD.encode(random.as_slice()));
-    let export = Zeroizing::new(encrypt_site_connection(
-        &connection.site_id,
-        site_url,
-        connection.fingerprint_key_version,
-        connection.fingerprint_key,
-        &passphrase,
-    )?);
-    let result = async {
-        let (key_id, public_key) = github
-            .repository_public_key(&token.token, repository)
-            .await?;
-        let sealed_export = seal_for_github(&public_key, export.as_bytes())?;
-        let sealed_passphrase = seal_for_github(&public_key, passphrase.as_bytes())?;
-        github
-            .put_repository_secret(
-                &token.token,
-                repository,
-                "SITECMD_CONNECTION_EXPORT",
-                &sealed_export,
-                &key_id,
-            )
-            .await?;
-        github
-            .put_repository_secret(
-                &token.token,
-                repository,
-                "SITECMD_CONNECTION_PASSPHRASE",
-                &sealed_passphrase,
-                &key_id,
-            )
-            .await
-    }
-    .await;
-    result.map_err(|_| WRITE_REFUSED.into())
+    let export = encode_site_connection(connection)?;
+    let (key_id, public_key) = retry_transient(&sleep, || {
+        github.repository_public_key(&token.token, repository)
+    })
+    .await
+    .map_err(|_| WRITE_REFUSED)?;
+    let sealed = seal_for_github(&public_key, export.as_bytes()).map_err(|_| WRITE_REFUSED)?;
+    retry_transient(sleep, || {
+        github.put_repository_secret(
+            &token.token,
+            repository,
+            CONNECTION_SECRET,
+            &sealed,
+            &key_id,
+        )
+    })
+    .await
+    .map_err(|_| WRITE_REFUSED.into())
 }
 
 #[cfg(test)]

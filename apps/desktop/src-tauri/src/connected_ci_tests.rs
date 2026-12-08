@@ -98,8 +98,25 @@ fn gate_request() -> GateRequest {
 }
 
 #[tokio::test]
+async fn dry_run_prints_the_bytes_submit_sends() {
+    let body = ci_submission_body(SITE_ID, snapshot(), facts()).unwrap();
+    let preview = body.as_str().to_owned();
+    let (receipt, requests) =
+        respond_during(vec![(CI_ACCEPTED.into(), "200 OK")], async |origin| {
+            test_client(&origin)
+                .submit_ci_evidence(SITE_ID, body, None, skip_retry_delay)
+                .await
+        })
+        .await;
+    receipt.unwrap();
+    let (_, sent) = requests[0].split_once("\r\n\r\n").unwrap();
+    assert_eq!(preview.as_bytes(), sent.as_bytes());
+}
+
+#[tokio::test]
 async fn transient_failures_are_retried_with_the_same_idempotency_key() {
-    let body = ci_submission_body(SITE_ID, &snapshot(), &facts()).unwrap();
+    let body = ci_submission_body(SITE_ID, snapshot(), facts()).unwrap();
+    let expected_body = body.as_str().to_owned();
     let responses = vec![
         ("{}".into(), "503 Service Unavailable"),
         ("{}".into(), "503 Service Unavailable"),
@@ -108,7 +125,7 @@ async fn transient_failures_are_retried_with_the_same_idempotency_key() {
     let delays = RefCell::new(Vec::new());
     let (result, requests) = respond_during(responses, async |origin| {
         test_client(&origin)
-            .submit_ci_evidence(SITE_ID, &body, None, |delay| {
+            .submit_ci_evidence(SITE_ID, body, None, |delay| {
                 delays.borrow_mut().push(delay.as_secs());
                 Box::pin(async {})
             })
@@ -119,19 +136,19 @@ async fn transient_failures_are_retried_with_the_same_idempotency_key() {
     assert_eq!(result.unwrap().event_sequence, Some(1));
     assert_eq!(*delays.borrow(), [2, 4]);
     assert_eq!(requests.len(), 3);
-    let expected_header = format!("idempotency-key: {}", ci_idempotency_key(&body));
+    let expected_header = format!("idempotency-key: {}", ci_idempotency_key(&expected_body));
     for request in requests {
         let (headers, sent) = request.split_once("\r\n\r\n").unwrap();
         assert!(headers
             .lines()
             .any(|line| line.eq_ignore_ascii_case(&expected_header)));
-        assert_eq!(sent.as_bytes(), body.as_bytes());
+        assert_eq!(sent.as_bytes(), expected_body.as_bytes());
     }
 }
 
 #[tokio::test]
 async fn a_submission_retry_waits_out_request_in_progress() {
-    let body = ci_submission_body(SITE_ID, &snapshot(), &facts()).unwrap();
+    let body = ci_submission_body(SITE_ID, snapshot(), facts()).unwrap();
     let in_progress = r#"{"code":"request_in_progress"}"#;
     let responses = vec![
         (String::new(), "bad", &[][..]),
@@ -146,7 +163,7 @@ async fn a_submission_retry_waits_out_request_in_progress() {
     let delays = RefCell::new(Vec::new());
     let (result, requests) = respond_during_with_headers(responses, async |origin| {
         test_client(&origin)
-            .submit_ci_evidence(SITE_ID, &body, None, |delay| {
+            .submit_ci_evidence(SITE_ID, body, None, |delay| {
                 delays.borrow_mut().push(delay.as_secs());
                 Box::pin(async {})
             })
@@ -161,7 +178,6 @@ async fn a_submission_retry_waits_out_request_in_progress() {
 
 #[tokio::test]
 async fn refusals_are_not_retried() {
-    let body = ci_submission_body(SITE_ID, &snapshot(), &facts()).unwrap();
     for (code, status) in [
         (401, "401 Unauthorized"),
         (403, "403 Forbidden"),
@@ -169,13 +185,14 @@ async fn refusals_are_not_retried() {
         (422, "422 Unprocessable Content"),
     ] {
         for transient_first in [false, true] {
+            let body = ci_submission_body(SITE_ID, snapshot(), facts()).unwrap();
             let mut responses = vec![("{}".into(), status), (CI_ACCEPTED.into(), "200 OK")];
             if transient_first {
                 responses.insert(0, ("{}".into(), "503 Service Unavailable"));
             }
             let (result, requests) = respond_during(responses, async |origin| {
                 test_client(&origin)
-                    .submit_ci_evidence(SITE_ID, &body, None, skip_retry_delay)
+                    .submit_ci_evidence(SITE_ID, body, None, skip_retry_delay)
                     .await
             })
             .await;
@@ -258,10 +275,10 @@ async fn gate_does_not_time_out_at_the_short_request_limit() {
 
 #[tokio::test]
 async fn submission_does_not_time_out_at_the_short_request_limit() {
-    let body = ci_submission_body(SITE_ID, &snapshot(), &facts()).unwrap();
+    let body = ci_submission_body(SITE_ID, snapshot(), facts()).unwrap();
     slow_response(CI_ACCEPTED, async |client| {
         client
-            .submit_ci_evidence(SITE_ID, &body, None, skip_retry_delay)
+            .submit_ci_evidence(SITE_ID, body, None, skip_retry_delay)
             .await
             .map(|_| ())
     })
@@ -272,8 +289,8 @@ async fn submission_does_not_time_out_at_the_short_request_limit() {
 #[test]
 fn the_submission_is_the_ci_shape_and_carries_no_producer_sequence() {
     // CI orders by deployment and retries by idempotency key, not sequence.
-    let rendered = ci_submission_body(SITE_ID, &snapshot(), &facts()).expect("render");
-    let body: Value = serde_json::from_str(&rendered).expect("body JSON");
+    let rendered = ci_submission_body(SITE_ID, snapshot(), facts()).expect("render");
+    let body: Value = serde_json::from_str(rendered.as_str()).expect("body JSON");
 
     let mut members: Vec<&str> = body
         .as_object()
@@ -302,12 +319,12 @@ fn the_submission_is_the_ci_shape_and_carries_no_producer_sequence() {
 
 #[test]
 fn the_client_never_states_a_provenance_the_server_assigns() {
-    let rendered = ci_submission_body(SITE_ID, &snapshot(), &facts()).expect("render");
-    let body: Value = serde_json::from_str(&rendered).expect("body JSON");
+    let rendered = ci_submission_body(SITE_ID, snapshot(), facts()).expect("render");
+    let body: Value = serde_json::from_str(rendered.as_str()).expect("body JSON");
 
     let occurrence = &body["snapshot"]["occurrences"][0];
     assert!(occurrence.get("provenance").is_none(), "{occurrence}");
-    assert!(!rendered.contains("provenance"));
+    assert!(!rendered.as_str().contains("provenance"));
 
     // The snapshot-level basis is a different fact and does travel: it
     // describes the checkout, and the attested door reads it.
@@ -316,32 +333,38 @@ fn the_client_never_states_a_provenance_the_server_assigns() {
 
 #[test]
 fn the_snapshot_carries_no_desktop_event_watermark() {
-    let rendered = ci_submission_body(SITE_ID, &snapshot(), &facts()).expect("render");
-    let body: Value = serde_json::from_str(&rendered).expect("body JSON");
+    let rendered = ci_submission_body(SITE_ID, snapshot(), facts()).expect("render");
+    let body: Value = serde_json::from_str(rendered.as_str()).expect("body JSON");
     assert!(body["snapshot"].get("based_on_event_sequence").is_none());
     assert!(body["snapshot"].get("observed_at").is_some());
 }
 
 #[test]
 fn a_resent_submission_replays_and_a_new_one_does_not_collide() {
-    let first = ci_submission_body(SITE_ID, &snapshot(), &facts()).expect("render");
-    let resent = ci_submission_body(SITE_ID, &snapshot(), &facts()).expect("render");
-    assert_eq!(ci_idempotency_key(&first), ci_idempotency_key(&resent));
+    let first = ci_submission_body(SITE_ID, snapshot(), facts()).expect("render");
+    let resent = ci_submission_body(SITE_ID, snapshot(), facts()).expect("render");
+    assert_eq!(
+        ci_idempotency_key(first.as_str()),
+        ci_idempotency_key(resent.as_str())
+    );
 
     let later = ci_submission_body(
         SITE_ID,
-        &CodeSnapshot {
+        CodeSnapshot {
             observed_at: 1_754_784_999_000,
             ..snapshot()
         },
-        &facts(),
+        facts(),
     )
     .expect("render");
-    assert_ne!(ci_idempotency_key(&first), ci_idempotency_key(&later));
+    assert_ne!(
+        ci_idempotency_key(first.as_str()),
+        ci_idempotency_key(later.as_str())
+    );
 
     // Within the header bound the openapi document states (128), even though
     // the handler's own identifier check would admit four times that.
-    let key = ci_idempotency_key(&first);
+    let key = ci_idempotency_key(first.as_str());
     assert_eq!(key.len(), 64);
     assert!(key.chars().all(|c| c.is_ascii_hexdigit()));
 }
@@ -485,18 +508,9 @@ async fn submission_sends_the_github_oidc_witness_in_its_own_sensitive_header() 
     )
     .expect("test client");
 
-    let mut body: Value =
-        serde_json::from_str(&ci_submission_body(SITE_ID, &snapshot(), &facts()).unwrap()).unwrap();
-    serde_json::from_value::<CiSubmission>(body.clone()).expect("typed request round trip");
-    body["summary"] = "CUSTOMER_MACHINE_TEXT".into();
-    body["snapshot"]["occurrences"][0]["tool_output"] = "CUSTOMER_MACHINE_TEXT".into();
+    let body = ci_submission_body(SITE_ID, snapshot(), facts()).unwrap();
     client
-        .submit_ci_evidence(
-            SITE_ID,
-            &body.to_string(),
-            Some("signed.github.oidc"),
-            skip_retry_delay,
-        )
+        .submit_ci_evidence(SITE_ID, body, Some("signed.github.oidc"), skip_retry_delay)
         .await
         .expect("submission accepted");
     let request = captured.await.expect("capture task").to_ascii_lowercase();
@@ -763,7 +777,9 @@ fn an_answer_that_states_no_sequence_is_not_read_as_the_genesis_one() {
 fn m2_ci_submission_omits_ignored_snapshot_fields() {
     // M2: ignored local runtime facts could refuse otherwise valid evidence.
     let body: Value = serde_json::from_str(
-        &ci_submission_body(SITE_ID, &snapshot(), &facts()).expect("typed body"),
+        ci_submission_body(SITE_ID, snapshot(), facts())
+            .expect("typed body")
+            .as_str(),
     )
     .expect("JSON");
     for field in ["execution_profile", "stack_facts", "evaluation_time"] {

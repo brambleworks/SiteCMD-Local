@@ -1,12 +1,12 @@
 //! Native host access for integration tests.
 
-use super::audit::{self, audit_session, session_host, CodeScanOptions};
+use super::audit::{self, audit_session, session_host, AuditOptions};
 use super::engine_facts::{self, OfferedFile, SessionInputs};
 use super::engine_io::ProjectIo;
 use super::project_listing::ProjectListing;
 use crate::constants::CODE_SCAN_MAX_TEXT_BYTES;
-use sitecmd_engine_host::wants::ReadBudget;
-use sitecmd_protocol::code_scan::{CodeScanAuditProgress, CodeScanError, CodeScanReport};
+use sitecmd_engine_host::{wants::ReadBudget, Interrupt};
+use sitecmd_protocol::code_scan::{CodeScanError, CodeScanReport};
 use sitecmd_protocol::engine_abi::{
     AuditFailure, AuditPathKind, FileLocation, SessionBegin, Want, WantAnswer,
 };
@@ -36,34 +36,26 @@ pub const RUNTIME_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn audit_with_text_budget(
     root: &Path,
-    options: CodeScanOptions,
+    options: AuditOptions,
     now_ms: i64,
     max_text_bytes: u64,
 ) -> Result<CodeScanReport, CodeScanError> {
-    audit_project_with_text_budget(root, options, now_ms, |_| {}, || false, max_text_bytes)
+    audit_project_with_text_budget(root, options, now_ms, &Interrupt::new(), max_text_bytes)
 }
 
 pub fn audit_project_with_text_budget(
     root: &Path,
-    options: CodeScanOptions,
+    options: AuditOptions,
     now_ms: i64,
-    progress: impl Fn(CodeScanAuditProgress),
-    cancelled: impl Fn() -> bool + Send + 'static,
+    interrupt: &Interrupt,
     max_text_bytes: u64,
 ) -> Result<CodeScanReport, CodeScanError> {
-    audit::audit_project_with_text_budget(
-        root,
-        options,
-        now_ms,
-        progress,
-        cancelled,
-        max_text_bytes,
-    )
+    audit::audit_project_with_text_budget(root, options, now_ms, interrupt, max_text_bytes)
 }
 
 pub fn session_request(
     listing: &ProjectListing,
-    options: CodeScanOptions,
+    options: AuditOptions,
     now_ms: i64,
 ) -> Result<SessionBegin, CodeScanError> {
     engine_facts::session_request(
@@ -80,10 +72,9 @@ pub fn session_request(
 
 pub fn drive_module_for_test(
     listing: &ProjectListing,
-    options: CodeScanOptions,
+    options: AuditOptions,
     now_ms: i64,
-    progress: &dyn Fn(CodeScanAuditProgress),
-    cancelled: impl Fn() -> bool + Send + 'static,
+    interrupt: &Interrupt,
     max_text_bytes: u64,
     observe: impl FnMut(&[Want]),
 ) -> Result<SessionReport, CodeScanError> {
@@ -91,8 +82,7 @@ pub fn drive_module_for_test(
         listing,
         options,
         now_ms,
-        progress,
-        cancelled,
+        interrupt,
         max_text_bytes,
         observe,
     )

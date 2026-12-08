@@ -35,16 +35,17 @@ access, and the Web Scan vocabulary.
 
 ## Entry points
 
-- `audit/mod.rs`: `audit_project` and its variants. `../cli/audit.rs` calls
-  `audit_with_interrupt_at`, `../cli/connected.rs` calls `connected_audit_at`, and autofix calls
-  `audit_observing_files`.
+- `audit/mod.rs`: `audit_project(root, options)` runs a Code Scan. The CLI supplies its
+  interrupt and evaluation time through `audit_with_interrupt_at`. Connected snapshots also
+  receive the wire report through `connected_audit_at`, and autofix can observe engine file reads.
 - `project_listing::list_project`: the validated project walk.
 - `engine_io::ProjectIo`: passed to `sitecmd_engine_host::wants::answer`.
 
 ## How it works
 
 1. `list_project` walks the root, skipping the directories in the engine host's
-   `walker_pruning`, and charges every visited entry against the traversal budget before applying scope, byte, and depth limits.
+   `walker_pruning`, and charges every visited entry against the traversal budget before applying scope, byte, and depth limits. It records unlisted file
+   indices once for inventory and dependency discovery.
 2. `engine_facts::session_request` builds the `SessionBegin` request and the file offers. With
    `--inspect-local-databases` it charges dotenv bytes and 64 bytes per retained key against the
    shared text budget and offers local database targets. The engine reads example env files

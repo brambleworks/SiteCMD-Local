@@ -35,12 +35,10 @@ pub const HELP: &str = concat!(
     "                         The SiteCMD origin that issued this job\n",
     "  --connection-export <PATH>\n",
     "                         The connection export this site was connected with\n",
-    "  --connection-export-env <NAME>\n",
-    "                         Environment variable holding that export instead\n",
+    "  --connection-env <NAME>\n",
+    "                         Environment variable holding the export (default: SITECMD_CONNECTION)\n",
     "  --artifact-dir <DIR>   Where to write the job artifacts\n",
     "  --outputs <FILE>       Where to write publish and the staged digest, if present\n",
-    "  --passphrase-env <NAME>\n",
-    "                         Variable holding its passphrase (default: SITECMD_CONNECTION_PASSPHRASE)\n",
     "  --path <PATH>          Checkout root (default: working directory)\n\n",
     "Options for build-job:\n",
     "  --artifact-dir <DIR>   Directory containing staged.json from prepare-job\n",
@@ -52,18 +50,16 @@ pub const HELP: &str = concat!(
     "                         The SiteCMD origin that issued this job\n",
     "  --artifact-dir <DIR>   Where the fix job left manifest.json and patch.diff\n",
     "  --build-result <STATUS> Build verdict for a staged template\n",
-    "  --connection-export-env <NAME>\n",
-    "                         Variable holding the export for issue briefs (default: SITECMD_CONNECTION_EXPORT)\n",
-    "  --passphrase-env <NAME>\n",
-    "                         Variable holding its passphrase (default: SITECMD_CONNECTION_PASSPHRASE)\n",
+    "  --connection-export <PATH>\n",
+    "                         The connection export this site was connected with\n",
+    "  --connection-env <NAME>\n",
+    "                         Variable holding the connection export (default: SITECMD_CONNECTION)\n",
     "  --path <PATH>          Checkout root (default: working directory)\n\n",
     "Options for locate:\n",
     "  --connection-export <PATH>\n",
     "                         The connection export this site was connected with\n",
-    "  --connection-export-env <NAME>\n",
-    "                         Environment variable holding that export instead\n",
-    "  --passphrase-env <NAME>\n",
-    "                         Variable holding its passphrase (default: SITECMD_CONNECTION_PASSPHRASE)\n",
+    "  --connection-env <NAME>\n",
+    "                         Environment variable holding the export (default: SITECMD_CONNECTION)\n",
     "  --check <SLUG>         Only findings for this rule, such as open-redirect\n",
     "  --path <PATH>          Checkout root (default: working directory)\n\n",
     "Exit codes:\n",
@@ -74,7 +70,7 @@ pub const HELP: &str = concat!(
     "  sitecmd autofix apply --dry-run\n",
     "  sitecmd autofix apply --only security.headers.x_content_type_options\n",
     "  sitecmd autofix locate --connection-export ./connection.json --check open-redirect\n",
-    "  sitecmd autofix prepare-job job_0123456789abcdef --connect-origin https://connect.sitecmd.com --connection-export-env SITECMD_CONNECTION_EXPORT --artifact-dir \"$RUNNER_TEMP/sitecmd-job\"\n",
+    "  sitecmd autofix prepare-job job_0123456789abcdef --connect-origin https://connect.sitecmd.com --connection-env SITECMD_CONNECTION --artifact-dir \"$RUNNER_TEMP/sitecmd-job\"\n",
     "  sitecmd autofix publish-job job_0123456789abcdef --connect-origin https://connect.sitecmd.com --artifact-dir \"$RUNNER_TEMP/sitecmd-job\"\n",
 );
 
@@ -188,8 +184,8 @@ mod tests {
         let parsed = parse_args(
             [
                 "locate",
-                "--connection-export-env",
-                "SITECMD_CONNECTION_EXPORT",
+                "--connection-env",
+                "SITECMD_CONNECTION",
                 "--check",
                 "open-redirect",
             ]
@@ -201,9 +197,7 @@ mod tests {
             AutofixCommand::Locate(args) => {
                 assert_eq!(
                     args.export,
-                    crate::cli::autofix::secrets::ExportSource::Env(
-                        "SITECMD_CONNECTION_EXPORT".into()
-                    )
+                    crate::connected_export::ExportSource::Env("SITECMD_CONNECTION".into())
                 );
                 assert_eq!(args.check.as_deref(), Some("open-redirect"));
             }
@@ -219,8 +213,8 @@ mod tests {
                 "job_0123456789abcdef",
                 "--connect-origin",
                 "https://connect.sitecmd.com",
-                "--connection-export-env",
-                "SITECMD_CONNECTION_EXPORT",
+                "--connection-env",
+                "SITECMD_CONNECTION",
                 "--artifact-dir",
                 "/tmp/a",
                 "--outputs",

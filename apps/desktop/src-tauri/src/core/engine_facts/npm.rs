@@ -28,14 +28,14 @@ pub(super) fn npm_facts(
         .entries
         .iter()
         .filter(|entry| entry.kind == EntryKind::File)
-        .map(|entry| root.join(entry.path.as_str()))
+        .map(|entry| Path::new(entry.path.as_str()))
         .chain(
             listing
                 .unlisted_files()
-                .map(|(_, file)| root.join(&file.relative)),
+                .map(|(_, file)| file.relative.as_path()),
         )
         .filter(|path| path.file_name().is_some_and(|name| name == "package.json"))
-        .filter_map(|path| path.parent().map(Path::to_owned))
+        .filter_map(|path| path.parent().map(|parent| root.join(parent)))
         .collect();
     let has_manifests = !dirs.is_empty();
     dirs.insert(root.to_owned());
