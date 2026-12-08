@@ -216,18 +216,24 @@ async fn logout_with(
         writeln!(stderr, "{ENVIRONMENT_NOTICE}")
             .map_err(|_| "could not display SITECMD_TOKEN notice")?;
     }
-    let tokens = store
-        .tokens()
-        .map_err(|_| "could not read all stored SiteCMD credentials")?;
-    if tokens.is_empty() {
+    let mut stored = store.stored_credentials()?;
+    if stored.tokens.is_empty() && stored.errors.is_empty() {
         return Ok("No SiteCMD sign-in is saved on this computer.".into());
     }
-    let locations = store.stored_locations()?;
-    let revoked = revoke(origin, &tokens).await;
-    store
-        .delete()
-        .map_err(|_| "could not remove stored SiteCMD credentials")?;
-    let name = locations
+    let revoked = revoke(origin, &stored.tokens).await;
+    for location in &stored.locations {
+        if let Err(error) = store.remove_stored_location(location) {
+            stored.errors.push(error);
+        }
+    }
+    if !stored.errors.is_empty() {
+        if !revoked {
+            stored.errors.push("SiteCMD could not revoke a stored token. Revoke it on your account's Personal tokens page.".into());
+        }
+        return Err(stored.errors.join("\n"));
+    }
+    let name = stored
+        .locations
         .iter()
         .map(store_name)
         .collect::<Vec<_>>()

@@ -1,5 +1,6 @@
 //! Scan integration, project and localhost detection, and issue correlation.
 
+pub(crate) mod atomic_write;
 pub mod audit;
 pub mod code_provenance;
 mod database_snapshot;

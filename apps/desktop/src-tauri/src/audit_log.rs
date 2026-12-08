@@ -1,7 +1,6 @@
 //! Best-effort JSONL audit log for sensitive operations.
 //!
-//! Write failures never block the user operation; this is observability, not a
-//! security boundary.
+//! Write failures never change the result of the user operation.
 
 use crate::time::now_utc;
 
@@ -19,23 +18,10 @@ struct Entry<'a> {
     result: &'a str,
 }
 
-/// Append a redacted audit entry without failing the caller.
-/// Writes use a blocking task when a Tokio runtime is available and run inline
-/// otherwise, including from the panic hook.
+/// Append a redacted audit entry before returning to the caller.
 pub fn record(op: &str, detail: serde_json::Value, result: &str) {
     let Some(path) = audit_log_path() else { return };
-    let op = op.to_string();
-    let result = result.to_string();
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => {
-            handle.spawn_blocking(move || {
-                record_to(&path, &op, detail, &result);
-            });
-        }
-        Err(_) => {
-            record_to(&path, &op, detail, &result);
-        }
-    }
+    record_to(&path, op, detail, result);
 }
 
 /// Append to a specific path. Used for tests and for the public `record`

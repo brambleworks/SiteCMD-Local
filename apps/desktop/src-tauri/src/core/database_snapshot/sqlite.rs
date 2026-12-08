@@ -1,21 +1,49 @@
+use crate::constants::SQLITE_INSPECTION_MAX_BYTES;
 use crate::core::database_snapshot::drizzle::{DrizzleMigrations, DEFAULT_TABLE};
 use crate::core::database_snapshot::schema::{schema, Table};
+use crate::core::project_listing::ProjectListing;
+use crate::core::safe_fs::open_project_file;
 use rusqlite::Connection;
 use sitecmd_protocol::engine_abi::{
     SchemaIndex, SchemaIndexExpression, SchemaSnapshot, SchemaSource,
 };
 use std::collections::HashSet;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::Path;
 
 pub(in crate::core) fn inspect_local_sqlite_file(
-    root: &Path,
-    path: &Path,
+    project: &ProjectListing,
+    relative: &Path,
     drizzle: &DrizzleMigrations,
 ) -> Option<SchemaSnapshot> {
+    let database = open_project_file(project.directory(), relative).ok()?;
+    let metadata = database.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > SQLITE_INSPECTION_MAX_BYTES {
+        return None;
+    }
+    let builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::PermissionsExt;
+        let mut builder = builder;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+        builder
+    };
+    let temporary = builder.tempdir().ok()?;
+    let mut copy = tempfile::NamedTempFile::new_in(temporary.path()).ok()?;
+    let copied = std::io::copy(
+        &mut database.take(SQLITE_INSPECTION_MAX_BYTES + 1),
+        copy.as_file_mut(),
+    )
+    .ok()?;
+    if copied > SQLITE_INSPECTION_MAX_BYTES {
+        return None;
+    }
+    let path = copy.into_temp_path();
+
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(path, flags).ok()?;
+    let conn = Connection::open_with_flags(&path, flags).ok()?;
     let mut stmt = conn
         .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
         .ok()?;
@@ -153,8 +181,8 @@ pub(in crate::core) fn inspect_local_sqlite_file(
 
     Some(schema(
         SchemaSource {
-            relative_path: relative_database_path(root, path),
-            absolute_path: path.to_string_lossy().into_owned(),
+            relative_path: relative.to_string_lossy().replace('\\', "/"),
+            absolute_path: project.root().join(relative).to_string_lossy().into_owned(),
             database_name: None,
             host: None,
         },
@@ -176,30 +204,6 @@ fn sqlite_index_keys(conn: &Connection, index_name: &str) -> Option<Vec<(u32, Op
     rows.collect::<Result<_, _>>().ok()
 }
 
-pub(in crate::core) fn relative_database_path(root: &Path, canonical_path: &Path) -> String {
-    let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let root = std::path::absolute(&root).unwrap_or(root);
-    let mut root_components = root.components().peekable();
-    let mut database_components = canonical_path.components().peekable();
-    while root_components.peek().is_some() && root_components.peek() == database_components.peek() {
-        root_components.next();
-        database_components.next();
-    }
-
-    let mut relative = PathBuf::new();
-    for component in root_components {
-        if matches!(component, std::path::Component::Normal(_)) {
-            relative.push("..");
-        }
-    }
-    for component in database_components {
-        if let std::path::Component::Normal(name) = component {
-            relative.push(name);
-        }
-    }
-    relative.to_string_lossy().replace('\\', "/")
-}
-
 fn quote_sqlite_identifier(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
 }
@@ -208,7 +212,18 @@ fn quote_sqlite_identifier(value: &str) -> String {
 mod tests {
     use crate::core::database_snapshot::sqlite::inspect_local_sqlite_file;
     use crate::core::database_snapshot::DrizzleMigrations;
+    use crate::core::project_listing::list_project;
     use rusqlite::Connection;
+    use sitecmd_protocol::engine_abi::SchemaSnapshot;
+    use std::path::Path;
+
+    fn snapshot(project: &Path) -> Option<SchemaSnapshot> {
+        inspect_local_sqlite_file(
+            &list_project(project).unwrap(),
+            Path::new("local.db"),
+            &DrizzleMigrations::default(),
+        )
+    }
 
     #[test]
     fn sqlite_snapshot_records_partial_unique_indexes() {
@@ -222,8 +237,7 @@ mod tests {
         )
         .unwrap();
 
-        let snapshot =
-            inspect_local_sqlite_file(temp.path(), &path, &DrizzleMigrations::default()).unwrap();
+        let snapshot = snapshot(temp.path()).unwrap();
         assert_eq!(snapshot.indexes.len(), 2);
         assert!(snapshot
             .indexes
@@ -248,8 +262,7 @@ mod tests {
         )
         .unwrap();
 
-        let snapshot =
-            inspect_local_sqlite_file(temp.path(), &path, &DrizzleMigrations::default()).unwrap();
+        let snapshot = snapshot(temp.path()).unwrap();
         assert_eq!(snapshot.tables, ["users"]);
         assert!(snapshot
             .indexes
@@ -260,17 +273,24 @@ mod tests {
         }));
     }
 
+    #[cfg(unix)]
     #[test]
     fn unavailable_audit_root_does_not_drop_the_database_snapshot() {
         let temp = tempfile::tempdir().expect("temporary fixture");
-        let path = temp.path().join("local.db");
-        drop(Connection::open(&path).expect("fixture database"));
-        let root = temp.path().join("unavailable");
+        let root = temp.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        drop(Connection::open(root.join("local.db")).expect("fixture database"));
+        let project = list_project(&root).unwrap();
+        std::fs::rename(&root, temp.path().join("relocated")).unwrap();
 
-        let snapshot = inspect_local_sqlite_file(&root, &path, &DrizzleMigrations::default())
-            .expect("root canonicalization failure must not drop database evidence");
+        let snapshot = inspect_local_sqlite_file(
+            &project,
+            Path::new("local.db"),
+            &DrizzleMigrations::default(),
+        )
+        .expect("a renamed root must remain readable through its verified directory");
 
-        assert_eq!(snapshot.source.unwrap().relative_path, "../local.db");
+        assert_eq!(snapshot.source.unwrap().relative_path, "local.db");
     }
 
     #[test]
@@ -283,7 +303,7 @@ mod tests {
         drop(conn);
 
         assert!(
-            inspect_local_sqlite_file(temp.path(), &path, &DrizzleMigrations::default()).is_none(),
+            snapshot(temp.path()).is_none(),
             "a partial snapshot would make missing-migration evidence inaccurate"
         );
     }

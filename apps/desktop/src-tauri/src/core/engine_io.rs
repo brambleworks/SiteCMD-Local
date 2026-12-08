@@ -100,8 +100,8 @@ impl HostIo for ProjectIo<'_> {
             return None;
         }
         match target {
-            Target::Sqlite(path) => {
-                inspect_local_sqlite_file(self.project.root(), path, &databases.drizzle)
+            Target::Sqlite { relative_path, .. } => {
+                inspect_local_sqlite_file(self.project, relative_path, &databases.drizzle)
             }
             Target::Postgres(target) => {
                 inspect_local_postgres_database(target, &databases.drizzle, self.deadline)

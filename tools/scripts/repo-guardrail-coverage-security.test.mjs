@@ -169,6 +169,21 @@ describe.concurrent(
       );
     });
 
+    it.each([
+      ["open_project_file(project.directory(), relative)", "std::fs::File::open(relative)"],
+      ["database.take(SQLITE_INSPECTION_MAX_BYTES + 1)", "database"],
+    ])("fails when SQLite inspection drops %s", (original, replacement) => {
+      expectGuardrailFailure(
+        codeScanSecurityFailures,
+        (fixtureRoot) => {
+          const file = "apps/desktop/src-tauri/src/core/database_snapshot/sqlite.rs";
+          const source = readFixtureFile(fixtureRoot, file);
+          writeFixtureFile(fixtureRoot, file, mustMutate(source, original, replacement));
+        },
+        "Code Scan local SQLite inspection must stay bounded to the linked project directory and reject symlink escapes.",
+      );
+    });
+
     it("fails when the process-wide DNS cache loses its capacity bound", () => {
       expectGuardrailFailure(
         codeScanSecurityFailures,

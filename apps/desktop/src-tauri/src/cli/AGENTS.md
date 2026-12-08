@@ -67,6 +67,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard; the token is stored for that origin.
+- **Logout.** Revoke the tokens from every readable store and remove their local copies.
+  Report any inaccessible store after processing the readable stores.
 - **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
   to stderr before provisioning repository secrets. If Connect refuses a baseline for incomplete
   coverage, `connect` reports the refusal reasons and up to 20 refused file paths to stderr.
@@ -104,6 +106,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `/tools/scripts/lib/guardrail-code-scan-security-rules.mjs`.
 - Autofix uses only the public engine host and protocol APIs:
   `/tools/scripts/lib/guardrail-code-scan-host-boundary.mjs`.
+- Autofix stages replacements with the original file mode in the verified parent directory.
+  It flushes each replacement and rechecks the target's base hash before renaming it.
 - Submit previews audit the checkout without opening a local database.
   `submit_creates_no_local_database` in `connected_submit_snapshot_tests.rs` tests this behavior.
 - `SITECMD_TOKEN` never applies to an origin read from repository configuration:

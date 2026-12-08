@@ -14,7 +14,8 @@ access, and the Web Scan vocabulary.
   and `audit/report_views.rs` render the formats.
 - `project_listing.rs` and `project_listing/`: the bounded inventory of a project tree.
 - `scan_scope.rs`: ignore and scope decisions for the walker.
-- `safe_fs.rs`, `filesystem.rs`: bounded reads from untrusted project trees and the read cap.
+- `safe_fs.rs`, `filesystem.rs`: scoped file access and bounded reads.
+- `atomic_write.rs`: atomic replacement for scan artifacts and autofix.
 - `engine_facts/`: host facts offered to the session: file inventory, npm manifests and
   lockfiles, Git hook activation, path presence, and local database offers. A remote database
   target is described only by a fixed host class, never its host, name or credentials.
@@ -78,7 +79,9 @@ access, and the Web Scan vocabulary.
   remaining audit time, whichever is shorter. `a_silent_postgres_server_times_out` in
   `database_snapshot/postgres.rs` checks that expiry closes the socket under either deadline.
 - SQLite resolves scoped paths through the opened project directory after refusing network and
-  device prefixes. Regression tests live in `database_targets.rs`.
+  device prefixes. Inspection reopens the offered path without following links, reads a bounded
+  private copy of the database file, and removes the copy when inspection ends. Regression tests
+  live in `database_targets.rs` and `engine_io_tests.rs`.
 - Path-kind probes resolve links through the opened project directory. The
   `path_classification_refuses_absolute_symlink_targets` test in `project_listing_tests.rs`
   pins this boundary.
@@ -128,5 +131,6 @@ localhost maintenance database and run
 - `safe_fs.rs`
 - `scan_scope.rs`
 - `database_targets.rs`
+- `database_snapshot/sqlite.rs`
 - `git.rs`
 - `fix_templates/subprocess.rs`

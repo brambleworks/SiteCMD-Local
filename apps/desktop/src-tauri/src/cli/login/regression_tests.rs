@@ -254,6 +254,95 @@ async fn login_logout_names_every_store_that_held_a_token() {
     assert!(store.read_stored_all().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn logout_retires_the_file_token_when_the_keychain_is_locked() {
+    let double = ConnectDouble::serve(
+        vec![(String::new(), "204 No Content")],
+        None,
+        &["old-bearer", "file-bearer"],
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("credentials.json");
+    let store = seed_pair(&double.origin, &path);
+    store.lock_keychain_on_next_access();
+
+    let result = logout_with(&double.origin, &store, &mut Vec::new()).await;
+
+    assert!(
+        !path.exists(),
+        "logout left the readable file credential on disk"
+    );
+    let requests = double.captured.await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].contains("Bearer file-bearer"));
+    assert_eq!(*double.live.lock().unwrap(), ["old-bearer".into()].into());
+    assert_eq!(
+        store.read_stored().unwrap().unwrap().token.as_str(),
+        "old-bearer"
+    );
+    assert!(result.unwrap_err().contains("keychain"));
+}
+
+#[test]
+fn login_audit_entry_is_written_before_return() {
+    const CHILD: &str = "SITECMD_LOGIN_AUDIT_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "cli::login::regression_tests::login_audit_entry_is_written_before_return",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", dir.path())
+            .env("XDG_DATA_HOME", dir.path())
+            .env("LOCALAPPDATA", dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    let (release, hold) = std::sync::mpsc::channel();
+    let blocking_task = runtime.spawn_blocking(move || hold.recv().unwrap());
+    let (result, log) = runtime.block_on(async {
+        let double = ConnectDouble::serve(vec![fixture("secrets-unavailable")], None, &[]).await;
+        let result = run_login(LoginArgs {
+            connect_origin: Some(double.origin),
+        })
+        .await;
+        let path = crate::app_identity::default_storage_dir()
+            .unwrap()
+            .join("audit.log");
+        let log = std::fs::read_to_string(path);
+        assert_eq!(double.captured.await.unwrap().len(), 1);
+        (result, log)
+    });
+    release.send(()).unwrap();
+    runtime.block_on(blocking_task).unwrap();
+
+    assert_eq!(
+        result.unwrap_err(),
+        "could not request a SiteCMD sign-in code"
+    );
+    let entry: serde_json::Value =
+        serde_json::from_str(&log.expect("login returned before its audit entry was written"))
+            .unwrap();
+    assert_eq!(entry["op"], "cli_login");
+    assert_eq!(entry["result"], "error");
+}
+
 #[derive(Clone)]
 struct RefusesWithEarlier(Arc<CredentialStore>);
 impl LoginStore for RefusesWithEarlier {

@@ -1,9 +1,11 @@
+use crate::constants::SQLITE_INSPECTION_MAX_BYTES;
 use crate::core::database_targets::env::is_remote_mysql_target;
 use crate::core::database_targets::{
-    is_mysql_database_target, resolve_local_sqlite_path, validate_local_database_target,
-    LocalDatabaseKind,
+    is_mysql_database_target, scoped_sqlite_path, sqlite_candidate_path,
+    validate_local_database_target, LocalDatabaseKind,
 };
 use crate::core::project_listing::ProjectListing;
+use crate::core::safe_fs::open_project_file;
 use sitecmd_engine_host::wants::is_portable_path;
 use sitecmd_protocol::database_env::{
     is_local_dev_env_file, looks_like_database_url_key, looks_like_literal_database_url,
@@ -11,18 +13,17 @@ use sitecmd_protocol::database_env::{
 };
 use sitecmd_protocol::engine_abi::{DatabaseEngine, RelPath};
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(in crate::core) enum Target {
-    Sqlite(PathBuf),
+    Sqlite { relative_path: PathBuf, size: u64 },
     Postgres(Box<PostgresTarget>),
 }
 
 impl Target {
     pub(in crate::core) fn engine(&self) -> DatabaseEngine {
         match self {
-            Self::Sqlite(_) => DatabaseEngine::Sqlite,
+            Self::Sqlite { .. } => DatabaseEngine::Sqlite,
             Self::Postgres(_) => DatabaseEngine::Postgres,
         }
     }
@@ -75,10 +76,14 @@ pub(in crate::core) fn collect_local_targets(
             };
             match target.kind {
                 LocalDatabaseKind::Sqlite => {
-                    if let Some(path) = sqlite_path(audit_root, &file.absolute_path, value)
-                        .filter(|path| seen_sqlite.insert(path.clone()))
+                    if let Some((relative_path, size)) =
+                        sqlite_file(listing, audit_root, &file.absolute_path, value)
+                            .filter(|(path, _)| seen_sqlite.insert(path.clone()))
                     {
-                        targets.push(Target::Sqlite(path));
+                        targets.push(Target::Sqlite {
+                            relative_path,
+                            size,
+                        });
                     }
                 }
                 LocalDatabaseKind::Postgres => {
@@ -100,8 +105,16 @@ pub(in crate::core) fn collect_local_targets(
     Ok(targets)
 }
 
-fn sqlite_path(root: &Path, env_file: &Path, value: &str) -> Option<PathBuf> {
-    let path = resolve_local_sqlite_path(value, root, Some(env_file))?;
-    let metadata = fs::symlink_metadata(&path).ok()?;
-    (metadata.is_file() && metadata.len() <= 50_000_000).then_some(path)
+fn sqlite_file(
+    listing: &ProjectListing,
+    audit_root: &Path,
+    env_file: &Path,
+    value: &str,
+) -> Option<(PathBuf, u64)> {
+    let candidate = sqlite_candidate_path(value, audit_root, Some(env_file))?;
+    let directory = listing.directory();
+    let path = scoped_sqlite_path(&candidate, audit_root, listing.root(), directory)?;
+    let metadata = open_project_file(directory, &path).ok()?.metadata().ok()?;
+    (metadata.is_file() && metadata.len() <= SQLITE_INSPECTION_MAX_BYTES)
+        .then_some((path, metadata.len()))
 }

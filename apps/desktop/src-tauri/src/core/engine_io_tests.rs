@@ -348,6 +348,56 @@ fn database_offer_from_an_ignored_env_file_is_answered() {
     assert_eq!(snapshot.source.unwrap().relative_path, "local.db");
 }
 
+#[cfg(unix)]
+#[test]
+fn sqlite_inspection_reads_the_verified_file_not_a_swapped_link() {
+    let project = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    fs::write(
+        project.path().join(".env"),
+        "DATABASE_URL=sqlite:data/local.db\n",
+    )
+    .unwrap();
+    let data = project.path().join("data");
+    fs::create_dir(&data).unwrap();
+    let path = data.join("local.db");
+    for (path, table) in [
+        (&path, "verified_table"),
+        (&outside.path().join("local.db"), "outside_table"),
+    ] {
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .execute(&format!("CREATE TABLE {table} (id INTEGER)"), [])
+            .unwrap();
+    }
+    let listing = list_project(project.path()).unwrap();
+    let inputs = crate::core::engine_facts::session_request(
+        &listing,
+        true,
+        0,
+        &|| false,
+        listing.root(),
+        1024,
+    )
+    .unwrap();
+    let [offer] = inputs.request.options.databases.as_slice() else {
+        panic!("expected one verified SQLite offer");
+    };
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
+    assert_eq!(
+        io.database_schema(offer).unwrap().tables,
+        ["verified_table"]
+    );
+    fs::rename(&data, project.path().join("old-data")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &data).unwrap();
+
+    let tables = io.database_schema(offer).map(|snapshot| snapshot.tables);
+    assert_eq!(
+        tables, None,
+        "SQLite followed a parent link swapped in after discovery"
+    );
+}
+
 #[test]
 #[ignore = "requires SITECMD_POSTGRES_TEST_URL pointing at a localhost Postgres maintenance database"]
 fn postgres_live_classifies_only_builtin_text_lower() {

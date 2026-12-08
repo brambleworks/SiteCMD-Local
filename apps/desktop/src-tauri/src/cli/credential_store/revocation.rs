@@ -1,36 +1,83 @@
 //! Origin-scoped credential enumeration and authenticated token retirement.
 
-use super::{decode_token, CredentialStore, Error, StoredToken};
+use super::{decode_token, CredentialStore, Error, StoreLocation, StoredToken};
 use crate::connected_codes::CodeRefusal;
 use crate::connected_service::ConnectedServiceClient;
 
+#[derive(Default)]
+pub(in crate::cli) struct StoredCredentials {
+    pub(in crate::cli) tokens: Vec<StoredToken>,
+    pub(in crate::cli) locations: Vec<StoreLocation>,
+    pub(in crate::cli) errors: Vec<String>,
+}
+
+impl StoredCredentials {
+    fn add(&mut self, token: StoredToken, location: StoreLocation) {
+        if !self.tokens.iter().any(|known| known.token == token.token) {
+            self.tokens.push(token);
+        }
+        self.locations.push(location);
+    }
+}
+
 impl CredentialStore {
-    /// Enumerate both stores by bearer value, ignoring environment overrides and refusing unreadable stores.
+    /// Read all distinct stored bearers before replacing any credential at login.
     pub fn read_stored_all(&self) -> Result<Vec<StoredToken>, String> {
+        let stored = self.stored_credentials()?;
+        match stored.errors.into_iter().next() {
+            Some(error) => Err(error),
+            None => Ok(stored.tokens),
+        }
+    }
+
+    /// Every persisted store containing a token, including identical bearer copies.
+    pub fn stored_locations(&self) -> Result<Vec<StoreLocation>, String> {
+        let stored = self.stored_credentials()?;
+        match stored.errors.into_iter().next() {
+            Some(error) => Err(error),
+            None => Ok(stored.locations),
+        }
+    }
+
+    pub(in crate::cli) fn stored_credentials(&self) -> Result<StoredCredentials, String> {
         self.validate_origin()?;
-        let mut tokens = Vec::new();
+        let mut stored = StoredCredentials::default();
         if let Some(entry) = &self.entry {
             match entry.get_secret() {
-                Ok(bytes) => tokens.push(decode_token(bytes)?),
+                Ok(bytes) => match decode_token(bytes) {
+                    Ok(token) => stored.add(token, StoreLocation::Keyring),
+                    Err(error) => stored.errors.push(error),
+                },
                 Err(Error::NoEntry) => {}
-                Err(_) => {
-                    return Err(
-                        "could not read all stored credentials from the system credential store"
-                            .into(),
-                    )
+                Err(Error::NoStorageAccess(_)) => stored.errors.push(
+                    "could not access your system's keychain. Unlock it and run logout again."
+                        .into(),
+                ),
+                Err(_) => stored
+                    .errors
+                    .push("could not read your system's keychain".into()),
+            }
+        }
+        match self.read_file() {
+            Ok(mut records) => {
+                if let (Some(record), Some(path)) = (records.remove(&self.origin), &self.file_path)
+                {
+                    stored.add(record.credential, StoreLocation::File(path.clone()));
                 }
             }
+            Err(error) => stored.errors.push(error),
         }
-        if let Some(record) = self.read_file()?.remove(&self.origin) {
-            let token = record.credential;
-            if !tokens
-                .iter()
-                .any(|known| known.token.as_str() == token.token.as_str())
-            {
-                tokens.push(token);
-            }
+        Ok(stored)
+    }
+
+    pub(in crate::cli) fn remove_stored_location(
+        &self,
+        location: &StoreLocation,
+    ) -> Result<(), String> {
+        match location {
+            StoreLocation::Keyring => self.remove_keyring_record().map(|_| ()),
+            StoreLocation::File(_) => self.remove_file_record().map(|_| ()),
         }
-        Ok(tokens)
     }
 }
 

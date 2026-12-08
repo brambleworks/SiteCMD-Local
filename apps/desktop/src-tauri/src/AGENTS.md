@@ -25,7 +25,7 @@ and outbound URL policy, credentials, and the client for the connected service. 
   readers.
 - `network_policy.rs`: SSRF validation for scan targets, redirects, sitemaps, and callbacks.
 - `dns_cache.rs`: the bounded process-wide DNS cache behind the clients.
-- `audit_log.rs`: the JSONL audit log for sensitive operations.
+- `audit_log.rs`: inline best-effort JSONL appends for sensitive operations.
 - `app_identity.rs`: the per-user storage directory and owner-only file writes.
 - `constants.rs`: timeouts, limits, and tuning values.
 - `time.rs`: the native clock helpers `now_utc` and `now_millis`.
@@ -47,9 +47,10 @@ time from `SITECMD_CONNECTED_ENDPOINT` (see `../build_config.rs`); `for_origin` 
 that a command or Action input names.
 
 Personal tokens are stored per origin in the platform keyring or a private file
-(`cli/credential_store.rs`). `SITECMD_TOKEN` is used only for an origin named on the command line,
-the build's own endpoint, or a matching `SITECMD_CONNECT_ORIGIN`, never for an origin read from
-repository configuration.
+(`cli/credential_store.rs`). Fallback file changes hold the sibling `credentials.lock` across
+the read, modify, and replace or removal. `SITECMD_TOKEN` is used only for an origin named on the
+command line, the build's own endpoint, or a matching `SITECMD_CONNECT_ORIGIN`, never for an
+origin read from repository configuration.
 
 Local site scans fetch only loopback pages through `http_client::for_local_scan`; public sites
 are scanned by the hosted scanner through the connected service.
@@ -113,3 +114,4 @@ account or external network is needed.
 - `connected_codes/types.rs`
 - `connected_export.rs`
 - `app_identity.rs`
+- `audit_log.rs`

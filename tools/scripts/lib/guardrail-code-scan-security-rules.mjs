@@ -1,10 +1,9 @@
+import { sqliteInspectionFailures } from "./guardrail-sqlite-inspection-rules.mjs";
 import { orderedBefore } from "./guardrail-text-utils.mjs";
 
 export function codeScanSecurityFailures(read) {
   const failures = [];
   const issueTypes = read("apps/desktop/src-tauri/crates/protocol/src/code_scan.rs");
-  const databaseTargets = read("apps/desktop/src-tauri/src/core/database_targets.rs");
-  const databaseDiscovery = read("apps/desktop/src-tauri/src/core/database_targets/discovery.rs");
   const scopeTests = read("apps/desktop/src-tauri/src/core/project_listing_tests.rs");
   const protocol = read("apps/desktop/src-tauri/crates/protocol/src/engine_abi/mod.rs");
   const sessionHost = read("apps/desktop/src-tauri/src/core/audit/session_host.rs");
@@ -24,24 +23,7 @@ export function codeScanSecurityFailures(read) {
   ) {
     failures.push("Code Scan outputs must omit source excerpts and code lines.");
   }
-  if (!(
-    databaseTargets.includes("bound_local_sqlite_path") &&
-    databaseTargets.includes("project_root.canonicalize()") &&
-    databaseTargets.includes(".strip_prefix(project_root)") &&
-    databaseTargets.includes("open_project_dir(&root)") &&
-    databaseTargets.includes("dir.canonicalize(relative)") &&
-    !databaseTargets.includes("candidate.canonicalize()") &&
-    orderedBefore(databaseTargets, "path_value.as_bytes()", "bound_local_sqlite_path(&candidate") &&
-    databaseTargets.includes("rejects_sqlite_network_and_device_prefixes") &&
-    databaseDiscovery.includes("resolve_local_sqlite_path(value, root, Some(env_file))?") &&
-    databaseTargets.includes("dot_root_rejects_unlisted_sqlite") &&
-    databaseTargets.includes("security_regression_rejects_absolute_sqlite_paths_outside_project") &&
-    databaseTargets.includes("security_regression_rejects_sqlite_symlinks_that_escape_project")
-  )) {
-    failures.push(
-      "Code Scan local SQLite inspection must stay bounded to the linked project directory and reject symlink escapes.",
-    );
-  }
+  failures.push(...sqliteInspectionFailures(read));
   if (!(
     protocol.includes("pub const AUDIT_MAX_FILES: usize = 5_000;") &&
     protocol.includes("pub const AUDIT_MAX_FILE_BYTES: u64 = 1_000_000;") &&

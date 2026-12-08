@@ -207,6 +207,58 @@ mod tests {
     }
 
     #[test]
+    fn autofix_replaces_the_file_atomically() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("vercel.json");
+        let link = root.path().join("previous.json");
+        std::fs::write(&path, "original").unwrap();
+        std::fs::hard_link(&path, &link).unwrap();
+        let project = list_project(root.path()).unwrap();
+
+        write_patches(
+            project.wire(),
+            root.path(),
+            vec![patch("vercel.json", "original")],
+            |_| true,
+        )
+        .unwrap();
+
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "module replacement");
+        assert_eq!(std::fs::read_to_string(link).unwrap(), "original");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn autofix_preserves_the_file_mode() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("vercel.json");
+        std::fs::write(&path, "original").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o751)).unwrap();
+        let original = std::fs::File::open(&path).unwrap();
+        let project = list_project(root.path()).unwrap();
+
+        write_patches(
+            project.wire(),
+            root.path(),
+            vec![patch("vercel.json", "original")],
+            |_| true,
+        )
+        .unwrap();
+
+        let replacement = std::fs::metadata(path).unwrap();
+        assert_eq!(
+            (
+                replacement.ino() != original.metadata().unwrap().ino(),
+                replacement.mode() & 0o777
+            ),
+            (true, 0o751),
+            "autofix must install a new file with the original mode"
+        );
+    }
+
+    #[test]
     fn a_patch_outside_the_listing_is_refused() {
         // Bug: A module can overwrite a file it was never offered.
         let root = tempfile::tempdir().unwrap();

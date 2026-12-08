@@ -3,9 +3,37 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 
-use super::{CredentialStore, Record, StoreLocation, Zeroizing};
+use super::{CredentialStore, Record, StoreLocation, StoredToken, Zeroizing};
 
 impl CredentialStore {
+    fn lock_file(&self) -> Result<Option<std::fs::File>, String> {
+        let Some(path) = &self.file_path else {
+            return Ok(None);
+        };
+        let lock = path.with_file_name("credentials.lock");
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true);
+        let file = crate::app_identity::open_private_file(&lock, options)
+            .map_err(|_| "could not open the private credential lock file")?;
+        file.lock()
+            .map_err(|_| "could not lock the private credential file")?;
+        Ok(Some(file))
+    }
+
+    pub(super) fn save_file_record(
+        &self,
+        token: &StoredToken,
+        on_commit: &dyn Fn(&StoreLocation),
+    ) -> Result<StoreLocation, String> {
+        let _lock = self.lock_file()?;
+        let mut records = self.read_file()?;
+        records.insert(self.origin.clone(), Record::new(token));
+        let location = self.write_file(&records)?;
+        on_commit(&location);
+        let _ = self.sync_parent_directory();
+        Ok(location)
+    }
+
     pub(super) fn read_file(&self) -> Result<BTreeMap<String, Record>, String> {
         let Some(path) = &self.file_path else {
             return Ok(BTreeMap::new());
@@ -56,10 +84,7 @@ impl CredentialStore {
         Ok(records)
     }
 
-    pub(super) fn write_file(
-        &self,
-        records: &BTreeMap<String, Record>,
-    ) -> Result<StoreLocation, String> {
+    fn write_file(&self, records: &BTreeMap<String, Record>) -> Result<StoreLocation, String> {
         let path = self
             .file_path
             .as_ref()
@@ -90,7 +115,7 @@ impl CredentialStore {
         Ok(StoreLocation::File(path.clone()))
     }
 
-    pub(super) fn sync_parent_directory(&self) -> Result<(), String> {
+    fn sync_parent_directory(&self) -> Result<(), String> {
         let _parent = self
             .file_path
             .as_ref()
@@ -120,6 +145,7 @@ impl CredentialStore {
         {
             return Err("could not remove the credential file".into());
         }
+        let _lock = self.lock_file()?;
         let mut records = self.read_file()?;
         if records.remove(&self.origin).is_none() {
             return Ok(false);

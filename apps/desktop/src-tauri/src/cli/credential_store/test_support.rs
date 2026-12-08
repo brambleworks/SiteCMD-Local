@@ -31,6 +31,16 @@ impl CredentialStore {
         )
     }
 
+    pub(crate) fn lock_keychain_on_next_access(&self) {
+        self.entry
+            .as_ref()
+            .unwrap()
+            .as_any()
+            .downcast_ref::<keyring_core::mock::Cred>()
+            .unwrap()
+            .set_error(no_storage_access());
+    }
+
     pub(super) fn fail_keyring_write(&self) -> bool {
         self.test_faults.keyring_write.load(Ordering::SeqCst)
     }

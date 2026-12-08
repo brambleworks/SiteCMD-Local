@@ -1,4 +1,4 @@
-//! Bounded reads from untrusted project trees.
+//! Scoped file access and bounded reads from project trees.
 
 #![forbid(unsafe_code)]
 
@@ -62,11 +62,19 @@ pub(crate) fn read_bounded_text_in(
     String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-pub(super) fn open_writable_project_file(root: &Dir, relative: &Path) -> io::Result<File> {
+pub(super) fn open_project_parent<'a>(
+    root: &Dir,
+    relative: &'a Path,
+) -> io::Result<(Dir, &'a OsStr)> {
     let ProjectPath::Entry(parent, name) = project_path(root, relative)? else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
-    open_file_nofollow(parent.as_ref().unwrap_or(root), name, true)
+    Ok((parent.map_or_else(|| root.try_clone(), Ok)?, name))
+}
+
+pub(super) fn open_project_file(root: &Dir, relative: &Path) -> io::Result<File> {
+    let (parent, name) = open_project_parent(root, relative)?;
+    open_file_nofollow(&parent, name, false)
 }
 
 pub(super) fn project_path_is_symlink(root: &Dir, relative: &Path) -> bool {
@@ -181,7 +189,7 @@ pub(super) fn read_file_nofollow(dir: &Dir, name: &OsStr, limit: u64) -> io::Res
     read_file_limited(&mut file, limit)
 }
 
-fn open_file_nofollow(dir: &Dir, name: &OsStr, writable: bool) -> io::Result<File> {
+pub(super) fn open_file_nofollow(dir: &Dir, name: &OsStr, writable: bool) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options
         .read(true)

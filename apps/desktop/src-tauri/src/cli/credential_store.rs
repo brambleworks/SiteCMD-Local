@@ -179,9 +179,10 @@ impl CredentialStore {
         on_commit: &dyn Fn(&StoreLocation),
     ) -> Result<StoreLocation, String> {
         self.validate_origin()?;
-        let records = self.read_file();
-        let record = Record::new(token);
         if let Some(entry) = &self.entry {
+            // Observe file timestamps before assigning one to a replacement keychain record.
+            let _ = self.read_file();
+            let record = Record::new(token);
             let bytes = Zeroizing::new(
                 serde_json::to_vec(&record).map_err(|_| "credential could not be encoded")?,
             );
@@ -203,11 +204,7 @@ impl CredentialStore {
                 Err(_) => return Err("could not save to the system credential store".into()),
             }
         }
-        let mut records = records?;
-        records.insert(self.origin.clone(), record);
-        let location = self.write_file(&records)?;
-        on_commit(&location);
-        let _ = self.sync_parent_directory();
+        let location = self.save_file_record(token, on_commit)?;
         if let Some(entry) = &self.entry {
             #[cfg(test)]
             let _ = if self.fail_keyring_delete() {
@@ -221,49 +218,23 @@ impl CredentialStore {
         Ok(location)
     }
 
-    /// Every persisted backend containing a token, including identical bearer copies.
-    pub fn stored_locations(&self) -> Result<Vec<StoreLocation>, String> {
-        self.validate_origin()?;
-        let mut locations = Vec::new();
-        if let Some(entry) = &self.entry {
-            match entry.get_secret() {
-                Ok(bytes) => {
-                    Record::decode(bytes)?;
-                    locations.push(StoreLocation::Keyring);
-                }
-                Err(Error::NoEntry) => {}
-                Err(_) => return Err("could not read the system credential store".into()),
-            }
+    fn remove_keyring_record(&self) -> Result<bool, String> {
+        match self.entry.as_ref().map(|entry| entry.delete_credential()) {
+            Some(Ok(())) => Ok(true),
+            None | Some(Err(Error::NoEntry)) => Ok(false),
+            _ => Err("could not remove the credential from your system's keychain".into()),
         }
-        if self.read_file()?.contains_key(&self.origin) {
-            if let Some(path) = &self.file_path {
-                locations.push(StoreLocation::File(path.clone()));
-            }
-        }
-        Ok(locations)
     }
 
-    /// Remove local copies; interactive logout also removes them after failed revocation.
+    /// Remove local copies from both stores.
     pub fn delete(&self) -> Result<Option<StoreLocation>, String> {
         self.validate_origin()?;
-        let keyring = self.entry.as_ref().map(|entry| entry.delete_credential());
-        // File cleanup still runs when the keychain refuses deletion, so logout never strands that copy.
+        let keyring = self.remove_keyring_record();
         let file = self.remove_file_record();
-        match keyring {
-            Some(Err(error)) if !matches!(error, Error::NoEntry) => {
-                Err("could not delete from the system credential store".into())
-            }
-            Some(Ok(())) => {
-                file?;
-                Ok(Some(StoreLocation::Keyring))
-            }
-            _ => file.map(|removed| {
-                if removed {
-                    self.file_path.clone().map(StoreLocation::File)
-                } else {
-                    None
-                }
-            }),
+        match (keyring?, file?) {
+            (true, _) => Ok(Some(StoreLocation::Keyring)),
+            (false, true) => Ok(self.file_path.clone().map(StoreLocation::File)),
+            (false, false) => Ok(None),
         }
     }
 }

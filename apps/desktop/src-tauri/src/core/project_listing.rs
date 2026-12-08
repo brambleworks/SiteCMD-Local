@@ -60,6 +60,10 @@ impl ProjectListing {
         &self.root
     }
 
+    pub(super) fn directory(&self) -> &Dir {
+        &self.dir
+    }
+
     pub(super) fn observed_kind(&self, path: &Path) -> Option<AuditPathKind> {
         self.paths().kind(path)
     }

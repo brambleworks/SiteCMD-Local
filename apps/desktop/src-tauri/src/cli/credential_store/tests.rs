@@ -8,6 +8,48 @@ fn token() -> StoredToken {
 }
 
 #[test]
+fn concurrent_saves_keep_both_origins() {
+    use std::sync::{mpsc, Barrier};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("credentials.json");
+    let lock = std::fs::File::create(dir.path().join("credentials.lock")).unwrap();
+    lock.lock().unwrap();
+    let origins = ["https://one.example", "https://two.example"];
+    let ready = Barrier::new(origins.len() + 1);
+    let (committed, commits) = mpsc::channel();
+    let committed_while_locked = std::thread::scope(|scope| {
+        let handles = origins.map(|origin| {
+            let store = CredentialStore::with_store(origin, None, Some(path.clone()));
+            let committed = committed.clone();
+            let ready = &ready;
+            scope.spawn(move || {
+                ready.wait();
+                store
+                    .save(&token(), &|_| committed.send(()).unwrap())
+                    .unwrap();
+            })
+        });
+        ready.wait();
+        let early = commits.recv_timeout(crate::constants::CREDENTIAL_LOCK_TEST_WAIT);
+        drop(lock);
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        early
+    });
+    assert_eq!(
+        committed_while_locked,
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "a fallback save committed while another handle held credentials.lock"
+    );
+    for origin in origins {
+        let store = CredentialStore::with_store(origin, None, Some(path.clone()));
+        assert_eq!(store.read_stored().unwrap().unwrap().token_id, "id-fixture");
+    }
+}
+
+#[test]
 fn file_round_trip_is_private_and_delete_removes_it() {
     // Bug: a saved CLI token can be readable by other users.
     let dir = tempfile::tempdir().unwrap();
@@ -299,7 +341,19 @@ fn saving_a_file_replaces_the_inode_instead_of_truncating_it() {
         "previous inode was truncated"
     );
     assert_eq!(store.read_stored().unwrap().unwrap().token_id, "new-id");
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    let mut names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "credentials.json",
+            "credentials.lock",
+            "previous-inode.json"
+        ]
+    );
 }
 
 #[test]
