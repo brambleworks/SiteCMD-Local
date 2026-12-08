@@ -17,6 +17,87 @@ fn database_offers(content: &str, enabled: bool) -> Vec<DatabaseTargetOffer> {
 }
 
 #[test]
+fn sqlite_discovery_does_not_offer_an_oversized_database() {
+    use crate::constants::SQLITE_INSPECTION_MAX_BYTES;
+
+    let root = tempdir().unwrap();
+    fs::write(
+        root.path().join(".env"),
+        "DATABASE_URL=sqlite:bounded.db\nSHADOW_DATABASE_URL=sqlite:oversized.db\n",
+    )
+    .unwrap();
+    for (name, size) in [
+        ("bounded.db", SQLITE_INSPECTION_MAX_BYTES),
+        ("oversized.db", SQLITE_INSPECTION_MAX_BYTES + 1),
+    ] {
+        fs::File::create(root.path().join(name))
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+    }
+
+    let listing = list_project(root.path()).unwrap();
+    let inputs =
+        crate::core::engine_facts::session_request(&listing, true, 0, &|| false, root.path(), 1024)
+            .unwrap();
+    assert_eq!(inputs.request.options.databases.len(), 1);
+    assert!(matches!(
+        inputs.databases.targets.values().next(),
+        Some(Target::Sqlite { relative_path, size })
+            if relative_path == std::path::Path::new("bounded.db")
+                && *size == SQLITE_INSPECTION_MAX_BYTES
+    ));
+}
+
+#[test]
+fn npm_lockfile_offers_obey_the_dependency_byte_limit() {
+    use sitecmd_engine_host::wants::MAX_DEPENDENCY_FILE_BYTES;
+    use sitecmd_protocol::engine_abi::AuditFileKind;
+
+    let parent = tempdir().unwrap();
+    let root = parent.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("package.json"), b"{}").unwrap();
+    let lockfile = parent.path().join("package-lock.json");
+    fs::File::create(&lockfile)
+        .unwrap()
+        .set_len(MAX_DEPENDENCY_FILE_BYTES + 1)
+        .unwrap();
+    let listing = list_project(&root).unwrap();
+    let inputs =
+        crate::core::engine_facts::session_request(&listing, false, 0, &|| false, &root, 1024)
+            .unwrap();
+    let offer = inputs
+        .request
+        .host
+        .files
+        .iter()
+        .find(|offer| offer.path.as_str() == "../package-lock.json")
+        .unwrap();
+    assert_eq!(offer.kind, AuditFileKind::Dependency {});
+    assert_eq!(offer.size, MAX_DEPENDENCY_FILE_BYTES + 1);
+
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
+    assert_eq!(io.read_offer(offer.id, 4).unwrap(), [0; 5]);
+    let mut budget = ReadBudget::new(1024, 1024);
+    assert_eq!(
+        answer(
+            &inputs.request,
+            &mut budget,
+            &io,
+            &Want::OfferedFile { id: offer.id },
+        )
+        .into_parts(),
+        (
+            WantAnswer::Refused {
+                reason: Refusal::TooLarge
+            },
+            vec![]
+        )
+    );
+}
+
+#[test]
 fn dotenv_reads_stop_at_the_shared_scan_text_budget() {
     let root = tempdir().unwrap();
     for name in [".env.local", ".env.development"] {

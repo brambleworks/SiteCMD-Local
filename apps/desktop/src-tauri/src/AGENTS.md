@@ -76,8 +76,8 @@ are scanned by the hosted scanner through the connected service.
 - `tracing::instrument` never records raw or secret-like fields:
   `/tools/scripts/lib/guardrail-runtime-boundary-rules.mjs`. A `Display` impl never calls an
   instrumented function: `/tools/scripts/lib/guardrail-rust-display-log-rules.mjs`.
-- App-data and log directories and audit and secret files stay owner-only, and file
-  writes refuse symlinks: `/tools/scripts/lib/guardrail-private-storage-rules.mjs`.
+- On Unix, credential and audit log files use mode 0600, their directories use mode 0700,
+  and writes refuse symlinks. See `private_files_and_directories_are_owner_only` in `audit_log.rs`.
 - Connected requests serialize only audited request types; `connected_service/request_body.rs`
   is pinned by digest in `/tools/scripts/lib/guardrail-connected-request-rules.mjs`. CI submission
   hashes and sends the encoded bytes that dry-run previews print.

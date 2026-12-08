@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import { ambientClockFailures } from "./lib/guardrail-ambient-clock-rules.mjs";
-import { protocolVocabFailures } from "./lib/guardrail-protocol-vocab-rules.mjs";
-import { projectMetadataReadFailures } from "./lib/guardrail-project-metadata-rules.mjs";
 import { codeScanHostBoundaryFailures } from "./lib/guardrail-code-scan-host-boundary.mjs";
 import { accessibilityNamingFailures } from "./lib/guardrail-accessibility-naming-rules.mjs";
-import { desktopScannerBodySafetyFailures } from "./lib/guardrail-open-scanner-body-rules.mjs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { testWiringFailures } from "./lib/guardrail-test-wiring-rules.mjs";
@@ -27,8 +24,6 @@ import { coreLayeringFailures } from "./lib/guardrail-core-layering-rules.mjs";
 import { emptyTestBodyFailures } from "./lib/guardrail-empty-test-body-rules.mjs";
 import { standinTestFailures } from "./lib/guardrail-standin-test-rules.mjs";
 import { publicRustMemberRoots, versionSyncFailures } from "./lib/guardrail-version-sync-rules.mjs";
-import { privateStorageSafetyFailures } from "./lib/guardrail-private-storage-rules.mjs";
-import { nativeUpdateInventoryFailures } from "./lib/guardrail-update-rules.mjs";
 import { releaseArtifactSafetyFailures } from "./lib/guardrail-release-rules.mjs";
 import { rustUnwrapBudgetFailures } from "./lib/guardrail-rust-rules.mjs";
 import {
@@ -42,7 +37,6 @@ import { rustlsCryptoProviderFailures } from "./lib/guardrail-rustls-provider-ru
 import { rustRatchetFailures } from "./lib/guardrail-rust-ratchets.mjs";
 import { rustLineBudgetFailures } from "./lib/guardrail-rust-loc-rules.mjs";
 import { npmCliPackageFailures } from "./lib/guardrail-npm-cli-rules.mjs";
-import { scanScopeFailures } from "./lib/guardrail-scan-scope-rules.mjs";
 import { inlineDurationFailures } from "./lib/guardrail-inline-duration-rules.mjs";
 import { displayImplLogReentrancyFailures } from "./lib/guardrail-rust-display-log-rules.mjs";
 import { checkGuardrailScriptLineBudgets } from "./lib/guardrail-script-budgets.mjs";
@@ -165,7 +159,6 @@ export function repoGuardrailFailures({ root, read, exists, listFiles }) {
   failures.push(...protocolContentsFailures(read, listFiles));
   failures.push(...rustRatchetFailures(read, exists, listFiles));
   failures.push(...npmCliPackageFailures(read, { releaseWorkflow }));
-  failures.push(...scanScopeFailures(read));
   failures.push(...displayImplLogReentrancyFailures(read, listFiles));
   failures.push(...rustlsCryptoProviderFailures(read, listFiles));
   failures.push(...coreLayeringFailures(read, listFiles));
@@ -175,7 +168,6 @@ export function repoGuardrailFailures({ root, read, exists, listFiles }) {
   failures.push(...inlineDurationFailures(read, exists, listFiles));
 
   failures.push(...releaseArtifactSafetyFailures(read, exists, listFiles, { releaseWorkflow }));
-  failures.push(...privateStorageSafetyFailures(read));
 
   failures.push(...documentationSafetyFailures(read, exists, listFiles));
   failures.push(...emDashFailures(read, exists, listFiles));
@@ -186,7 +178,6 @@ export function repoGuardrailFailures({ root, read, exists, listFiles }) {
   failures.push(...publicationRecordFailures(read, exists, listFiles));
   failures.push(...connectedServicePayloadFailures(read, exists, listFiles));
   failures.push(...rustLineBudgetFailures(read, listFiles));
-  failures.push(...nativeUpdateInventoryFailures(read));
 
   failures.push(...runtimeBoundaryFailures(read, listFiles, [], { releaseWorkflow }));
   failures.push(...agentGuidanceFailures(read, exists, listFiles));
@@ -195,18 +186,8 @@ export function repoGuardrailFailures({ root, read, exists, listFiles }) {
   failures.push(...testWorkerFailures((file) => (exists(file) ? read(file) : "")));
   failures.push(...publicFaceFailures(read, exists, listFiles));
 
-  failures.push(...desktopScannerBodySafetyFailures(read));
   failures.push(...accessibilityNamingFailures(read, exists, listFiles));
   failures.push(...codeScanHostBoundaryFailures(read, listFiles));
-  failures.push(
-    ...projectMetadataReadFailures(
-      read,
-      ["cli/init.rs", "core/fix_templates/build_check.rs", "core/fix_templates/hosts.rs"].map(
-        (file) => `${RUST_WORKSPACE}/src/${file}`,
-      ),
-    ),
-  );
-  failures.push(...protocolVocabFailures(read));
   const crateDirectory = `${RUST_WORKSPACE}/crates`;
   const clockRoots = [
     crateDirectory,

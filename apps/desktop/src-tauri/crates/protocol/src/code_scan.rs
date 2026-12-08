@@ -119,6 +119,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn code_issue_wire_output_omits_source_excerpts() {
+        let issue = CodeIssue {
+            id: "fixture".into(),
+            check_id: "fixture".into(),
+            category: "Security".into(),
+            severity: Severity::High,
+            title: "Fixture finding".into(),
+            description: "Fixture description".into(),
+            relative_path: "app.rs".into(),
+            absolute_path: "/project/app.rs".into(),
+            line: Some(7),
+            evidence: None,
+            why_now: None,
+            likely_fix: None,
+            confidence: IssueConfidence::High,
+            confidence_reason: None,
+            verify_hint: None,
+        };
+        let public_issue = serde_json::json!({
+            "id": "fixture",
+            "checkId": "fixture",
+            "category": "Security",
+            "severity": "high",
+            "title": "Fixture finding",
+            "description": "Fixture description",
+            "relativePath": "app.rs",
+            "absolutePath": "/project/app.rs",
+            "line": 7,
+            "evidence": null,
+            "whyNow": null,
+            "likelyFix": null,
+            "confidence": "high",
+            "verifyHint": null
+        });
+
+        assert_eq!(serde_json::to_value(issue).unwrap(), public_issue);
+    }
+
+    #[test]
     fn cancelled_display_matches_frontend_contract() {
         let rendered = CodeScanError::Cancelled.to_string();
         assert_eq!(

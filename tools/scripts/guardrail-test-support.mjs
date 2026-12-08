@@ -9,23 +9,19 @@ import { OVERLAY_DELETED, overlayIo } from "./lib/repo-overlay-io.mjs";
 import { orderedBefore } from "./lib/guardrail-text-utils.mjs";
 import { agentGuidanceFailures } from "./lib/guardrail-agent-guidance-rules.mjs";
 import { cliSurfaceFailures } from "./lib/guardrail-cli-surface-rules.mjs";
-import { codeScanSecurityFailures } from "./lib/guardrail-code-scan-security-rules.mjs";
 import { codeOwnerSafetyFailures } from "./lib/guardrail-codeowners-rules.mjs";
 import { documentationSafetyFailures } from "./lib/guardrail-doc-rules.mjs";
 import { emDashFailures } from "./lib/guardrail-em-dash-rules.mjs";
 import { emptyTestBodyFailures } from "./lib/guardrail-empty-test-body-rules.mjs";
 import { standinTestFailures } from "./lib/guardrail-standin-test-rules.mjs";
 import { publicationRecordFailures } from "./lib/guardrail-publication-record-rules.mjs";
-import { privateStorageSafetyFailures } from "./lib/guardrail-private-storage-rules.mjs";
 import { releaseArtifactSafetyFailures } from "./lib/guardrail-release-rules.mjs";
 import { displayImplLogReentrancyFailures } from "./lib/guardrail-rust-display-log-rules.mjs";
 import { rustLineBudgetFailures } from "./lib/guardrail-rust-loc-rules.mjs";
 import { rustRatchetFailures } from "./lib/guardrail-rust-ratchets.mjs";
 import { rustUnwrapBudgetFailures } from "./lib/guardrail-rust-rules.mjs";
 import { rustlsCryptoProviderFailures } from "./lib/guardrail-rustls-provider-rules.mjs";
-import { desktopScannerBodySafetyFailures } from "./lib/guardrail-open-scanner-body-rules.mjs";
 import { supplyChainSafetyFailures } from "./lib/guardrail-supply-chain-rules.mjs";
-import { nativeUpdateInventoryFailures } from "./lib/guardrail-update-rules.mjs";
 import { versionSyncFailures } from "./lib/guardrail-version-sync-rules.mjs";
 import {
   ciCostSafetyFailures,
@@ -148,16 +144,12 @@ const RULE_ARGUMENTS = new Map([
   [ciCostSafetyFailures, (io) => [io.read, io.listFiles, { exported: exportedTree }]],
   [cliSurfaceFailures, (io) => [io.read, io.exists, io.listFiles]],
   [codeOwnerSafetyFailures, (io) => [io.read]],
-  [codeScanSecurityFailures, (io) => [io.read]],
-  [desktopScannerBodySafetyFailures, (io) => [io.read]],
-  [nativeUpdateInventoryFailures, (io) => [io.read]],
   [displayImplLogReentrancyFailures, (io) => [io.read, io.listFiles]],
   [documentationSafetyFailures, (io) => [io.read, io.exists, io.listFiles]],
   [emDashFailures, (io) => [io.read, io.exists, io.listFiles]],
   [emptyTestBodyFailures, (io) => [io.read, io.listFiles]],
   [standinTestFailures, (io) => [io.read, io.listFiles]],
   [publicationRecordFailures, (io) => [io.read, io.exists, io.listFiles]],
-  [privateStorageSafetyFailures, (io) => [io.read]],
   [releaseArtifactSafetyFailures, (io) => [io.read, io.exists, io.listFiles]],
   [releaseWorkflowSafetyFailures, (io) => [io.read]],
   [rustLineBudgetFailures, (io) => [io.read, io.listFiles]],
@@ -202,11 +194,8 @@ export const rules = Object.freeze({
   ciCostSafetyFailures,
   cliSurfaceFailures,
   codeOwnerSafetyFailures,
-  codeScanSecurityFailures,
   commentQualityFailures,
   deployWorkflowHardeningFailures,
-  desktopScannerBodySafetyFailures,
-  nativeUpdateInventoryFailures,
   displayImplLogReentrancyFailures,
   documentationSafetyFailures,
   emDashFailures,
@@ -215,7 +204,6 @@ export const rules = Object.freeze({
   guardrailScriptLineBudgets,
   orderedBefore,
   overlayIo,
-  privateStorageSafetyFailures,
   publicationRecordFailures,
   releaseArtifactSafetyFailures,
   releaseWorkflowSafetyFailures,

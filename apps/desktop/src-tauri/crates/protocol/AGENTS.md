@@ -62,8 +62,9 @@ key, never as source text or paths.
   Adding a file means adding it there. The same rule keeps `include!` paths literal and inside the
   crate, bans engine crate dependencies, and limits the `storable` gate to the engine.
 - `src/vocab.rs` keeps the canonical `Severity` and `Category` helpers, and
-  `/apps/desktop/src-tauri/src/core/scan_types.rs` re-exports them:
-  `/tools/scripts/lib/guardrail-protocol-vocab-rules.mjs`.
+  `/apps/desktop/src-tauri/src/core/scan_types.rs` re-exports them. See
+  `severity_string_helpers_are_canonical` and `the_list_is_the_ten_categories_in_order` in
+  `src/vocab.rs`.
 - Category labels are titles in Title Case, such as "AI Visibility" and "Privacy and Policies":
   `category_labels_are_title_cased` in `src/vocab.rs`.
 - `CheckResult` carries `IssueConfidence` with a serde default:
@@ -75,8 +76,11 @@ key, never as source text or paths.
 - `ProjectFingerprintKey` is never serializable and never prints its bytes, and the sync payload
   keeps `SCHEMA_VERSION` and bans finding content and source location fields:
   `/tools/scripts/lib/guardrail-sync-payload-rules.mjs`.
-- `src/route.rs` keeps `CANONICALIZER_VERSION`; a rule change is a new version:
-  `/tools/scripts/lib/guardrail-scan-scope-rules.mjs`.
+- `src/release.rs` references `src/route.rs`'s `CANONICALIZER_VERSION` at compile time.
+  A rule change uses a new version. See `the_canonicalizer_version_is_pinned` in
+  `src/route/tests.rs`.
+- Page body case folding preserves UTF-8 byte offsets. See
+  `body_lower_preserves_offsets_after_non_ascii_text` in `src/page.rs`.
 - `src/storable.rs` applies Connect's credential-path classification to the parsed path alongside
   the other storage checks. `../../tests/fixtures/sync/route-cases.json` pins both decisions.
 - Text is redacted whole before it is truncated, sliced, or windowed, and scan evidence uses

@@ -113,8 +113,9 @@ Use the existing authority instead of copying logic:
 - backend timeouts and tuning: `apps/desktop/src-tauri/src/constants.rs`;
 - severity and category vocabulary: `apps/desktop/src-tauri/crates/protocol/src/vocab.rs`.
 
-Guardrails reject common copies, including ad-hoc HTTP clients and inline duration literals,
-and pin the canonical severity and category helpers. Split code before raising a line budget. A
+Guardrails reject common copies, including ad-hoc HTTP clients and inline duration literals.
+Rust tests in `apps/desktop/src-tauri/crates/protocol/src/vocab.rs` pin the canonical severity
+and category vocabulary. Split code before raising a line budget. A
 legitimate budget increase requires a `[budget-raised: <reason> (#123)]` line in the commit
 message that names a tracked issue or pull request; `tools/scripts/check-budget-ratchet.mjs`
 enforces it.

@@ -112,18 +112,50 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn record_to_creates_an_owner_only_log() {
-        use std::os::unix::fs::PermissionsExt;
+    fn private_files_and_directories_are_owner_only() {
+        use crate::cli::credential_store::{
+            CredentialStore, OriginSource, StoreLocation, StoredToken,
+        };
+        use std::fs;
+        use std::os::unix::fs::{symlink, PermissionsExt};
 
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let path = tmp.path().join("audit.log");
-        record_to(&path, "x", serde_json::json!({}), "ok");
+        let tmp = tempfile::tempdir().unwrap();
+        let credentials = tmp.path().join("credentials").join("credentials.json");
+        let log = tmp.path().join("audit").join(AUDIT_LOG_FILENAME);
+        let store = CredentialStore::for_test(
+            "https://connect.example",
+            OriginSource::Command,
+            None,
+            Some(credentials.clone()),
+        );
+        let token = StoredToken {
+            token_id: "fixture-id".into(),
+            token: zeroize::Zeroizing::new("fixture-token".into()),
+        };
 
-        let mode = std::fs::metadata(path)
-            .expect("audit metadata")
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(
+            store.save(&token, &|_| {}).unwrap(),
+            StoreLocation::File(credentials.clone())
+        );
+        record_to(&log, "test.op", serde_json::json!({}), "ok");
+
+        for path in [&credentials, &log] {
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(path), 0o600, "{}", path.display());
+            assert_eq!(mode(path.parent().unwrap()), 0o700, "{}", path.display());
+            fs::remove_file(path).unwrap();
+            let target = path.with_extension("target");
+            fs::write(&target, b"{}").unwrap();
+            symlink(&target, path).unwrap();
+        }
+
+        assert!(store.save(&token, &|_| {}).is_err());
+        record_to(&log, "test.op", serde_json::json!({}), "ok");
+        for path in [&credentials, &log] {
+            let target = path.with_extension("target");
+            assert_eq!(fs::read_link(path).unwrap(), target);
+            assert_eq!(fs::read(target).unwrap(), b"{}");
+        }
     }
 
     #[cfg(unix)]

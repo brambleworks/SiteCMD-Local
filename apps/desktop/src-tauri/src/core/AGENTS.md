@@ -66,13 +66,20 @@ access, and the Web Scan vocabulary.
 - Host reads go through the shared bounded readers, fact imports follow an explicit allowlist,
   and autofix uses only public engine host and protocol APIs:
   `/tools/scripts/lib/guardrail-code-scan-host-boundary.mjs`.
-- File collection keeps directory-entry, total-byte, and depth budgets. SQLite inspection allows
-  files beneath the canonical project root, including files in ignored directories. Outputs omit
-  source excerpts and code lines:
-  `/tools/scripts/lib/guardrail-code-scan-security-rules.mjs`.
-- Project detection uses shared bounded reads: `/tools/scripts/lib/guardrail-project-metadata-rules.mjs`.
-- Dependency manifests and lockfiles stay under the dependency byte limit, and
-  `engine_facts/npm.rs` never calls `read_to_string`: `/tools/scripts/lib/guardrail-update-rules.mjs`.
+- File collection caps directory entries, bytes, and depth. See
+  `traversal_budget_counts_directories_and_skipped_entries` and
+  `project_listing_rejects_paths_beyond_its_depth_budget` in `project_listing_tests.rs`, and
+  `host_text_budget_is_shared_across_rounds` in `audit/session_host/tests.rs`.
+- Project detection uses scoped, bounded metadata reads. See
+  `metadata_offers_do_not_read_past_the_byte_limit` in `audit/metadata_offer_tests.rs`,
+  `package_json_refuses_linked_and_oversized_manifests` in `fix_templates/build_check.rs`,
+  and `host_detection_refuses_linked_and_oversized_vercel_configs` in `fix_templates/hosts.rs`.
+- Dependency manifests and lockfiles share a byte allowance. See
+  `npm_lockfile_offers_obey_the_dependency_byte_limit` in `engine_io_tests.rs` and
+  `listed_and_offered_dependencies_share_a_cumulative_read_budget` in
+  `../../crates/engine-host/src/wants_tests.rs`.
+- Code Scan findings omit source excerpts. See `code_issue_wire_output_omits_source_excerpts`
+  in `../../crates/protocol/src/code_scan.rs`.
 - `core` never references `crate::commands`: `/tools/scripts/lib/guardrail-core-layering-rules.mjs`.
 - No reqwest client is constructed here: `/tools/scripts/audit/forbid-adhoc-rust-patterns.sh`.
 - PostgreSQL inspection reaches only loopback hosts or local sockets, and remote targets are
@@ -81,13 +88,15 @@ access, and the Web Scan vocabulary.
   remaining audit time, whichever is shorter. `a_silent_postgres_server_times_out` in
   `database_snapshot/postgres.rs` checks that expiry closes the socket under either deadline.
 - SQLite resolves scoped paths through the opened project directory after refusing network and
-  device prefixes. Inspection opens the database and any adjacent WAL without following links,
+  device prefixes. Discovery includes ignored databases beneath the project root and refuses
+  oversized databases. Inspection opens the database and any adjacent WAL without following links,
   copies both into a private directory under one byte limit, and inspects the copy read-only.
   It checks the size and modification time of the opened database around the copy and compares
   the WAL generation before copying and after staging. It retries once when either input
   changes and skips inspection if the retry is unstable. It removes the copies when inspection
-  ends. Regression tests live in `database_targets.rs`, `database_snapshot/sqlite.rs`, and
-  `engine_io_tests.rs`.
+  ends. See `sqlite_discovery_does_not_offer_an_oversized_database` in `engine_io_tests.rs` and
+  `sqlite_inspection_refuses_a_wal_that_exceeds_the_combined_copy_budget` in
+  `database_snapshot/sqlite.rs`. Path scope tests live in `database_targets.rs`.
 - Path-kind probes resolve links through the opened project directory. The
   `path_classification_refuses_absolute_symlink_targets` test in `project_listing_tests.rs`
   pins this boundary.

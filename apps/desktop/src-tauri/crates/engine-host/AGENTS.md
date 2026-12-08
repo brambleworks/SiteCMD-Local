@@ -77,8 +77,8 @@ synthetic module with the same ABI that tests and CI use in place of the real on
   `/tools/scripts/lib/guardrail-protocol-contents-rules.mjs`.
 - Dependency manifests and lockfiles share a 256 MiB allowance per Code Scan session and a
   16 MiB cap per file. `src/wants.rs` refuses a request before I/O when its file would exceed
-  the remaining dependency allowance. `/tools/scripts/lib/guardrail-update-rules.mjs` checks
-  that the host applies both limits.
+  the remaining dependency allowance. See `a_dependency_file_over_16_mib_answers_too_large`
+  and `listed_and_offered_dependencies_share_a_cumulative_read_budget` in `src/wants_tests.rs`.
 - The stand-in answers every case in `standin/corpus.json` the way the host expects, its local
   site answers carrying results only, with no score: `tests/standin_corpus.rs`.
 

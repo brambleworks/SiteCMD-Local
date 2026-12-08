@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 import {
   GUARDRAIL_TEST_TIMEOUT_MS,
   expectGuardrailFailure,
@@ -8,67 +8,12 @@ import {
   rules,
 } from "./guardrail-test-support.mjs";
 
-const {
-  codeScanSecurityFailures,
-  nativeUpdateInventoryFailures,
-  privateStorageSafetyFailures,
-
-  releaseArtifactSafetyFailures,
-  repoGuardrailFailures,
-} = rules;
+const { releaseArtifactSafetyFailures } = rules;
 
 describe.concurrent(
   "repo guardrail coverage: security and privileged boundaries",
   { timeout: GUARDRAIL_TEST_TIMEOUT_MS },
   () => {
-    it("fails when dependency reads stop using the engine host byte limit", () => {
-      // A dependency file could exceed the shared byte budget before reaching the parser.
-      expectGuardrailFailure(
-        nativeUpdateInventoryFailures,
-        (fixtureRoot) => {
-          const path = "apps/desktop/src-tauri/crates/engine-host/src/wants.rs";
-          const source = readFixtureFile(fixtureRoot, path);
-          const changed = source.replace("let bytes = read(limit)", "let bytes = read(u64::MAX)");
-          expect(changed).not.toBe(source);
-          writeFixtureFile(fixtureRoot, path, changed);
-        },
-        "Dependency manifests and lockfiles must use the engine host dependency read limit",
-      );
-    });
-
-    it("fails when host project metadata bypasses the bounded reader", () => {
-      // Bug: A project metadata read can follow a symlink or load unbounded text.
-      expectGuardrailFailure(
-        repoGuardrailFailures,
-        (fixtureRoot) => {
-          const path = "apps/desktop/src-tauri/src/core/engine_facts/inventory.rs";
-          const source = readFixtureFile(fixtureRoot, path);
-          writeFixtureFile(
-            fixtureRoot,
-            path,
-            mustMutate(
-              source,
-              "read_project_path(directory, Path::new(name), limit)",
-              "std::fs::read(Path::new(name))",
-            ),
-          );
-        },
-        "Project detection must use shared bounded reads for repository-controlled metadata",
-      );
-    });
-
-    it("fails when dependency reads do not debit the cumulative allowance", () => {
-      expectGuardrailFailure(
-        nativeUpdateInventoryFailures,
-        (fixtureRoot) => {
-          const path = "apps/desktop/src-tauri/crates/engine-host/src/wants.rs";
-          const source = readFixtureFile(fixtureRoot, path);
-          writeFixtureFile(fixtureRoot, path, mustMutate(source, "    *remaining -= len;\n", ""));
-        },
-        "Dependency manifests and lockfiles must use the engine host dependency read limit",
-      );
-    });
-
     it("fails when an Unreleased changelog list has a blank line between entries", () => {
       // A loose list in CHANGELOG.md failed the engine's release checks once its pin moved here.
       expectGuardrailFailure(
@@ -167,68 +112,6 @@ describe.concurrent(
           );
         },
         "RELEASE_ADMIN_KEY must not return to the release pipeline (found in .github/scripts/release/advance-manifest.sh)",
-      );
-    });
-
-    it.each([
-      [
-        "let database = open_project_file(parent, name)",
-        "let database = std::fs::File::open(name)",
-      ],
-      [
-        "let wal = match open_project_file(parent, name)",
-        "let wal = match std::fs::File::open(name)",
-      ],
-      ["source.take(*remaining + 1)", "source"],
-      [
-        "copy_sqlite_file(&wal, temporary.path(), &mut remaining)",
-        "copy_wal_without_charging_budget(wal)",
-      ],
-      ["before.len() != after.len()", "false"],
-      ["before.modified()? != after.modified()?", "false"],
-      ["read_wal_generation(copy.as_file_mut())? != Some(expected)", "false"],
-      ["current_generation != copied_generation", "false"],
-    ])("fails when SQLite inspection drops %s", (original, replacement) => {
-      expectGuardrailFailure(
-        codeScanSecurityFailures,
-        (fixtureRoot) => {
-          const file = "apps/desktop/src-tauri/src/core/database_snapshot/sqlite.rs";
-          const source = readFixtureFile(fixtureRoot, file);
-          writeFixtureFile(fixtureRoot, file, mustMutate(source, original, replacement));
-        },
-        "Code Scan local SQLite inspection must stay bounded to the linked project directory and reject symlink escapes.",
-      );
-    });
-
-    it("fails when audit logging can block opening a FIFO", () => {
-      expectGuardrailFailure(
-        privateStorageSafetyFailures,
-        (fixtureRoot) => {
-          const file = "apps/desktop/src-tauri/src/audit_log.rs";
-          const source = readFixtureFile(fixtureRoot, file);
-          writeFixtureFile(
-            fixtureRoot,
-            file,
-            mustMutate(source, "libc::O_NOFOLLOW | libc::O_NONBLOCK", "libc::O_NOFOLLOW"),
-          );
-        },
-        "CLI private state must keep app-data and log directories owner-only",
-      );
-    });
-
-    it("fails when the resolver skips the URL policy check", () => {
-      expectGuardrailFailure(
-        codeScanSecurityFailures,
-        (fixtureRoot) => {
-          const file = "apps/desktop/src-tauri/src/dns_resolver.rs";
-          const resolver = readFixtureFile(fixtureRoot, file);
-          writeFixtureFile(
-            fixtureRoot,
-            file,
-            mustMutate(resolver, "validate_resolved_addrs(&host, &addrs, policy)?;", ""),
-          );
-        },
-        "Direct HTTP DNS resolution must check each answer against the shared URL policy.",
       );
     });
   },

@@ -11,7 +11,6 @@ import {
 } from "./guardrail-test-support.mjs";
 
 const {
-  codeScanSecurityFailures,
   ciCostSafetyFailures,
   cliSurfaceFailures,
 
@@ -47,21 +46,6 @@ describe.concurrent(
             writeFixtureFile(fixtureRoot, path, changed);
           },
           "Rust web/code issue payloads must carry confidence fields",
-        );
-      },
-    );
-
-    it.each(["pub enum Category", "pub const fn label", "the_list_is_the_ten_categories_in_order"])(
-      "fails when the protocol loses its canonical category contract %s",
-      (pin) => {
-        expectGuardrailFailure(
-          repoGuardrailFailures,
-          (fixtureRoot) => {
-            const file = "apps/desktop/src-tauri/crates/protocol/src/vocab.rs";
-            const source = readFixtureFile(fixtureRoot, file);
-            writeFixtureFile(fixtureRoot, file, mustMutate(source, pin, "removed"));
-          },
-          "must keep the canonical Category helper surface",
         );
       },
     );
@@ -211,23 +195,6 @@ describe.concurrent(
           writeFixtureFile(fixtureRoot, fixturePath, filler);
         },
         "apps/desktop/src-tauri/src/core/guardrail_fixture.rs has",
-      );
-    });
-
-    it("fails when Code Scan outputs add source excerpts", () => {
-      // Bug: A public Code Scan output can carry excerpts of customer code.
-      expectGuardrailFailure(
-        codeScanSecurityFailures,
-        (fixtureRoot) => {
-          const excerptPath = "apps/desktop/src-tauri/crates/protocol/src/code_scan.rs";
-          const source = readFixtureFile(fixtureRoot, excerptPath);
-          writeFixtureFile(
-            fixtureRoot,
-            excerptPath,
-            source + "\npub source_excerpt: Option<String>,\n",
-          );
-        },
-        "Code Scan outputs must omit source excerpts and code lines",
       );
     });
 
@@ -573,17 +540,6 @@ it("rejects a CI group shared by forks in the exported repository", () => {
       );
     },
     "ci.yml must isolate concurrency by event and pull request number or run ID.",
-  );
-});
-
-it("rejects a traversal budget whose counter never increments", () => {
-  expectGuardrailFailure(
-    codeScanSecurityFailures,
-    (overlay) => {
-      const file = "apps/desktop/src-tauri/src/core/project_listing.rs";
-      overlay.set(file, mustMutate(realRead(file), "self.visited_entries += 1;", ""));
-    },
-    "Code Scan filesystem collection must keep directory-entry",
   );
 });
 

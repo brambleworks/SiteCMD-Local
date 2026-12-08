@@ -6,7 +6,7 @@ use tokio::net::TcpListener;
 
 use super::*;
 use crate::cli::lane_test_support::{
-    assert_local_fetch_deadline, assert_local_scan_needs_no_sign_in, reply,
+    accept_request, assert_local_fetch_deadline, assert_local_scan_needs_no_sign_in, reply,
 };
 
 #[test]
@@ -63,6 +63,36 @@ fn deadline() -> Deadline {
         started: Instant::now(),
         timeout: HTTP_CLIENT_TIMEOUT,
     }
+}
+
+#[tokio::test]
+async fn local_fetch_rejects_an_oversized_response_body() {
+    use tokio::io::AsyncWriteExt;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let target = Url::parse(&format!("http://{address}/")).unwrap();
+    let (_, result) = tokio::join!(
+        async {
+            let (mut stream, _) = accept_request(&listener).await;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                MAX_BODY_SIZE + 1
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        },
+        fetch_local(
+            target,
+            vec![address],
+            deadline(),
+            ScanPurpose::OneShot,
+            async |_| unreachable!("the reply has no redirect"),
+        )
+    );
+    assert!(matches!(
+        result,
+        Err(Error::Fetch(message)) if message.contains("response body exceeded")
+    ));
 }
 
 #[tokio::test]

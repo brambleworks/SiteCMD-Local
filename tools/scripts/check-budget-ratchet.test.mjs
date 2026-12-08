@@ -125,7 +125,7 @@ describe("check-budget-ratchet", () => {
   });
 
   it("does not treat quoted source assertions as budget declarations", () => {
-    const rulePath = "tools/scripts/lib/guardrail-code-scan-security-rules.mjs";
+    const rulePath = "tools/scripts/lib/guardrail-script-budgets.mjs";
     write(
       repo,
       rulePath,

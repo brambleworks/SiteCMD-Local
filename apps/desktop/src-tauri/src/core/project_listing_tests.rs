@@ -499,3 +499,17 @@ fn traversal_budget_counts_directories_and_skipped_entries() {
         Err(ListingError::Files(1))
     ));
 }
+
+#[test]
+fn project_listing_rejects_paths_beyond_its_depth_budget() {
+    let root = tempdir().unwrap();
+    let nested = root.path().join("one").join("two");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("app.rs"), "fn main() {}").unwrap();
+
+    assert!(list_project_with_limits(root.path(), 8, 2).is_ok());
+    assert!(matches!(
+        list_project_with_limits(root.path(), 8, 1),
+        Err(ListingError::Depth(1))
+    ));
+}

@@ -54,6 +54,29 @@ fn a_metadata_offer_reads_from_the_open_root_after_rename() {
 }
 
 #[test]
+fn metadata_offers_do_not_read_past_the_byte_limit() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("guide.md"), b"123456789").unwrap();
+    symlink("guide.md", root.path().join("AGENTS.md")).unwrap();
+    let listing = list_project(root.path()).unwrap();
+    let inputs = project_inputs(&listing);
+    let offer = inputs
+        .request
+        .host
+        .files
+        .iter()
+        .find(|offer| offer.path.as_str() == "AGENTS.md")
+        .unwrap();
+    assert_eq!(offer.kind, AuditFileKind::Metadata {});
+
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
+    assert_eq!(
+        sitecmd_engine_host::wants::HostIo::read_offer(&io, offer.id, 4).unwrap(),
+        b"12345"
+    );
+}
+
+#[test]
 fn committed_metadata_links_to_private_dotenv_are_not_offered() {
     // A tracked metadata link can disguise a private dotenv as engine input.
     let root = tempfile::tempdir().unwrap();
