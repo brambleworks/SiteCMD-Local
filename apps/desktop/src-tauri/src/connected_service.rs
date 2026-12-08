@@ -134,8 +134,15 @@ pub struct GateCounts {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GateOutcome {
+    Pass,
+    Fail,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct GateVerdict {
-    pub verdict: String,
+    pub verdict: GateOutcome,
     pub threshold: String,
     pub counts: GateCounts,
     #[serde(default)]
@@ -145,11 +152,9 @@ pub struct GateVerdict {
 }
 
 impl GateVerdict {
-    /// Whether the merge should be blocked. Read from the service's own word
-    /// rather than recomputed from the counts: two implementations of one
-    /// verdict is two chances to disagree about whether a build passes.
+    /// Whether the service's verdict blocks the merge.
     pub fn failed(&self) -> bool {
-        self.verdict == "fail"
+        self.verdict == GateOutcome::Fail
     }
 }
 

@@ -19,7 +19,7 @@ use crate::core::audit::connected_audit_at;
 use crate::core::code_provenance::CodeCheckoutProvenance;
 use crate::core::normalized_scan::code_coverage;
 
-use super::{settle, ConnectStop};
+use super::{hosted::report::clean, settle, ConnectStop};
 
 pub(crate) fn read_connection_export(path: &std::path::Path) -> Result<String, String> {
     crate::app_identity::validate_private_file_target(path)
@@ -227,31 +227,44 @@ pub(super) fn build_candidate_snapshot(
     )
 }
 
-/// CI-native output: counts, the threshold that produced the verdict, and the
-/// identities. No evidence, because the service sent none and the gate is not
-/// a way to read a site's findings from a runner.
+fn clean_gate_text(text: &str) -> String {
+    let mut text = clean(text);
+    let mut previous_was_backtick = false;
+    text.retain(|ch| {
+        let is_backtick = ch == '`';
+        let keep = !is_backtick || !previous_was_backtick;
+        previous_was_backtick = is_backtick;
+        keep
+    });
+    text
+}
+
+/// Format the verdict, counts, threshold, and finding identities for CI.
 fn render_verdict(verdict: &crate::connected_service::GateVerdict) -> String {
     let mut lines = vec![format!(
         "{}: {} new finding(s), {} at or above {}, {} warned",
         if verdict.failed() { "FAIL" } else { "PASS" },
         verdict.counts.new,
         verdict.counts.failing,
-        verdict.threshold,
+        clean_gate_text(&verdict.threshold),
         verdict.counts.warned,
     )];
     for finding in &verdict.new_findings {
         let suffix = finding
             .warned_because
             .as_deref()
-            .map(|reason| format!(" (warned: {reason})"))
+            .map(|reason| format!(" (warned: {})", clean_gate_text(reason)))
             .unwrap_or_default();
         lines.push(format!(
             "  {} {} {}{}",
-            finding.severity, finding.check, finding.identity, suffix
+            clean_gate_text(&finding.severity),
+            clean_gate_text(&finding.check),
+            clean_gate_text(&finding.identity),
+            suffix
         ));
     }
     for warning in &verdict.warnings {
-        lines.push(format!("  note: {warning}"));
+        lines.push(format!("  note: {}", clean_gate_text(warning)));
     }
     lines.join("\n")
 }
@@ -354,6 +367,64 @@ mod tests {
                 Some(format!("verdict={verdict}\nnew={new}\n").as_str())
             );
         }
+    }
+
+    #[tokio::test]
+    async fn gate_refuses_an_unknown_verdict() {
+        let (_repo, root, _head) = clean_checkout();
+        let workspace = tempfile::tempdir().unwrap();
+        let args = gate_args(workspace.path(), "SITECMD_TEST_GATE_UNKNOWN_VERDICT", root);
+        let outputs = args.outputs.clone().unwrap();
+        let (origin, _captured) =
+            respond_in_sequence(vec![(gate_verdict("error", 0), "200 OK")]).await;
+
+        let result = run_gate_with(args, through(&origin)).await;
+
+        // The CLI exits 2 when the runtime returns an error.
+        let exit = result.as_ref().map_or(2, |(code, _)| *code);
+        assert_eq!((exit, outputs.exists()), (2, false), "{result:?}");
+        assert!(result
+            .unwrap_err()
+            .starts_with("connected service malformed_response:"));
+    }
+
+    #[tokio::test]
+    async fn gate_summary_strips_control_characters_from_server_text() {
+        let (_repo, root, _head) = clean_checkout();
+        let workspace = tempfile::tempdir().unwrap();
+        let args = gate_args(workspace.path(), "SITECMD_TEST_GATE_SUMMARY", root);
+        let response = serde_json::json!({
+            "verdict": "pass",
+            "threshold": "hi\rgh``",
+            "counts": { "new": 1, "failing": 0, "warned": 1 },
+            "new_findings": [{
+                "severity": "lo\tw",
+                "check": "check```\r\nid",
+                "identity": "id\u{7}entity",
+                "warned_because": "uncer\ntain``",
+            }],
+            "warnings": ["ok\n::error file=x::spoof"],
+        });
+        let (origin, _captured) = respond_in_sequence(vec![(response.to_string(), "200 OK")]).await;
+
+        let (exit, summary) = run_gate_with(args, through(&origin)).await.unwrap();
+
+        assert_eq!(exit, 0);
+        let has_workflow_command = summary.lines().any(|line| line.starts_with("::"));
+        let has_code_fence = summary.contains("```");
+        assert_eq!(
+            (has_workflow_command, has_code_fence),
+            (false, false),
+            "{summary}"
+        );
+        assert_eq!(
+            summary,
+            concat!(
+                "PASS: 1 new finding(s), 0 at or above high`, 1 warned\n",
+                "  low check`id identity (warned: uncertain`)\n",
+                "  note: ok::error file=x::spoof"
+            )
+        );
     }
 
     #[tokio::test]

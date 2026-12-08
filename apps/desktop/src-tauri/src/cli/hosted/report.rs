@@ -329,7 +329,7 @@ fn print_issues(issues: &[&Finding]) {
     }
 }
 
-pub(in crate::cli) fn clean(input: &str) -> String {
+pub(crate) fn clean(input: &str) -> String {
     input.chars().filter(|ch| !ch.is_control()).collect()
 }
 
