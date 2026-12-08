@@ -60,7 +60,9 @@ environment secrets. Encode the `.p12` and `.p8` files as base64 on one line.
 **Verify Apple notarization credentials** runs `xcrun notarytool history` with
 the team API key. The signing script then imports the Developer ID identity
 into a temporary keychain, signs the downloaded `sitecmd` with hardened runtime
-and a secure timestamp, and checks its team ID.
+and a secure timestamp, and checks its team ID. The signature carries no
+entitlements. The hardened runtime kills a process that runs code from unsigned
+memory, so on macOS the engine module runs on Wasmtime's Pulley interpreter.
 
 The script submits a ZIP containing that signed binary to Apple with
 `xcrun notarytool submit --wait`. Once Apple returns `Accepted`, the job

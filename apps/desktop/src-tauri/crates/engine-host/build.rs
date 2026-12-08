@@ -20,7 +20,13 @@ fn main() {
         "cargo:rustc-env=SITECMD_ENGINE_BUILD_SHA256={}",
         input.sha256.as_deref().unwrap_or_default()
     );
-    let target = env::var("TARGET").expect("Cargo sets TARGET");
+    // macOS's hardened runtime kills a process that runs code from unsigned memory,
+    // so there the module is precompiled for Wasmtime's Pulley interpreter.
+    let target = if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        "pulley64".to_owned()
+    } else {
+        env::var("TARGET").expect("Cargo sets TARGET")
+    };
     println!("cargo:rustc-env=SITECMD_ENGINE_BUILD_TARGET={target}");
     let compiler = wasmtime::Engine::new(&engine_config(Some(&target)))
         .expect("Initialize the engine compiler");

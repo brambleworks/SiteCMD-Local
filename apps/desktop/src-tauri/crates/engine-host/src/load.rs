@@ -24,6 +24,12 @@ const EPOCH_INTERVAL: Duration = Duration::from_millis(25);
 static EMBEDDED: OnceLock<Result<Engine, EngineError>> = OnceLock::new();
 const EMBEDDED_SHA256: &str = env!("SITECMD_ENGINE_BUILD_SHA256");
 const COMPILED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/local-engine.cwasm"));
+/// Pulley on macOS, matching the build's precompiled module; the host elsewhere.
+pub(crate) const ENGINE_TARGET: Option<&str> = if cfg!(target_os = "macos") {
+    Some(env!("SITECMD_ENGINE_BUILD_TARGET"))
+} else {
+    None
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineError {
@@ -98,7 +104,7 @@ pub fn load() -> Result<Engine, EngineError> {
 }
 
 fn load_precompiled(bytes: &[u8]) -> Result<Engine, EngineError> {
-    let config = engine_config(None);
+    let config = engine_config(ENGINE_TARGET);
     #[cfg(any(test, feature = "compile"))]
     let config = {
         let mut config = config;
@@ -133,7 +139,7 @@ fn verify_digest(bytes: &[u8], expected_sha256: Option<[u8; 32]>) -> Result<(), 
 #[cfg(any(test, feature = "compile"))]
 pub fn load_bytes(bytes: &[u8], expected_sha256: Option<[u8; 32]>) -> Result<Engine, EngineError> {
     verify_digest(bytes, expected_sha256)?;
-    let runtime = WasmtimeEngine::new(&engine_config(None))
+    let runtime = WasmtimeEngine::new(&engine_config(ENGINE_TARGET))
         .map_err(|_| EngineError::malformed("could not initialize the runtime"))?;
     let module = Module::from_binary(&runtime, bytes)
         .map_err(|_| EngineError::malformed("could not compile the WebAssembly module"))?;
@@ -245,6 +251,16 @@ mod tests {
     }
 
     #[test]
+    fn the_embedded_module_runs_on_pulley_only_on_macos() {
+        // Bug: signed macOS builds were killed running native module code from unsigned memory.
+        let engine = super::load().unwrap();
+        assert_eq!(
+            engine.module.engine().is_pulley(),
+            cfg!(target_os = "macos")
+        );
+    }
+
+    #[test]
     fn the_embedded_module_runs_an_audit_without_compiling() {
         // Bug: Loading the embedded module can require a compiler to run an audit.
         use sitecmd_protocol::engine_abi::{
@@ -290,7 +306,7 @@ mod tests {
     #[test]
     fn a_compiled_module_for_another_configuration_is_refused() {
         // Bug: A compiled module can be loaded with incompatible interruption settings.
-        let mut config = crate::build_support::engine_config(None);
+        let mut config = crate::build_support::engine_config(super::ENGINE_TARGET);
         config.epoch_interruption(false);
         let compiler = super::WasmtimeEngine::new(&config).unwrap();
         let compiled = compiler

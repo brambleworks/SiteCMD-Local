@@ -29,7 +29,9 @@ The module returns findings to the host, which formats the report.
 
 ## 2. Inspect the shipped module
 
-The CLI runs the precompiled `local-engine.cwasm`. The
+The CLI runs the precompiled `local-engine.cwasm`. On macOS it is
+precompiled for Wasmtime's Pulley interpreter, so the CLI runs it without
+executable memory. The
 [loader](../../apps/desktop/src-tauri/crates/engine-host/src/load.rs) checks
 the embedded original `.wasm` against the pin, deserializes the precompiled
 module, and checks imports on the deserialized module.

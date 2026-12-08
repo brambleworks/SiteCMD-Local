@@ -6,7 +6,7 @@ const OPEN_CRATES = new Set([
   "sitecmd-runtime",
   "sitecmd-cli",
 ]);
-const NORMAL_FEATURES = new Set(["runtime", "std"]);
+const NORMAL_FEATURES = new Set(["pulley", "runtime", "std"]);
 const NORMAL_RESOLVED_FEATURES = new Set([
   ...NORMAL_FEATURES,
   "once_cell",
@@ -99,6 +99,11 @@ export function engineHostFailures(metadata, normalFeatures) {
   }
   for (const feature of normalFeatures) {
     if (!NORMAL_RESOLVED_FEATURES.has(feature)) failures.add(featureFailure(feature));
+  }
+  if (!normalFeatures.includes("pulley")) {
+    failures.add(
+      `${HOST} must enable the Wasmtime feature pulley, which runs the module on macOS.`,
+    );
   }
   return [...failures];
 }
