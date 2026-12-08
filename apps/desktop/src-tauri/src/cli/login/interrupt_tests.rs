@@ -64,7 +64,7 @@ async fn login_interrupt_before_save_finishes_retires_the_minted_token() {
                 (String::new(), "204 No Content"),
             ]
         };
-        let double = ConnectDouble::serve(responses, None, &["old-bearer"]).await;
+        let mut double = ConnectDouble::serve(responses, None, &["old-bearer"]).await;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CredentialStore::for_test(
             &double.origin,
@@ -91,7 +91,7 @@ async fn login_interrupt_before_save_finishes_retires_the_minted_token() {
         .await
         .unwrap_err();
         assert_eq!(failure_exit_code(&error), 130);
-        let requests = double.captured.await.unwrap();
+        let requests = double.stop().await;
         assert!(
             requests[2].contains("Bearer sitecmd_pat_FIXTURE"),
             "interrupted save did not retire N"
@@ -114,7 +114,7 @@ async fn login_interrupt_before_save_finishes_retires_the_minted_token() {
 
 #[tokio::test]
 async fn login_interrupt_cleanup_keeps_a_concurrently_saved_bearer() {
-    let double = ConnectDouble::serve(
+    let mut double = ConnectDouble::serve(
         vec![
             fixture("issued"),
             fixture("login"),
@@ -153,7 +153,7 @@ async fn login_interrupt_cleanup_keeps_a_concurrently_saved_bearer() {
     assert_eq!(failure_exit_code(&error), 130);
     let bearer = store.read_stored().unwrap().map(|token| token.token);
     assert_eq!(bearer.as_deref().map(String::as_str), Some("new-bearer"));
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert_eq!(requests.len(), 3);
     assert!(requests[2].contains("Bearer sitecmd_pat_FIXTURE"));
     assert_eq!(*double.live.lock().unwrap(), ["new-bearer".into()].into());
@@ -170,7 +170,7 @@ async fn login_interrupt_after_save_finishes_old_revoke_and_warns_on_failure() {
         } else {
             (String::new(), "204 No Content")
         };
-        let double = ConnectDouble::serve_with_delete_hook(
+        let mut double = ConnectDouble::serve_with_delete_hook(
             vec![fixture("issued"), fixture("login"), response],
             Arc::new(move || event.trigger()),
         )
@@ -212,7 +212,7 @@ async fn login_interrupt_after_save_finishes_old_revoke_and_warns_on_failure() {
             store.read_stored().unwrap().unwrap().token.as_str() == "sitecmd_pat_FIXTURE",
             "post-save interruption removed the committed token"
         );
-        let requests = double.captured.await.unwrap();
+        let requests = double.stop().await;
         assert_eq!(requests.len(), 3);
         assert!(
             requests[2].contains("Bearer old-bearer"),
@@ -264,7 +264,7 @@ async fn login_interrupt_revokes_while_a_blocking_save_is_unresolved() {
     // Bug: Ctrl-C can leave N live for as long as a keychain prompt remains blocked.
     let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     let complete = release.clone();
-    let double = ConnectDouble::serve_with_delete_hook(
+    let mut double = ConnectDouble::serve_with_delete_hook(
         vec![
             fixture("issued"),
             fixture("login"),
@@ -298,7 +298,7 @@ async fn login_interrupt_revokes_while_a_blocking_save_is_unresolved() {
         observed.load(std::sync::atomic::Ordering::SeqCst),
         "cleanup waited for the blocked save to finish"
     );
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert_eq!(requests.len(), 3);
     assert!(
         requests[2].contains("Bearer sitecmd_pat_FIXTURE"),

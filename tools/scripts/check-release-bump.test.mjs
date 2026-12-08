@@ -53,6 +53,7 @@ describe("against real git state", { timeout: 30_000 }, () => {
   });
 
   it("refuses a patch when a private release signal fires after the last tag", () => {
+    // Bug: A patch release can ignore a private signal from the range since the last tag.
     const { dir, git } = makeRepo();
     write(dir, "README.md", "seed\n");
     git("add", "-A");

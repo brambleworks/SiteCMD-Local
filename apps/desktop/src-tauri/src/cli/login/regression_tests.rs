@@ -18,7 +18,7 @@ async fn login_logout_environment_is_never_revoked_for_command_or_build_sources(
     }
     for source in [OriginSource::Command, OriginSource::Build] {
         for seeded in [false, true] {
-            let double =
+            let mut double =
                 ConnectDouble::serve(vec![(String::new(), "204 No Content"); 3], None, &[]).await;
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("credentials.json");
@@ -35,7 +35,7 @@ async fn login_logout_environment_is_never_revoked_for_command_or_build_sources(
             let output = logout_with(&double.origin, &store, &mut stderr)
                 .await
                 .unwrap();
-            let requests = double.captured.await.unwrap();
+            let requests = double.stop().await;
             assert_eq!(requests.len(), usize::from(seeded));
             assert!(
                 requests
@@ -72,7 +72,7 @@ async fn login_logout_environment_is_never_revoked_for_command_or_build_sources(
 #[tokio::test]
 async fn login_keychain_commit_survives_file_cleanup_failure() {
     // Bug: a committed keychain save can be mistaken for failure, revoking N and forgetting K1.
-    let double = ConnectDouble::serve(
+    let mut double = ConnectDouble::serve(
         vec![
             fixture("issued"),
             fixture("login"),
@@ -91,7 +91,7 @@ async fn login_keychain_commit_survives_file_cleanup_failure() {
         .store(true, std::sync::atomic::Ordering::SeqCst);
     let mut stderr = Vec::new();
     let output = login_with(&double.origin, &store, &mut stderr, |_| Box::pin(async {})).await;
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert!(output.is_ok(), "keychain commit was reported as failure");
     assert_eq!(requests.len(), 4);
     assert!(
@@ -122,7 +122,7 @@ async fn login_keychain_commit_survives_file_cleanup_failure() {
 async fn login_fallback_retires_keychain_entry_and_newest_file_wins_when_delete_fails() {
     // Bug: an inaccessible keychain write can leave a revoked keychain bearer shadowing the live file token.
     for failed_delete in [false, true] {
-        let double = ConnectDouble::serve(
+        let mut double = ConnectDouble::serve(
             vec![
                 fixture("issued"),
                 fixture("login"),
@@ -150,7 +150,7 @@ async fn login_fallback_retires_keychain_entry_and_newest_file_wins_when_delete_
         .await
         .unwrap();
         assert!(output.contains(path.to_str().unwrap()));
-        let requests = double.captured.await.unwrap();
+        let requests = double.stop().await;
         assert_eq!(requests.len(), 4);
         for bearer in ["old-bearer", "file-bearer"] {
             assert!(
@@ -184,7 +184,7 @@ async fn login_keychain_copy_and_pair_revocations_are_printed() {
     let mut body: serde_json::Value = serde_json::from_str(&named.0).unwrap();
     body["account_name"] = "Example account".into();
     named.0 = body.to_string();
-    let double = ConnectDouble::serve(
+    let mut double = ConnectDouble::serve(
         vec![
             fixture("issued"),
             named,
@@ -206,7 +206,7 @@ async fn login_keychain_copy_and_pair_revocations_are_printed() {
         output,
         "Signed in to Example account. The token is saved in your system's keychain."
     );
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert_eq!(requests.len(), 4);
     for bearer in ["old-bearer", "file-bearer"] {
         assert!(
@@ -222,7 +222,7 @@ async fn login_keychain_copy_and_pair_revocations_are_printed() {
 #[tokio::test]
 async fn login_logout_names_every_store_that_held_a_token() {
     // Bug: logout can claim cleanup from only one of the stores that held a bearer.
-    let double = ConnectDouble::serve(
+    let mut double = ConnectDouble::serve(
         vec![(String::new(), "204 No Content"); 2],
         None,
         &["old-bearer", "file-bearer"],
@@ -241,7 +241,7 @@ async fn login_logout_names_every_store_that_held_a_token() {
             path.display()
         )
     );
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert_eq!(requests.len(), 2);
     for bearer in ["old-bearer", "file-bearer"] {
         assert!(
@@ -256,7 +256,7 @@ async fn login_logout_names_every_store_that_held_a_token() {
 
 #[tokio::test]
 async fn logout_retires_the_file_token_when_the_keychain_is_locked() {
-    let double = ConnectDouble::serve(
+    let mut double = ConnectDouble::serve(
         vec![(String::new(), "204 No Content")],
         None,
         &["old-bearer", "file-bearer"],
@@ -273,7 +273,7 @@ async fn logout_retires_the_file_token_when_the_keychain_is_locked() {
         !path.exists(),
         "logout left the readable file credential on disk"
     );
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert_eq!(requests.len(), 1);
     assert!(requests[0].contains("Bearer file-bearer"));
     assert_eq!(*double.live.lock().unwrap(), ["old-bearer".into()].into());
@@ -295,7 +295,7 @@ async fn logout_reports_one_retry_when_the_keychain_locks_after_revocation_start
 
     let locking = Arc::new(OnceLock::<Arc<CredentialStore>>::new());
     let lock_on_revoke = Arc::clone(&locking);
-    let double = ConnectDouble::serve_with_delete_hook(
+    let mut double = ConnectDouble::serve_with_delete_hook(
         vec![(String::new(), "204 No Content")],
         Arc::new(move || lock_on_revoke.get().unwrap().lock_keychain_on_next_access()),
     )
@@ -320,7 +320,7 @@ async fn logout_reports_one_retry_when_the_keychain_locks_after_revocation_start
         "{error}"
     );
     assert!(store.read_stored().unwrap().is_some());
-    assert_eq!(double.captured.await.unwrap().len(), 1);
+    assert_eq!(double.stop().await.len(), 1);
     assert!(double.live.lock().unwrap().is_empty());
 }
 
@@ -331,7 +331,7 @@ async fn logout_preserves_the_bearer_saved_while_revoking_an_older_one() {
     for use_keychain in [false, true] {
         let saving = Arc::new(OnceLock::<CredentialStore>::new());
         let save_on_revoke = Arc::clone(&saving);
-        let double = ConnectDouble::serve_with_delete_hook(
+        let mut double = ConnectDouble::serve_with_delete_hook(
             vec![(String::new(), "204 No Content")],
             Arc::new(move || {
                 save_on_revoke
@@ -362,7 +362,7 @@ async fn logout_preserves_the_bearer_saved_while_revoking_an_older_one() {
             Some("new-bearer"),
             "logout deleted the replacement bearer with keychain={use_keychain}"
         );
-        let requests = double.captured.await.unwrap();
+        let requests = double.stop().await;
         assert_eq!(requests.len(), 1);
         assert!(requests[0].contains("Bearer old-bearer"));
         assert_eq!(*double.live.lock().unwrap(), ["new-bearer".into()].into());
@@ -374,7 +374,7 @@ async fn logout_preserves_the_bearer_saved_while_revoking_an_older_one() {
 
 #[tokio::test]
 async fn logout_removes_the_keychain_bearer_without_a_configured_storage_directory() {
-    let double = ConnectDouble::serve(
+    let mut double = ConnectDouble::serve(
         vec![(String::new(), "204 No Content")],
         None,
         &["old-bearer"],
@@ -395,13 +395,13 @@ async fn logout_removes_the_keychain_bearer_without_a_configured_storage_directo
         "Signed out. The token is revoked and removed from your system's keychain."
     );
     assert!(store.read_stored().unwrap().is_none());
-    assert_eq!(double.captured.await.unwrap().len(), 1);
+    assert_eq!(double.stop().await.len(), 1);
     assert!(double.live.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn logout_reports_revocation_and_retry_when_the_credential_lock_fails() {
-    let double = ConnectDouble::serve(
+    let mut double = ConnectDouble::serve(
         vec![(String::new(), "204 No Content")],
         None,
         &["old-bearer"],
@@ -430,12 +430,12 @@ async fn logout_reports_revocation_and_retry_when_the_credential_lock_fails() {
         error.contains("Run sitecmd logout again to remove the local copy"),
         "{error}"
     );
-    assert_eq!(double.captured.await.unwrap().len(), 1);
+    assert_eq!(double.stop().await.len(), 1);
 }
 
 #[tokio::test]
 async fn logout_prints_one_retry_when_multiple_revoked_copies_cannot_be_removed() {
-    let double = ConnectDouble::serve(
+    let mut double = ConnectDouble::serve(
         vec![(String::new(), "204 No Content"); 2],
         None,
         &["old-bearer", "file-bearer"],
@@ -457,7 +457,7 @@ async fn logout_prints_one_retry_when_multiple_revoked_copies_cannot_be_removed(
         1,
         "{error}"
     );
-    assert_eq!(double.captured.await.unwrap().len(), 2);
+    assert_eq!(double.stop().await.len(), 2);
     assert!(double.live.lock().unwrap().is_empty());
     assert_eq!(store.read_stored_all().unwrap().len(), 2);
 }
@@ -495,16 +495,17 @@ fn login_audit_entry_is_written_before_return() {
     let (release, hold) = std::sync::mpsc::channel();
     let blocking_task = runtime.spawn_blocking(move || hold.recv().unwrap());
     let (result, log) = runtime.block_on(async {
-        let double = ConnectDouble::serve(vec![fixture("secrets-unavailable")], None, &[]).await;
+        let mut double =
+            ConnectDouble::serve(vec![fixture("secrets-unavailable")], None, &[]).await;
         let result = run_login(LoginArgs {
-            connect_origin: Some(double.origin),
+            connect_origin: Some(double.origin.clone()),
         })
         .await;
         let path = crate::app_identity::default_storage_dir()
             .unwrap()
             .join("audit.log");
         let log = std::fs::read_to_string(path);
-        assert_eq!(double.captured.await.unwrap().len(), 1);
+        assert_eq!(double.stop().await.len(), 1);
         (result, log)
     });
     release.send(()).unwrap();
@@ -552,7 +553,7 @@ async fn login_failed_save_preserves_earlier_tokens_and_reports_the_store_reason
         } else {
             (String::new(), "204 No Content")
         };
-        let double = ConnectDouble::serve(
+        let mut double = ConnectDouble::serve(
             vec![fixture("issued"), fixture("login"), response],
             None,
             &["old-bearer", "file-bearer"],
@@ -578,7 +579,7 @@ async fn login_failed_save_preserves_earlier_tokens_and_reports_the_store_reason
             concrete.read_stored_all().unwrap().len() == 2,
             "failed save changed the earlier sign-in"
         );
-        let requests = double.captured.await.unwrap();
+        let requests = double.stop().await;
         assert_eq!(requests.len(), 3);
         assert!(
             requests[2].contains("Bearer sitecmd_pat_FIXTURE"),
@@ -636,7 +637,7 @@ async fn login_dotted_origin_is_found_and_revoked_by_undotted_relogin() {
     let mut body: serde_json::Value = serde_json::from_str(&next.0).unwrap();
     body["token"] = "next-bearer".into();
     next.0 = body.to_string();
-    let double = ConnectDouble::serve(
+    let mut double = ConnectDouble::serve(
         vec![
             fixture("issued"),
             fixture("login"),
@@ -667,7 +668,7 @@ async fn login_dotted_origin_is_found_and_revoked_by_undotted_relogin() {
                 .contains("Revoked this computer's earlier SiteCMD token."));
         }
     }
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert_eq!(requests.len(), 5);
     assert!(
         requests[4].contains("Bearer sitecmd_pat_FIXTURE"),

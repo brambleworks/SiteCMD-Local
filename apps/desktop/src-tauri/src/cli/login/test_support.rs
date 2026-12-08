@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::oneshot;
 
 use crate::constants::LOOPBACK_ACCEPT_TIMEOUT;
 
@@ -12,10 +13,17 @@ pub(super) struct ConnectDouble {
     pub origin: String,
     pub live: Arc<Mutex<HashSet<String>>>,
     pub replacement_saved: Arc<AtomicBool>,
-    pub captured: tokio::task::JoinHandle<Vec<String>>,
+    stop_signal: Option<oneshot::Sender<()>>,
+    captured: tokio::task::JoinHandle<Vec<String>>,
 }
 
 impl ConnectDouble {
+    /// Stop accepting connections and collect requests after any in-flight hook finishes.
+    pub async fn stop(&mut self) -> Vec<String> {
+        let _ = self.stop_signal.take().unwrap().send(());
+        (&mut self.captured).await.unwrap()
+    }
+
     pub async fn serve(
         responses: Vec<(String, &'static str)>,
         saved_path: Option<PathBuf>,
@@ -79,11 +87,15 @@ impl ConnectDouble {
         let replacement_saved = Arc::new(AtomicBool::new(false));
         let observed_live = live.clone();
         let observed_saved = replacement_saved.clone();
+        let (stop_signal, mut stopped) = oneshot::channel();
         let captured = tokio::spawn(async move {
             let mut requests = Vec::new();
             for (body, status) in responses {
-                let accepted =
-                    tokio::time::timeout(LOOPBACK_ACCEPT_TIMEOUT, listener.accept()).await;
+                let accepted = tokio::select! {
+                    biased;
+                    _ = &mut stopped => break,
+                    accepted = tokio::time::timeout(LOOPBACK_ACCEPT_TIMEOUT, listener.accept()) => accepted,
+                };
                 let Ok(Ok((mut stream, _))) = accepted else {
                     break;
                 };
@@ -158,7 +170,24 @@ impl ConnectDouble {
             origin,
             live,
             replacement_saved,
+            stop_signal: Some(stop_signal),
             captured,
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn login_double_stops_before_the_accept_timeout_without_requests() {
+    let started = tokio::time::Instant::now();
+    let mut double =
+        ConnectDouble::serve(vec![(String::new(), "204 No Content"); 2], None, &[]).await;
+
+    let requests = double.stop().await;
+
+    assert!(requests.is_empty());
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < LOOPBACK_ACCEPT_TIMEOUT,
+        "stopping with unused response slots took {elapsed:?}"
+    );
 }

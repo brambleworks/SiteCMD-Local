@@ -53,6 +53,33 @@ fn init_with_a_url_stops_when_input_ends_before_confirmation() {
 }
 
 #[test]
+fn init_with_a_homepage_stops_when_input_ends_before_confirmation() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("package.json"),
+        r#"{"homepage":"https://homepage.example"}"#,
+    )
+    .unwrap();
+    let output = Command::new(cli_binary())
+        .arg("init")
+        .current_dir(directory.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.starts_with("Site URL [https://homepage.example]: ")
+            && stderr.contains(
+                "Input ended before the URL was confirmed. Run sitecmd init <url> --yes."
+            ),
+        "{stderr}"
+    );
+    assert!(!directory.path().join(".sitecmd").exists());
+}
+
+#[test]
 fn init_falls_back_to_the_detected_name_when_name_input_ends() {
     for (input, url, prompts) in [
         ("\n", "https://example.com", 1),

@@ -1,7 +1,8 @@
 # Runtime
 
 `sitecmd-runtime` is the CLI's library: command behavior, the Code Scan host, shared HTTP transport
-and outbound URL policy, credentials, and the client for the connected service. Its manifest is `../crates/runtime/Cargo.toml`; this folder is its source.
+and outbound URL policy, credentials, and the client for the connected service. Its manifest is
+`../crates/runtime/Cargo.toml`; this folder is its source.
 
 ## Code map
 
@@ -101,6 +102,7 @@ cargo test --locked -p sitecmd-runtime network_policy
 
 Connected-service tests run against loopback doubles in `connected_service/test_double.rs`.
 The connected-service and login doubles share `LOOPBACK_ACCEPT_TIMEOUT` in `constants.rs`.
+Login tests stop the double after the client flow returns to collect the captured requests.
 The CONNECT tests run with isolated proxy settings in serial subprocesses and cover the connected
 service, GitHub API, and GitHub Actions OIDC paths.
 

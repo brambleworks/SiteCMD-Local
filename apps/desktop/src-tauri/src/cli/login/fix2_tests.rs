@@ -104,7 +104,7 @@ async fn interrupted_save_case(commits: bool, reason: &'static str, expected: &s
             (String::new(), "204 No Content"),
         ]);
     }
-    let double = ConnectDouble::serve_with_after_delete_hook(
+    let mut double = ConnectDouble::serve_with_after_delete_hook(
         responses,
         Arc::new(move || {
             event.store(true, Ordering::SeqCst);
@@ -224,7 +224,7 @@ async fn interrupted_save_case(commits: bool, reason: &'static str, expected: &s
             "failed save changed the earlier sign-in"
         );
     }
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert_eq!(requests.len(), if commits { 5 } else { 3 });
     assert!(
         requests[2].contains("Bearer sitecmd_pat_FIXTURE"),
@@ -262,7 +262,7 @@ async fn login_interrupted_failed_save_prints_approved_recovery_after_resolution
 #[tokio::test]
 async fn login_file_commit_survives_post_persist_sync_failure() {
     // Bug: a post-persist sync failure can revoke committed N and forget the overwritten F1.
-    let double = ConnectDouble::serve(
+    let mut double = ConnectDouble::serve(
         vec![
             fixture("issued"),
             fixture("login"),
@@ -287,7 +287,7 @@ async fn login_file_commit_survives_post_persist_sync_failure() {
         result.is_ok(),
         "completed file persist was reported as a failed save"
     );
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert_eq!(requests.len(), 3);
     assert!(
         requests[2].contains("Bearer old-bearer"),

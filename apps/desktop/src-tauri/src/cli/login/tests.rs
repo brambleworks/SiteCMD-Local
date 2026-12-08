@@ -138,7 +138,7 @@ async fn login_saves_replacement_then_retires_old_token_even_when_revoke_fails()
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("credentials.json");
-        let double = super::test_support::ConnectDouble::serve(vec![fixture("issued"), fixture("login"), response], Some(path.clone()), &["old-bearer"]).await;
+        let mut double = super::test_support::ConnectDouble::serve(vec![fixture("issued"), fixture("login"), response], Some(path.clone()), &["old-bearer"]).await;
         let origin = &double.origin;
         let store = file_store(origin, &path);
         store.save(&stored("old-bearer"), &|_| {}).unwrap();
@@ -147,7 +147,7 @@ async fn login_saves_replacement_then_retires_old_token_even_when_revoke_fails()
         assert!(store.read_stored().unwrap().unwrap().token.as_str() == "sitecmd_pat_FIXTURE", "saved bearer mismatch");
         assert!(String::from_utf8(stderr).unwrap().ends_with(&format!("{notice}\n")));
         assert_private(&output);
-        let requests = double.captured.await.unwrap();
+        let requests = double.stop().await;
         assert!(double.replacement_saved.load(std::sync::atomic::Ordering::SeqCst), "earlier token was revoked before the replacement was saved");
         assert!(requests[2].starts_with("DELETE /v1/account/tokens/current "));
         assert!(requests[2].to_lowercase().contains("authorization: bearer old-bearer"), "wrong credential revoked");
@@ -179,7 +179,7 @@ impl LoginStore for RefusingStore {
 #[tokio::test]
 async fn login_failed_save_revokes_fresh_token_and_leaves_no_live_token() {
     // Bug: a failed save, including a locked keychain, can strand a freshly minted live token.
-    let double = super::test_support::ConnectDouble::serve(
+    let mut double = super::test_support::ConnectDouble::serve(
         vec![
             fixture("issued"),
             fixture("login"),
@@ -196,7 +196,7 @@ async fn login_failed_save_revokes_fresh_token_and_leaves_no_live_token() {
     .unwrap_err();
     assert_eq!(failure_exit_code(&error), 2);
     assert_private(&error);
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert!(
         double.live.lock().unwrap().is_empty(),
         "minted token remains live on the Connect double"
