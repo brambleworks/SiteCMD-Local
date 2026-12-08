@@ -100,11 +100,13 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `local_fetch_rejects_an_oversized_response_body` and
   `local_fetch_rejects_an_oversized_close_delimited_body` in `lane_tests.rs`.
 - Init refuses linked and oversized project metadata. See
-  `init_refuses_linked_and_oversized_package_metadata` in `../../crates/cli/tests/no_desktop_handoff.rs`.
+  `init_refuses_linked_and_oversized_package_metadata` in
+  `../../crates/cli/tests/no_desktop_handoff.rs`.
   The bounded-reader lint guards init's metadata reads in
   `/tools/scripts/lib/guardrail-code-scan-host-boundary.mjs`.
-- A URL passed to init skips the URL prompt. The URL and name prompts each report when input
-  ends and suggest `--yes`. See `../../crates/cli/tests/process_exit.rs`.
+- A URL passed to init becomes the URL prompt's default. End of input at the URL prompt suggests
+  `--yes`. End of input at the name prompt uses the detected name. See
+  `../../crates/cli/tests/process_exit.rs`.
 - Local checks reuse fresh caches keyed by the SHA-256 digest of the normalized requested URL,
   including scans that were redirected. Local diffs use the same digest to select a baseline.
   Text and JSON diffs compare actionable findings through the shared view in `hosted/report.rs`.
@@ -113,7 +115,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `cache_for_a_different_page_on_the_same_origin_requires_a_scan`, and
   `cache_without_a_requested_url_requires_a_scan` in `check.rs` pin the cache contract.
 - Autofix brief publication checks the audited location against the project fingerprint key:
-  `standin_brief_refuses_a_different_file_for_the_claimed_identity` in `autofix/brief_publish.rs` and
+  `standin_brief_refuses_a_different_file_for_the_claimed_identity` in
+  `autofix/brief_publish.rs` and
   `missing_export_rejects_the_brief_without_requesting_an_issue_token` in
   `autofix/publish_job_tests.rs`.
 - Autofix reports structured outcomes to Connect and keeps diagnostics in the caller's logs:

@@ -2,7 +2,7 @@
 //!
 //! Initializes a `.sitecmd/` project in the current directory.
 
-use std::io::{BufRead, Write};
+use std::io::{self, BufRead, Write};
 
 use crate::cli::{write_config, CliConfig};
 
@@ -26,7 +26,7 @@ pub fn run(args: InitArgs) -> Result<(), String> {
     let manifest = crate::core::fix_templates::build_check::package_json(&cwd);
     let url = resolve_url(&args, manifest.as_ref())?;
 
-    let name = resolve_name(&args, &cwd, manifest.as_ref())?;
+    let name = resolve_name(&args, &cwd, manifest.as_ref());
 
     let framework = detect_framework(&cwd, manifest.as_ref());
 
@@ -42,19 +42,19 @@ pub fn run(args: InitArgs) -> Result<(), String> {
 }
 
 fn resolve_url(args: &InitArgs, manifest: Option<&serde_json::Value>) -> Result<String, String> {
-    if let Some(url) = &args.url {
-        return normalize_url(url.clone());
-    }
-    let suggestion = manifest_string(manifest, "homepage");
+    let suggestion = args
+        .url
+        .clone()
+        .or_else(|| manifest_string(manifest, "homepage").map(str::to_owned));
 
     if args.yes {
         match suggestion {
-            Some(url) => return normalize_url(url.to_owned()),
+            Some(url) => return normalize_url(url),
             None => return Err("--yes specified but no URL found. Provide --url <URL> or set 'homepage' in package.json.".to_string()),
         }
     }
 
-    prompt_url(suggestion)
+    prompt_url(suggestion.as_deref())
 }
 
 fn manifest_string<'a>(manifest: Option<&'a serde_json::Value>, field: &str) -> Option<&'a str> {
@@ -74,7 +74,13 @@ fn prompt_url(suggestion: Option<&str>) -> Result<String, String> {
             .flush()
             .map_err(|e| format!("flush error: {}", e))?;
 
-        let input = read_line("No URL given. Run sitecmd init <url> --yes.")?;
+        let input = read_line().map_err(|error| match error.kind() {
+            io::ErrorKind::UnexpectedEof if suggestion.is_some() => {
+                "Input ended before the URL was confirmed. Run sitecmd init <url> --yes.".into()
+            }
+            io::ErrorKind::UnexpectedEof => "No URL given. Run sitecmd init <url> --yes.".into(),
+            _ => format!("failed to read input: {error}"),
+        })?;
 
         // Use suggestion if user pressed Enter without input
         let value = if input.is_empty() {
@@ -117,9 +123,9 @@ fn resolve_name(
     args: &InitArgs,
     cwd: &std::path::Path,
     manifest: Option<&serde_json::Value>,
-) -> Result<String, String> {
+) -> String {
     if let Some(ref name) = args.name {
-        return Ok(name.clone());
+        return name.clone();
     }
 
     // Detect from package.json `name` field or directory name
@@ -133,19 +139,17 @@ fn resolve_name(
         });
 
     if args.yes {
-        return Ok(detected);
+        return detected;
     }
 
-    prompt_name(&detected)
+    prompt_name(&detected).unwrap_or(detected)
 }
 
-fn prompt_name(suggestion: &str) -> Result<String, String> {
+fn prompt_name(suggestion: &str) -> io::Result<String> {
     eprint!("Project name [{}]: ", suggestion);
-    std::io::stdout()
-        .flush()
-        .map_err(|e| format!("flush error: {}", e))?;
+    io::stdout().flush()?;
 
-    let input = read_line("No project name given. Run sitecmd init <url> --yes.")?;
+    let input = read_line()?;
     if input.is_empty() {
         Ok(suggestion.to_string())
     } else {
@@ -232,15 +236,12 @@ fn print_summary(url: &str, name: &str, framework: Option<&str>, sitecmd_dir: &s
     println!("  sitecmd watch       Watch for changes to open issues");
 }
 
-fn read_line(end_of_input: &str) -> Result<String, String> {
-    let stdin = std::io::stdin();
+fn read_line() -> io::Result<String> {
+    let stdin = io::stdin();
     let mut line = String::new();
-    let bytes_read = stdin
-        .lock()
-        .read_line(&mut line)
-        .map_err(|e| format!("failed to read input: {}", e))?;
+    let bytes_read = stdin.lock().read_line(&mut line)?;
     if bytes_read == 0 {
-        return Err(end_of_input.into());
+        return Err(io::ErrorKind::UnexpectedEof.into());
     }
     Ok(line.trim().to_string())
 }

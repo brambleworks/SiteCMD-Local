@@ -219,17 +219,12 @@ A change to a user-facing number warrants at least a minor release.
 range since the last `v*` tag to any configured private release checks for
 changes to the module's severity and product contracts.
 
-The check is deliberately one-directional. These diffs prove a release is _at
-least_ a minor; nothing can prove the inverse, since a one-line change inside an
-analyzer can alter every user's results while touching none of these paths. So
-it is a veto on `patch`, never an automatic bump picker: it removes the
-unrecoverable mistake (shipping a behavior change as a patch, which the
-never-retag rule means you cannot walk back) and leaves "is this really only
-fixes?" to you.
-
-The emphasised words above are load-bearing. Matching every edit under `pages/`
-or any touch of an existing page would fire on nearly every release,
-and a guardrail that always fires is one you learn to ignore.
+The check is deliberately one-directional. A release signal proves a release is
+_at least_ a minor. A one-line change inside an analyzer can alter every user's
+results without triggering a signal. So it is a veto on `patch`, never an
+automatic bump picker: it removes the unrecoverable mistake (shipping a behavior
+change as a patch, which the never-retag rule means you cannot walk back) and
+leaves "is this really only fixes?" to you.
 
 If the veto is genuinely wrong, override it on the record:
 

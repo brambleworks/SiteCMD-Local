@@ -183,16 +183,11 @@ pub(super) fn regression_exit_code(introduced: usize) -> u8 {
 
 /// Criticals failing in `new` whose check_id was not failing in `old`.
 fn introduced_critical_count(old: &ScanResult, new: &ScanResult) -> usize {
-    let old_failing = failing_check_ids(old);
-    actionable(&new.issues)
-        .filter(|i| i.severity == Severity::Critical && !old_failing.contains(i.check_id.as_str()))
+    hosted::report::local_diff(new, old)
+        .introduced
+        .iter()
+        .filter(|finding| finding.severity == Severity::Critical)
         .count()
-}
-
-fn failing_check_ids(scan: &ScanResult) -> std::collections::HashSet<&str> {
-    actionable(&scan.issues)
-        .map(|i| i.check_id.as_str())
-        .collect()
 }
 
 async fn local_scan(

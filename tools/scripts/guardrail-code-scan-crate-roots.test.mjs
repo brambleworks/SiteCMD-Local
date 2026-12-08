@@ -24,6 +24,7 @@ test.each([
   ["const id = 'code_scan.rule:src/a.ts';", "must stay rule-level"],
   ["checkId.split(':')", "must not parse or pattern-match canonical Code IDs"],
 ])("rejects a path in a code check ID (%s)", (source, message) => {
+  // Bug: A connected snapshot can carry a source path in a Code Scan check ID.
   const file = "apps/desktop/src-tauri/src/connected_snapshot.rs";
   const io = overlayIo(ROOT, new Map([[file, source]]));
   expect(codeScanHostBoundaryFailures(io.read, io.listFiles).join("\n")).toContain(message);

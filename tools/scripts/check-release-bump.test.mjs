@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { git as runGit, isPatchLevel } from "./check-release-bump.mjs";
+import { git as runGit, isPatchLevel, lastReleaseTag } from "./check-release-bump.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCRIPT = path.join(ROOT, "tools/scripts/check-release-bump.mjs");
@@ -50,6 +50,48 @@ describe("against real git state", { timeout: 30_000 }, () => {
     // Bug: A missing Git revision can abort a release signal probe.
     const { dir } = makeRepo();
     expect(runGit(["rev-parse", "--verify", "HEAD"], { cwd: dir, allowFailure: true })).toBe("");
+  });
+
+  it("refuses a patch when a private release signal fires after the last tag", () => {
+    const { dir, git } = makeRepo();
+    write(dir, "README.md", "seed\n");
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "seed");
+    git("tag", "-m", "Release v1.0.0", "v1.0.0");
+
+    write(
+      dir,
+      "package.json",
+      JSON.stringify({
+        name: "release-bump-fixture",
+        private: true,
+        scripts: { "private:release-signals": "node release-signals.mjs" },
+      }),
+    );
+    write(
+      dir,
+      "release-signals.mjs",
+      `import assert from "node:assert/strict";
+assert.deepEqual(process.argv.slice(2), ["v1.0.0", "HEAD"]);
+console.log(JSON.stringify([{
+  rule: { label: "Module category changed", why: "The report changes for users" },
+  evidence: ["A check moved to another category"],
+}]));
+`,
+    );
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "add release signal");
+
+    expect(lastReleaseTag("HEAD", { cwd: dir })).toBe("v1.0.0");
+    const run = spawnSync(process.execPath, [SCRIPT, "patch"], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain('"patch" refused: v1.0.0..HEAD is at least a minor.');
+    expect(run.stderr).toContain("Module category changed (The report changes for users):");
+    expect(run.stderr).toContain("A check moved to another category");
+    expect(run.stderr).toContain("Use `pnpm release minor`, or override on the record with");
   });
 
   it("allows a patch when the obsolete migration path changes", () => {

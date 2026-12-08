@@ -123,7 +123,7 @@ async fn accept(listener: &TcpListener) -> (TcpStream, std::net::SocketAddr) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn loopback_accept_survives_a_slow_checkout_audit() {
+async fn loopback_accept_is_pending_after_ten_seconds_without_a_request() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut accepting = std::pin::pin!(accept(&listener));
     assert!(futures_util::poll!(&mut accepting).is_pending());

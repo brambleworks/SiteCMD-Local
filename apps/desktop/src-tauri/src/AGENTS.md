@@ -28,6 +28,7 @@ and outbound URL policy, credentials, and the client for the connected service. 
 - `audit_log.rs`: inline best-effort JSONL appends for sensitive operations.
 - `app_identity.rs`: the per-user storage directory and owner-only file writes.
 - `constants.rs`: timeouts, limits, and tuning values.
+- `terminal_text.rs`: shared bidirectional control detection for terminal output.
 - `time.rs`: the native clock helpers `now_utc` and `now_millis`.
 - `*_tests.rs` and `test_home.rs`: tests and home-directory fixtures.
 
@@ -99,7 +100,7 @@ cargo test --locked -p sitecmd-runtime network_policy
 ```
 
 Connected-service tests run against loopback doubles in `connected_service/test_double.rs`.
-Their accept timeout comes from the test-only `LOOPBACK_ACCEPT_TIMEOUT` in `constants.rs`.
+The connected-service and login doubles share `LOOPBACK_ACCEPT_TIMEOUT` in `constants.rs`.
 The CONNECT tests run with isolated proxy settings in serial subprocesses and cover the connected
 service, GitHub API, and GitHub Actions OIDC paths.
 

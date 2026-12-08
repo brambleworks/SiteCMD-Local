@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+/// Time allowed for a connection to reach a loopback test server.
 #[cfg(test)]
 pub(crate) const LOOPBACK_ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
 

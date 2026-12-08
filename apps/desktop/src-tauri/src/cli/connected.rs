@@ -69,9 +69,9 @@ impl CheckoutAudit {
                 notes.file_count, notes.file_reasons
             )
         } else if notes.rule_note.is_some() {
-            "Code Scan coverage incomplete: rules analysis incomplete. Run sitecmd audit --format json for details.".into()
+            "Code Scan couldn't finish analyzing the rules. Run sitecmd audit --format json for details.".into()
         } else {
-            "Code Scan coverage incomplete: connected evidence could not be encoded.".into()
+            "SiteCMD couldn't encode the evidence for Connect. Run sitecmd audit --format json to review the findings locally.".into()
         };
         writeln!(stderr, "{message}")
             .and_then(|()| stderr.flush())
@@ -367,8 +367,8 @@ mod tests {
         assert_eq!(
             messages,
             [
-                "Code Scan coverage incomplete: rules analysis incomplete. Run sitecmd audit --format json for details.\n",
-                "Code Scan coverage incomplete: connected evidence could not be encoded.\n",
+                "Code Scan couldn't finish analyzing the rules. Run sitecmd audit --format json for details.\n",
+                "SiteCMD couldn't encode the evidence for Connect. Run sitecmd audit --format json to review the findings locally.\n",
             ]
         );
     }

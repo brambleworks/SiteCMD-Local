@@ -17,6 +17,7 @@ pub mod deployment_input;
 mod dns_resolver;
 pub mod http_client;
 pub mod network_policy;
+mod terminal_text;
 pub mod time;
 
 #[cfg(feature = "test-support")]

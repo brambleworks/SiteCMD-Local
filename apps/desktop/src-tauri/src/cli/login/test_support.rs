@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use crate::constants::LOOPBACK_ACCEPT_TIMEOUT;
+
 type DeleteHook = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub(super) struct ConnectDouble {
@@ -81,8 +83,7 @@ impl ConnectDouble {
             let mut requests = Vec::new();
             for (body, status) in responses {
                 let accepted =
-                    tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
-                        .await;
+                    tokio::time::timeout(LOOPBACK_ACCEPT_TIMEOUT, listener.accept()).await;
                 let Ok(Ok((mut stream, _))) = accepted else {
                     break;
                 };

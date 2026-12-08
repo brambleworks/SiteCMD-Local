@@ -64,7 +64,9 @@ fn only_actionable_results_count_in_cli_output() {
             CheckStatus::Pass,
         ),
     ]);
-    assert_eq!(failing_check_ids(&current), [detail].into_iter().collect());
+    let diff = hosted::report::local_diff(&current, &previous);
+    assert_eq!(diff.introduced.len(), 1);
+    assert_eq!(diff.introduced[0].check_id, detail);
     assert_eq!(introduced_critical_count(&previous, &current), 1);
     let ranked = crate::cli::impact::rank_issues(&current.issues, None);
     assert_eq!(ranked.len(), 1);

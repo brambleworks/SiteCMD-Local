@@ -411,12 +411,11 @@ fn print_issues(issues: &[FindingView<'_>]) {
 
 /// Strip control characters and Unicode bidi controls from displayed server text.
 pub(in crate::cli) fn clean(input: &str) -> String {
-    use icu_properties::{props::BidiControl, CodePointSetData};
+    use crate::terminal_text::is_bidi_control;
 
-    let bidi = CodePointSetData::new::<BidiControl>();
     input
         .chars()
-        .filter(|ch| !ch.is_control() && !bidi.contains(*ch))
+        .filter(|ch| !ch.is_control() && !is_bidi_control(*ch))
         .collect()
 }
 

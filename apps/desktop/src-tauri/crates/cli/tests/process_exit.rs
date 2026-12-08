@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
 #[path = "support/cli_binary.rs"]
@@ -31,7 +31,7 @@ fn init_stops_at_end_of_input() {
 }
 
 #[test]
-fn init_with_a_url_reports_missing_project_name_input_instead_of_missing_url() {
+fn init_with_a_url_stops_when_input_ends_before_confirmation() {
     let directory = tempfile::tempdir().unwrap();
     let output = Command::new(cli_binary())
         .args(["init", "https://example.com"])
@@ -43,10 +43,65 @@ fn init_with_a_url_reports_missing_project_name_input_instead_of_missing_url() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(
-        stderr.contains("No project name given. Run sitecmd init <url> --yes."),
+        stderr.starts_with("Site URL [https://example.com]: ")
+            && stderr.contains(
+                "Input ended before the URL was confirmed. Run sitecmd init <url> --yes."
+            ),
         "{stderr}"
     );
     assert!(!directory.path().join(".sitecmd").exists());
+}
+
+#[test]
+fn init_falls_back_to_the_detected_name_when_name_input_ends() {
+    for (input, url, prompts) in [
+        ("\n", "https://example.com", 1),
+        (
+            "http://[\nhttps://replacement.example\n",
+            "https://replacement.example",
+            2,
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("package.json"),
+            r#"{"name":"detected-project"}"#,
+        )
+        .unwrap();
+        let mut child = Command::new(cli_binary())
+            .args(["init", "https://example.com"])
+            .current_dir(directory.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        assert_eq!(
+            stderr.matches("Site URL [https://example.com]: ").count(),
+            prompts,
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("Project name [detected-project]: "),
+            "{stderr}"
+        );
+        let config: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(directory.path().join(".sitecmd/config.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(config["url"], url);
+        assert_eq!(config["name"], "detected-project");
+    }
 }
 
 #[cfg(unix)]
