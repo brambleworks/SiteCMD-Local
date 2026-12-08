@@ -144,7 +144,7 @@ Options:\n  \
   --ordering-epoch <N>    Override the automatically read authority epoch\n  \
   --publish-sequence <N>  Ordinal allocated when publication succeeded\n  \
   --predecessor-deployment-id <ID>\n                          Exact deployment this publication replaced\n  \
-  --path <PATH>           Project root to audit (default: working directory)\n  \
+  --path <PATH>           Git repository root (default: current checkout's root)\n  \
   --help, -h              Show this help\n\n\
 A dry run builds the submission in memory and prints it before server-derived\n\
 ordering. A send reads the site's ordering cursor and attaches the next causal publish fact\n\
@@ -204,7 +204,7 @@ Options:\n  \
   --token-env <NAME>      Read the CI token from this environment variable\n                          (default: SITECMD_CI_TOKEN)\n  \
   --fail-on <LEVEL>       Fail on new findings at or above this severity:\n                          critical, high (default), medium, low\n  \
   --strict                Also fail on findings the service cannot rule out\n                          as a detector or corpus change\n  \
-  --path <PATH>           Project root to audit (default: working directory)\n  \
+  --path <PATH>           Git repository root (default: current checkout's root)\n  \
   --outputs <FILE>        Write verdict=pass, fail or inactive and new=<N>\n                          for a workflow to read\n  \
   --help, -h              Show this help\n\n\
 Audits the checkout, then asks the service which findings are new against the\n\

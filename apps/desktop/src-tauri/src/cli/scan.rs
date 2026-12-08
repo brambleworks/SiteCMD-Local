@@ -4,6 +4,7 @@ use crate::core::scan_types::{
     actionable, severity_counts, Category, ScanResult, ScanType, Severity,
 };
 
+use super::export::CachedScan;
 use super::hosted::{self, HostedError};
 use super::lane::{self, Lane, LOCAL_CHECKS_NOTICE};
 
@@ -58,8 +59,12 @@ async fn run_standard(target: lane::Target, args: ScanArgs) -> Result<u8, String
     let scan = local_scan(target, args.categories.clone()).await?;
 
     if args.json {
-        print_json(&scan);
-        eprintln!("{LOCAL_CHECKS_NOTICE}");
+        if args.diff {
+            print_diff_json(&scan, None)?;
+        } else {
+            print_json(&scan);
+            eprintln!("{LOCAL_CHECKS_NOTICE}");
+        }
     } else {
         print_text(&scan);
         println!("{LOCAL_CHECKS_NOTICE}");
@@ -106,26 +111,29 @@ async fn run_diff(target: lane::Target, args: ScanArgs) -> Result<u8, String> {
     let sitecmd_dir = crate::cli::find_config_dir()
         .ok_or_else(|| "No .sitecmd/ directory found. Run `sitecmd init` first or use `sitecmd scan` without --diff.".to_string())?;
 
-    let Some(old_scan) = load_diff_baseline(&sitecmd_dir)? else {
+    let Some(old_scan) = load_diff_baseline(&sitecmd_dir, &target.url)? else {
         eprintln!("{NO_EARLIER_SCAN}");
         return run_standard(target, args).await;
     };
 
     let requested_url = target.url.clone();
     let new_scan = local_scan(target, None).await?;
-    print_diff(&old_scan, &new_scan);
-    println!("{LOCAL_CHECKS_NOTICE}");
-
-    // Overwrite `.sitecmd/` files.
-    if let Err(e) = crate::cli::export::export_scan(&sitecmd_dir, &new_scan, &requested_url) {
-        eprintln!("Warning: failed to export scan results: {}", e);
+    if args.json {
+        print_diff_json(&new_scan, Some(&old_scan))?;
+    } else {
+        print_diff(&old_scan, &new_scan);
+        println!("{LOCAL_CHECKS_NOTICE}");
+        export_scan_files(&new_scan, &requested_url, false, None, Some(sitecmd_dir));
     }
 
     Ok(diff_exit_code(&old_scan, &new_scan, &args))
 }
 
-/// The local baseline, or None when the last scan was hosted.
-fn load_diff_baseline(sitecmd_dir: &std::path::Path) -> Result<Option<ScanResult>, String> {
+/// The local baseline for the requested URL.
+fn load_diff_baseline(
+    sitecmd_dir: &std::path::Path,
+    requested_url: &url::Url,
+) -> Result<Option<ScanResult>, String> {
     let contents = super::read_last_scan(sitecmd_dir)?.ok_or_else(|| {
         format!(
             "No previous scan found at {}. Run `sitecmd scan` first.",
@@ -135,12 +143,21 @@ fn load_diff_baseline(sitecmd_dir: &std::path::Path) -> Result<Option<ScanResult
     if serde_json::from_str::<hosted::report::Artifact>(&contents).is_ok() {
         return Ok(None);
     }
-    serde_json::from_str(&contents).map(Some).map_err(|e| {
+    let cached: CachedScan<ScanResult> = serde_json::from_str(&contents).map_err(|e| {
         format!(
             "Failed to parse last-scan.json: {e}. {}",
             super::fix::REFRESH_CACHE
         )
-    })
+    })?;
+    Ok(cached.into_scan_for_url(requested_url))
+}
+
+fn print_diff_json(current: &ScanResult, previous: Option<&ScanResult>) -> Result<(), String> {
+    let json = hosted::report::local_diff_json(current, previous)
+        .map_err(|error| format!("Failed to serialize scan diff: {error}"))?;
+    println!("{json}");
+    eprintln!("{LOCAL_CHECKS_NOTICE}");
+    Ok(())
 }
 
 /// Apply the severity gate before checking for new critical issues.

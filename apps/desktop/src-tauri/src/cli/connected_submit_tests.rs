@@ -488,7 +488,7 @@ fn connected_checkout_accepts_a_ci_workspace_outside_home() {
     )
     .expect("project marker");
 
-    audit_checkout(Some(&root)).expect("connected audit outside HOME");
+    audit_checkout(&root).expect("connected audit outside HOME");
 }
 
 #[test]
@@ -501,7 +501,7 @@ fn an_audited_checkout_renders_as_the_ci_submission_the_service_reads() {
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
 
-    let audit = audit_checkout(Some(&root)).expect("audit");
+    let audit = audit_checkout(&root).expect("audit");
     let snapshot = build_candidate_snapshot(&connection, &audit, Some(&head.parse().unwrap()))
         .expect("snapshot");
     assert_eq!(
@@ -538,7 +538,7 @@ fn a_gate_candidate_claims_no_relationship_to_a_deployment() {
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
 
-    let audit = audit_checkout(Some(&root)).expect("audit");
+    let audit = audit_checkout(&root).expect("audit");
     let snapshot = build_candidate_snapshot(&connection, &audit, None).expect("snapshot");
     assert_eq!(
         snapshot.code_basis.kind,
@@ -586,7 +586,7 @@ fn standin_connected_snapshots_exclude_findings_acknowledged_by_project_policy()
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
 
-    let summary = audit_checkout(Some(&root)).expect("audit");
+    let summary = audit_checkout(&root).expect("audit");
     let snapshot = build_candidate_snapshot(&connection, &summary, None).expect("snapshot");
 
     assert_eq!(summary.suppressions.ignored_findings, 1);

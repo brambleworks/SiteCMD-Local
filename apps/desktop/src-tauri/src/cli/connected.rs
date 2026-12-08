@@ -20,7 +20,7 @@ use crate::core::audit::{connected_audit_at, coverage_notes, CoverageNotes};
 use crate::core::code_provenance::CodeCheckoutProvenance;
 use crate::core::normalized_scan::code_coverage;
 
-use super::{hosted::report::clean, settle, ConnectStop};
+use super::{connect_repo, hosted::report::clean, settle, ConnectStop};
 
 pub(crate) fn read_connection_export(path: &std::path::Path) -> Result<String, String> {
     crate::app_identity::validate_private_file_target(path)
@@ -167,7 +167,8 @@ async fn gate(
         return Err(format!("{} is empty", args.token_env).into());
     }
     let connection = decrypt_site_connection(&serialized, &passphrase)?;
-    let audit = audit_checkout(args.project_path.as_deref())?;
+    let root = checkout_root(args.project_path.as_deref())?;
+    let audit = audit_checkout(&root)?;
     let snapshot = build_candidate_snapshot(&connection, &audit, None)?;
     let client = connect(token.trim())?;
     audit.write_coverage_notice(&snapshot.coverage, stderr)?;
@@ -199,14 +200,24 @@ async fn gate(
     })
 }
 
-fn checkout_root(project_path: Option<&Path>) -> Result<PathBuf, String> {
+pub(super) fn checkout_root(project_path: Option<&Path>) -> Result<PathBuf, String> {
     let path = match project_path {
         Some(path) => path.to_path_buf(),
         None => std::env::current_dir()
             .map_err(|error| format!("could not read the working directory: {error}"))?,
     };
-    path.canonicalize()
-        .map_err(|error| format!("cannot resolve project path: {error}"))
+    let directory = path
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve project path: {error}"))?;
+    let root = connect_repo::repository_root(&directory)
+        .ok_or("Run this from a checkout of the site's repository.")?;
+    if project_path.is_some() && directory != root {
+        return Err(
+            "Run this from the repository root. The site's baseline covers the whole repository."
+                .into(),
+        );
+    }
+    Ok(root)
 }
 
 pub(super) struct CheckoutAudit {
@@ -219,15 +230,14 @@ pub(super) struct CheckoutAudit {
     pub(super) suppressions: CheckoutSuppressions,
 }
 
-pub(super) fn audit_checkout(project_path: Option<&Path>) -> Result<CheckoutAudit, String> {
-    let root = checkout_root(project_path)?;
+pub(super) fn audit_checkout(root: &Path) -> Result<CheckoutAudit, String> {
     let display = root.to_string_lossy();
     let before = CodeCheckoutProvenance::capture(&display);
     let started = std::time::Instant::now();
     let now_ms = now_millis();
-    let (wire, report) = connected_audit_at(&root, now_ms).map_err(|error| error.to_string())?;
+    let (wire, report) = connected_audit_at(root, now_ms).map_err(|error| error.to_string())?;
     let engine = sitecmd_engine_host::load().map_err(|error| error.to_string())?;
-    let audit = super::audit_suppressions::apply_project_suppressions_at(&root, report, now_ms)?;
+    let audit = super::audit_suppressions::apply_project_suppressions_at(root, report, now_ms)?;
     let occurrences =
         super::connected_submit::submission_observations(&wire, &audit, engine.info())?;
     let provenance = before.confirm_unchanged(CodeCheckoutProvenance::capture(&display));
@@ -334,7 +344,8 @@ pub fn audit_checkout_snapshot(
     ),
     String,
 > {
-    let audit = audit_checkout(Some(path))?;
+    let root = checkout_root(Some(path))?;
+    let audit = audit_checkout(&root)?;
     let snapshot = build_candidate_snapshot(connection, &audit, None)?;
     let counts = CheckoutSuppressionCounts {
         ignored_findings: audit.suppressions.ignored_findings,
@@ -525,6 +536,65 @@ mod tests {
         assert_eq!(payload["snapshot"]["code_basis"]["commit_sha"], head);
         assert_eq!(payload["snapshot"]["code_basis"]["kind"], "unknown");
         assert_eq!(payload["snapshot"]["based_on_event_sequence"], 0);
+    }
+
+    #[tokio::test]
+    async fn gate_from_a_subfolder_audits_the_repository_root() {
+        const CHILD: &str = "SITECMD_TEST_GATE_SUBFOLDER_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let (_repo, root, _) = clean_checkout();
+            let subfolder = root.join("subfolder");
+            std::fs::create_dir(&subfolder).unwrap();
+            std::fs::copy(root.join("package.json"), subfolder.join("package.json")).unwrap();
+            std::fs::create_dir(root.join(".sitecmd")).unwrap();
+            std::fs::write(
+                root.join(".sitecmd/config.json"),
+                serde_json::json!({
+                    "version": 1, "url": "https://example.com", "name": "Gate fixture",
+                    "code_scan": {"suppressions": [{
+                        "match": {"path": "absent.js"},
+                        "reason": "Fixture for repository-level configuration."
+                    }]}
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    &format!("{module}::gate_from_a_subfolder_audits_the_repository_root"),
+                ])
+                .env(CHILD, "1")
+                .current_dir(subfolder)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{stdout}");
+            assert!(stdout.contains("1 passed"), "{stdout}");
+            return;
+        }
+
+        let workspace = tempfile::tempdir().unwrap();
+        let args = GateArgs {
+            project_path: None,
+            ..gate_args(
+                workspace.path(),
+                "SITECMD_TEST_GATE_SUBFOLDER",
+                std::env::current_dir().unwrap(),
+            )
+        };
+        let (origin, captured) =
+            respond_in_sequence(vec![(gate_verdict("pass", 0).to_string(), "200 OK")]).await;
+        let (status, summary) = run_gate_with(args, through(&origin), &mut std::io::sink())
+            .await
+            .unwrap();
+        assert_eq!(status, 0);
+        assert!(
+            summary.contains("1 stale or expired suppression(s)."),
+            "{summary}"
+        );
+        captured.await.unwrap();
     }
 
     #[tokio::test]

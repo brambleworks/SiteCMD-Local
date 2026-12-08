@@ -66,6 +66,33 @@ async fn submit_creates_no_local_database() {
 }
 
 #[tokio::test]
+async fn submit_refuses_a_subfolder_path() {
+    let (_repo, root, head) = clean_checkout();
+    let subfolder = root.join("subfolder");
+    std::fs::create_dir(&subfolder).unwrap();
+    std::fs::copy(root.join("package.json"), subfolder.join("package.json")).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let args = live_submit_args(
+        workspace.path(),
+        "SITECMD_TEST_SUBMIT_SUBFOLDER",
+        Some(subfolder),
+        &head,
+    );
+    let result = run_submit(SubmitArgs {
+        dry_run: true,
+        ..args
+    })
+    .await;
+    assert_eq!(
+        result.map(|_| "submitted a subtree".to_string()),
+        Err(
+            "Run this from the repository root. The site's baseline covers the whole repository."
+                .into()
+        )
+    );
+}
+
+#[tokio::test]
 async fn connect_audit_creates_no_database() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;

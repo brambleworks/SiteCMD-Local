@@ -83,7 +83,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd connected --help",
     args: ["connected", "--help"],
-    sha256: "4509d3f21adea317ad47938a9724a6b0fb0ef27e033f0d4df9ce8b992b9efe0c",
+    sha256: "db6a32d18ed340c93165fb7062f781f70c293f3387123119c0242f184c23469c",
   },
   {
     label: "sitecmd deploy --help",
@@ -93,7 +93,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd gate --help",
     args: ["gate", "--help"],
-    sha256: "6ea79775c876f340b22f59a5266e67a5352c74eda9d612ca3361582a0394d9ae",
+    sha256: "28e90d23a3ee2eb52358c8b9ea6b467d4901780f43048fcf360af6aef5d1d4a1",
   },
 ];
 

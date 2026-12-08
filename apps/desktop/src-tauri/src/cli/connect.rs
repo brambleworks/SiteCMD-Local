@@ -114,7 +114,7 @@ async fn connect_with(
         fingerprint_key: *key,
     });
     notice(stderr, "Auditing this checkout.")?;
-    let audit = audit_checkout(Some(&root))?;
+    let audit = audit_checkout(&root)?;
     let request = match (
         origin.as_str().try_into(),
         repository.as_str().try_into(),

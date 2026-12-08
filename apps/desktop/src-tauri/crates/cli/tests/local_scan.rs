@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 #[path = "support/local_page.rs"]
 mod local_page;
-use local_page::{with_local_page, write_hosted_artifact};
+use local_page::{with_local_page, with_local_pages, write_hosted_artifact};
 
 use serde_json::Value;
 use sitecmd_runtime::cli::lane::LOCAL_CHECKS_NOTICE as PENDING;
@@ -263,6 +263,105 @@ fn local_json_output_keeps_the_pending_line_on_stderr() {
         String::from_utf8(output.stderr).unwrap(),
         format!("{PENDING}\n")
     );
+}
+
+#[test]
+fn local_diff_ignores_a_cache_for_another_page() {
+    for missing_digest in [false, true] {
+        let output = with_local_pages([serve_finding_fixture; 2], |url, directory| {
+            let config = directory.join(".sitecmd");
+            std::fs::create_dir(&config).unwrap();
+            let prior_url = if missing_digest {
+                url.to_string()
+            } else {
+                format!("{url}different-page")
+            };
+            let saved = cli(directory)
+                .args(["scan", "--url", &prior_url])
+                .output()
+                .unwrap();
+            assert!(saved.status.success(), "{saved:?}");
+            if missing_digest {
+                let path = config.join("last-scan.json");
+                let mut cache: Value =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                cache
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("requestedUrlDigest")
+                    .unwrap();
+                std::fs::write(path, cache.to_string()).unwrap();
+            }
+            cli(directory)
+                .args(["scan", "--url", url, "--diff"])
+                .output()
+                .unwrap()
+        });
+
+        assert!(output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("There was no earlier finished scan to compare with."),
+            "{stderr}"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("SiteCMD - "), "{stdout}");
+    }
+}
+
+#[test]
+fn local_diff_json_prints_json_and_keeps_the_baseline() {
+    with_local_pages([serve_finding_fixture; 2], |url, directory| {
+        let config = directory.join(".sitecmd");
+        std::fs::create_dir(&config).unwrap();
+        let saved = cli(directory)
+            .args(["scan", "--url", url])
+            .output()
+            .unwrap();
+        assert!(saved.status.success(), "{saved:?}");
+        let path = config.join("last-scan.json");
+        let mut cache: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        cache["issues"] = serde_json::json!([{
+            "checkId": "fixture.resolved",
+            "title": "Prior finding",
+            "description": "",
+            "category": "seo",
+            "status": "fail",
+            "severity": "low"
+        }]);
+        let baseline = cache.to_string();
+        std::fs::write(&path, &baseline).unwrap();
+        for artifact in ["issues.json", "issues.md", "rules.md"] {
+            std::fs::remove_file(config.join(artifact)).unwrap();
+        }
+
+        let output = cli(directory)
+            .args(["scan", "--url", url, "--diff", "--json"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let json: Value = serde_json::from_str(&stdout)
+            .unwrap_or_else(|error| panic!("expected a JSON diff: {error}\n{stdout}"));
+        assert_eq!(json["url"], url);
+        assert_eq!(json["mode"], "predeploy");
+        assert_eq!(json["scanType"], "health");
+        assert!(json["timestamp"].is_string());
+        assert!(json["categories"].is_array());
+        assert_eq!(
+            json["diff"]["fixed"],
+            serde_json::json!([{
+                "checkId": "fixture.resolved", "title": "Prior finding",
+                "category": "seo", "severity": "low", "occurrences": 1
+            }])
+        );
+        assert_eq!(json["diff"]["introduced"], json["issues"]);
+        assert_eq!(json["diff"]["remaining"], serde_json::json!([]));
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .any(|line| line == PENDING));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), baseline);
+        assert_eq!(std::fs::read_dir(&config).unwrap().count(), 1);
+    });
 }
 
 #[test]

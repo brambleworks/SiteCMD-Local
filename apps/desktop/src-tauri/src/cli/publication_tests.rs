@@ -231,7 +231,7 @@ fn collect_connected_outputs(root: &Path, outputs: &mut Vec<(String, String)>) {
         fingerprint_key_version: 1,
         fingerprint_key: [7; 32],
     };
-    let audit = super::super::connected::audit_checkout(Some(root)).unwrap();
+    let audit = super::super::connected::audit_checkout(root).unwrap();
     let snapshot =
         super::super::connected::build_candidate_snapshot(&connection, &audit, None).unwrap();
     assert_eq!(snapshot.occurrences.len(), 1);

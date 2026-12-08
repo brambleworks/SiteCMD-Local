@@ -60,7 +60,8 @@ Exit codes:
   `/tools/scripts/lib/guardrail-cli-surface-rules.mjs`.
 - `scan` has no `--type` option; categories go through `--categories` with the ten category keys:
   `src/tests.rs`.
-- Connected command help describes the standalone CLI flow: `tests/no_desktop_handoff.rs`.
+- Connected command help describes the standalone CLI flow and the Git repository root
+  default for gate and submission: `tests/no_desktop_handoff.rs`.
 - A release binary never prints `+unpinned`, and `engine info --json` reports the digest in
   `/engine.lock`: `/tools/scripts/verify-engine-pin.mjs`, tested by `/tools/scripts/engine-pin.test.mjs`.
   `/.github/workflows/release.yml` runs it on every release target.

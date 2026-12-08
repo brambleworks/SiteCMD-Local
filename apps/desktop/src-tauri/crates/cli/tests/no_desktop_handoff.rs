@@ -24,6 +24,10 @@ fn connected_and_gate_help_describe_standalone_commands() {
         let help = rendered(&output);
         assert!(output.status.success(), "{help}");
         assert!(!help.to_lowercase().contains("desktop"), "{help}");
+        assert!(
+            help.contains("Git repository root (default: current checkout's root)"),
+            "{help}"
+        );
         if command == "connected" {
             assert!(
                 help.contains("sitecmd connected --submit --dry-run"),

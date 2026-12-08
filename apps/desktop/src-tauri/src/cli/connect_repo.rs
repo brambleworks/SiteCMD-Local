@@ -58,10 +58,13 @@ pub(super) fn checkout(path: Option<&Path>) -> Result<(PathBuf, String), String>
         .map(Ok)
         .unwrap_or_else(std::env::current_dir)
         .map_err(|_| NO_CHECKOUT)?;
-    let root = git(&directory, &["rev-parse", "--show-toplevel"]).ok_or(NO_CHECKOUT)?;
-    let root = std::fs::canonicalize(root).map_err(|_| NO_CHECKOUT)?;
+    let root = repository_root(&directory).ok_or(NO_CHECKOUT)?;
     let head = crate::core::git::checkout_head(&root).ok_or(NO_CHECKOUT)?;
     Ok((root, head))
+}
+
+pub(super) fn repository_root(directory: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(git(directory, &["rev-parse", "--show-toplevel"])?).ok()
 }
 
 pub(super) fn repository(root: &Path, flag: Option<&str>) -> Result<String, String> {

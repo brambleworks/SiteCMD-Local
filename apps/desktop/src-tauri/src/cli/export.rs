@@ -36,6 +36,10 @@ impl<T> CachedScan<T> {
             .as_ref()
             .is_some_and(|digest| *digest == url_digest(url))
     }
+
+    pub(super) fn into_scan_for_url(self, url: &url::Url) -> Option<T> {
+        self.matches_url(url).then_some(self.scan)
+    }
 }
 
 fn url_digest(url: &url::Url) -> String {

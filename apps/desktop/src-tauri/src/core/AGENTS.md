@@ -86,8 +86,10 @@ access, and the Web Scan vocabulary.
   See `git_index_read_failure_does_not_answer_untracked` in `engine_io_tests.rs`.
 - Checkout identity reads only HEAD. Provenance skips `git status` for a checkout that configures a
   Git filter locally, so such a checkout reads as not clean, including LFS checkouts with a
-  locally installed filter, nbstripout, and git-crypt. For other checkouts it ignores submodule
-  worktree changes and still reads a moved submodule commit as dirty. See `checkout_with_a_configured_filter_never_requests_status` and
+  locally installed filter, nbstripout, and git-crypt. For other checkouts it includes untracked
+  files even when local Git config hides them. It ignores submodule worktree changes and still
+  reads a moved submodule commit as dirty. See `checkout_with_a_configured_filter_never_requests_status`,
+  `untracked_source_is_dirty_when_status_hides_untracked`, and
   `a_clean_checkout_with_a_submodule_stays_clean` in `git_tests.rs`.
 - Fix-job subprocesses receive only `PATH`, `HOME`, and `CI` in their own environment.
   Staged workflows run install and build in a dedicated contents-read job without secrets or OIDC

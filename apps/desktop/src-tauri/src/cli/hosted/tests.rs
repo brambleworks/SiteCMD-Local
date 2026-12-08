@@ -762,6 +762,65 @@ async fn the_scanned_host_never_receives_authorization() {
 }
 
 #[tokio::test]
+async fn hosted_diff_fails_when_history_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let flags = ScanArgs {
+        diff: true,
+        json: false,
+        ..args()
+    };
+    let mut answers = vec![site_page(), page(json!([]), None), started(), ok(applied())];
+    answers.extend(report_pages(FINISHED, json!([])));
+    answers.push(reply(
+        json!({"code": "history_unavailable"}),
+        "403 Forbidden",
+    ));
+    let (origin, requests) = respond_in_sequence_with_headers(answers).await;
+
+    let error = run_test(
+        &client(&origin),
+        &flags,
+        Some(dir.path()),
+        &FakeClock::default(),
+    )
+    .await
+    .expect_err("a failed history read must stop the diff");
+    assert_eq!(HostedError::EXIT_CODE, 2);
+    assert_eq!(
+        error.to_string(),
+        "SiteCMD couldn't read this site's scan history, so it can't compare scans."
+    );
+    assert!(!dir.path().join("last-scan.json").exists());
+    requests.await.unwrap();
+}
+
+#[tokio::test]
+async fn hosted_diff_does_not_start_a_scan_when_initial_history_cannot_be_read() {
+    use crate::connected_service::test_double::respond_during_with_headers;
+
+    let flags = ScanArgs {
+        diff: true,
+        ..args()
+    };
+    let denied = reply(json!({"code": "history_unavailable"}), "403 Forbidden");
+    let (result, requests) =
+        respond_during_with_headers(vec![site_page(), denied.clone(), denied], async |origin| {
+            run_test(&client(&origin), &flags, None, &FakeClock::default()).await
+        })
+        .await;
+
+    assert_eq!(
+        requests.len(),
+        2,
+        "a failed history read must precede any scan request"
+    );
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "SiteCMD couldn't read this site's scan history, so it can't compare scans."
+    );
+}
+
+#[tokio::test]
 async fn fresh_diff_compares_two_distinct_finished_scans() {
     // Bug: Diff uses the live findings for both sides and misses a new critical issue.
     let dir = tempfile::tempdir().unwrap();
@@ -849,7 +908,7 @@ fn environment_token_is_used_for_the_selected_connect_origin() {
 }
 
 #[tokio::test]
-async fn latest_diff_uses_only_the_cached_immediate_predecessor() {
+async fn latest_diff_uses_only_the_cached_immediate_predecessor_and_fails_if_it_is_missing() {
     // Bug: A read-only diff silently uses a cached report from the wrong hosted scan.
     let dir = tempfile::tempdir().unwrap();
     let mut answers = vec![
@@ -888,15 +947,23 @@ async fn latest_diff_uses_only_the_cached_immediate_predecessor() {
         run_test(&client, &args, Some(dir.path()), &clock).await,
         Ok(0)
     );
+    let before = std::fs::read(dir.path().join("last-scan.json")).unwrap();
     assert_eq!(
-        run_test(&client, &args, Some(dir.path()), &clock).await,
-        Ok(0)
+        run_test(&client, &args, Some(dir.path()), &clock)
+            .await
+            .expect_err("the known predecessor has no available report")
+            .to_string(),
+        "SiteCMD couldn't read this site's scan history, so it can't compare scans."
     );
     let artifact = report::read_artifact(dir.path()).unwrap();
     assert_eq!(artifact.hosted.scan_id.as_str(), "hs_a");
     assert!(artifact
         .baseline_for(&artifact.hosted, &Identifier::try_from("hs_old").unwrap())
-        .is_none());
+        .is_some());
+    assert_eq!(
+        std::fs::read(dir.path().join("last-scan.json")).unwrap(),
+        before
+    );
     assert!(requests
         .await
         .unwrap()

@@ -40,8 +40,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - **Scan.** `lane::Target::resolve` resolves the URL. A local-development origin whose addresses
   are all loopback takes the local lane: the page is fetched through the loopback client and the
   engine module evaluates it. Anything else takes the hosted lane, which needs a signed-in token
-  and reads or requests a scan through the connected service. A full local scan outside JSON
-  mode writes the .sitecmd artifacts.
+  and reads or requests a scan through the connected service. Local diffs require a baseline
+  for the requested URL. Local JSON diffs use the hosted report shape. A full local scan
+  outside JSON mode writes the .sitecmd artifacts. Hosted diffs fail when the scan history
+  or the confirmed predecessor's report is unavailable.
 - **Audit.** `audit.rs` validates an optional baseline before `crate::core::audit`, applies
   suppressions, renders the chosen format, and reports whether `--fail-on` was crossed. Baseline
   reads use the engine answer size limit. Baseline reads and absolute report paths may follow
@@ -57,8 +59,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   pagination cutoff for up to 24 hours from its request time. Local polling reports changes
   to the open check IDs or their severity counts.
 - **Connected and gate.** Submit, connect, and gate build snapshots from checkout audits in
-  memory. `sitecmd connected --submit --dry-run` prints the CI payload without contacting Connect.
-  The gate sends its candidate to Connect for comparison against the site's baseline.
+  memory. Submit and gate default to the Git repository root and require an explicit
+  `--path` to resolve to that root. `sitecmd connected --submit --dry-run` prints the CI
+  payload without contacting Connect. The gate sends its candidate to Connect for comparison
+  against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard; the token is stored for that origin.
 - **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
@@ -76,8 +80,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `artifact_writer_replaces_the_link_without_changing_its_target` in `export/artifacts.rs`
   check linked writes.
 - Local checks reuse fresh caches keyed by the SHA-256 digest of the normalized requested URL,
-  including scans that were redirected. Caches with the old plaintext `requestedUrl` field
-  need a fresh scan. The tests
+  including scans that were redirected. Local diffs use the same digest to select a baseline.
+  Caches with the old plaintext `requestedUrl` field need a fresh scan. The tests
   `fresh_scan_cache_is_reused_for_the_requested_url_and_same_origin_redirect`,
   `cache_for_a_different_page_on_the_same_origin_requires_a_scan`, and
   `cache_without_a_requested_url_requires_a_scan` in `check.rs` pin the cache contract.

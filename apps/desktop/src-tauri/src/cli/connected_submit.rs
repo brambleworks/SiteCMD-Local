@@ -19,7 +19,9 @@ use crate::core::audit::{
 
 use super::audit_suppressions::SuppressedAudit;
 
-use super::connected::{audit_checkout, build_candidate_snapshot, read_connection_export};
+use super::connected::{
+    audit_checkout, build_candidate_snapshot, checkout_root, read_connection_export,
+};
 use super::{settle, ConnectStop};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +139,8 @@ async fn submit(
         oidc_request(client, &head)?;
     }
 
-    let audit_summary = audit_checkout(args.project_path.as_deref())?;
+    let root = checkout_root(args.project_path.as_deref())?;
+    let audit_summary = audit_checkout(&root)?;
     if let Some(notice) = audit_summary.notice() {
         eprintln!("{notice}");
     }
