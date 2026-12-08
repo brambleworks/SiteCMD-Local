@@ -11,6 +11,8 @@ public repository history.
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-08
+
 ### Fixed
 
 - On macOS, Code Scan and other commands that run the engine module no longer
