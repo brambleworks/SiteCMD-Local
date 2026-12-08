@@ -11,6 +11,8 @@ public repository history.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-07
+
 ### Changed
 
 - Web Scan terminal output shows open issues by severity. Local watch reports
@@ -34,6 +36,15 @@ public repository history.
 - Record PostgreSQL and SQLite expression keys and partial indexes in local schema snapshots.
 - Count applied Drizzle migrations using the configured history table and PostgreSQL schema.
 - Surface remote MySQL and PostgreSQL targets in Code Scan using fixed host classifications.
+
+### Security
+
+- Updated Wasmtime, which runs the engine module, to 48.0.11, past
+  RUSTSEC-2026-0633 through RUSTSEC-2026-0643 and RUSTSEC-2026-0646 through
+  RUSTSEC-2026-0648, under which a WebAssembly module could crash its host or
+  corrupt host memory.
+- Updated serde_json to 1.0.157, past RUSTSEC-2026-0649 and RUSTSEC-2026-0650,
+  under which parsing untrusted JSON could overflow the stack.
 
 ## [2.1.1] - 2026-11-30
 
