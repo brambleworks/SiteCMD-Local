@@ -118,8 +118,8 @@ workspace with the stand-in in preflight, and the required CI workflow uses the 
   specified in `/docs/engineering/connected-service/connected-protocol-spec.md`.
 - Connected-service and GitHub requests use Hyper's system proxy matcher through `hyper-util`,
   the same dependency reqwest uses for proxy selection.
-- `/.github/workflows/release.yml` builds `sitecmd-cli` for macOS universal, Linux x86_64,
-  Linux arm64, and Windows x86_64. `/packaging/npm/` and `/install.sh` distribute the result.
+- `/.github/workflows/release.yml` builds `sitecmd-cli` for macOS universal, static musl Linux
+  x86_64 and arm64, and Windows x86_64. `/packaging/npm/` and `/install.sh` distribute the result.
 
 ## Guide triggers
 

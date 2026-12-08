@@ -135,6 +135,32 @@ it("fetch_refuses_a_digest_mismatch_and_leaves_no_file", async () => {
   expect(readdirSync(path.dirname(path.join(root, modulePath)))).toEqual([]);
 });
 
+it.each(["public", "GitHub"])("a_bad_download_keeps_a_valid_cached_module (%s)", async (source) => {
+  const root = fixture();
+  const cached = path.join(root, modulePath);
+  writeFileSync(cached, moduleBytes);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("different module")),
+  );
+  if (source === "GitHub") {
+    vi.stubEnv("SITECMD_ENGINE_TOKEN", "fixture-token");
+    vi.stubEnv("PATH", `${root}${path.delimiter}${process.env.PATH}`);
+    fakeCommand(
+      root,
+      "gh",
+      `import fs from "node:fs";
+       fs.writeFileSync(process.argv[10] + "/local-engine.wasm", "different module");`,
+    );
+  }
+
+  const { fetchEngine } = await import("./fetch-engine.mjs");
+  await expect(fetchEngine(root)).rejects.toThrow(/SHA-256.*engine\.lock/);
+  expect(existsSync(cached)).toBe(true);
+  expect(readFileSync(cached, "utf8")).toBe(moduleBytes);
+  expect(readdirSync(path.dirname(cached))).toEqual([moduleName]);
+});
+
 it("fetch_writes_no_bytes_whose_digest_is_wrong", async () => {
   // Downloaded bytes reach the disk before their digest is checked.
   const root = fixture();

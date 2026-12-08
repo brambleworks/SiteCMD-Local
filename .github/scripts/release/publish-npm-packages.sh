@@ -2,9 +2,8 @@ set -euo pipefail
 # Publish the verified CLI binaries to npm as @sitecmd/cli plus one platform
 # package per target. Runs only after publish-release has the version live on
 # releases.sitecmd.com, re-verifies each payload directory's checksums, and
-# skips any package version npm already has, so a re-run repairs a partial
-# publication instead of conflicting with it. The binaries are the exact
-# signed release artifacts; nothing is rebuilt here. npm authenticates each
+# skips package versions whose npm registry integrity matches the local pack.
+# The binaries come from the signed release artifacts. npm authenticates each
 # publish through trusted publishing with the job's GitHub OIDC token, which
 # needs npm 11.5.1 or later (the Node in .nvmrc ships a newer one).
 
@@ -17,15 +16,25 @@ stamp_version() {
   (cd "$1" && npm pkg set version="$VERSION" >/dev/null)
 }
 
-publish_package() {
-  local dir=$1 name
-  name=$(node -e "console.log(require('$PWD/$dir/package.json').name)")
-  if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
-    echo "npm already has ${name}@${VERSION}; leaving it as published."
+publish_package() (
+  cd "$1"
+  name=$(node -p 'require("./package.json").name')
+  spec="$name@$VERSION"
+  if published=$(npm view "$spec" dist.integrity --json 2>/dev/null); then
+    if ! packed=$(npm pack --json --dry-run | jq -er '.[0].integrity | strings | select(length > 0)') ||
+       ! jq -e --arg packed "$packed" '. == $packed' <<<"$published" >/dev/null; then
+      echo "::error::npm already has $spec with different or missing integrity." >&2
+      return 1
+    fi
+    echo "npm already has $spec with matching integrity."
     return 0
   fi
-  (cd "$dir" && npm publish --provenance --access public)
-}
+  if ! jq -e '.error.code == "E404"' <<<"$published" >/dev/null; then
+    echo "::error::Could not check npm integrity for $spec." >&2
+    return 1
+  fi
+  npm publish --provenance --access public
+)
 
 stage_platform() {
   local pkg=$1 target=$2 bin=$3

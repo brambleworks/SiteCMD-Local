@@ -143,23 +143,26 @@ async function digest(file) {
     .digest("hex");
 }
 
+async function discardInvalidModule(file, expected) {
+  const actual = await digest(file).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (actual !== undefined && actual !== expected) await rm(file, { force: true });
+}
+
 export async function fetchEngine(root) {
   const lock = await readLock(root);
   await withStagingDirectory(root, async (staging, engineDir) => {
     const destination = path.join(engineDir, MODULE);
-    let module;
     try {
-      module = await download(lock, MODULE, staging, lock.sha256);
+      const module = await download(lock, MODULE, staging, lock.sha256);
+      const actual = await digest(module);
+      if (actual !== lock.sha256) throw digestMismatch(actual, lock.sha256);
+      await rename(module, destination);
     } catch (error) {
-      if (error.cause === "digest-mismatch") await rm(destination, { force: true });
+      if (error.cause === "digest-mismatch") await discardInvalidModule(destination, lock.sha256);
       throw error;
     }
-    const actual = await digest(module);
-    if (actual !== lock.sha256) {
-      await rm(destination, { force: true });
-      throw digestMismatch(actual, lock.sha256);
-    }
-    await rename(module, destination);
   });
   return lock;
 }

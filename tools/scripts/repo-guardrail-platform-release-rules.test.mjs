@@ -217,12 +217,21 @@ describe("release pipeline probe and CRLF rules", () => {
     const failures = run((file, source) =>
       file === cliReleaseWorkflow
         ? source.replace(
-            '              gh release upload "$TAG_NAME" "payload/$asset" \\\n                --repo "$GITHUB_REPOSITORY" --clobber\n',
+            '              gh release upload "$TAG_NAME" "payload/$asset" \\\n                --repo "$GITHUB_REPOSITORY"\n',
             "",
           )
         : source,
     );
     expect(failures.join("\n")).toContain("must repair an existing Release");
+  });
+
+  it("catches a publisher that accepts existing checksum assets by name alone", () => {
+    const failures = run((file, source) =>
+      file === cliReleaseWorkflow
+        ? source.replace('gh release download "$TAG_NAME" --repo "$GITHUB_REPOSITORY"', "true")
+        : source,
+    );
+    expect(failures.join("\n")).toContain("must download and hash existing checksum assets");
   });
 
   it("catches a publisher that stopped failing on a draft Release", () => {

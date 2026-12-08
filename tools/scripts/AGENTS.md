@@ -103,7 +103,8 @@ needs the Gitleaks CLI.
 - These checks read the whole tree: the Rust workspace, `/docs/`, `/.github/`, `/packaging/npm/`,
   and the root files.
 - `fetch-engine.mjs` downloads the module that `/engine.lock` pins from releases.sitecmd.com, with
-  a GitHub release fallback, and verifies its SHA-256; `--bump` also verifies its signature.
+  a GitHub release fallback, and verifies its SHA-256. A digest mismatch preserves any cached
+  module that matches the lock. The `--bump` command also verifies the download's signature.
 - CI runs these scripts from `/.github/workflows/ci.yml`; `/.github/ci-inventory.json` records which
   job runs each check.
 - `/.github/workflows/release.yml` runs the repository guardrails in preflight and runs

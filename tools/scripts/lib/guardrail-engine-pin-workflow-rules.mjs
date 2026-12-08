@@ -1,6 +1,6 @@
 import { conditionOf } from "./ci-step-pins.mjs";
 import { unconditionalWorkflowStep } from "./guardrail-text-utils.mjs";
-import { RUNNER_IMAGES } from "./guardrail-workflow-pins.mjs";
+import { isPinnedWorkflowImage, RUNNER_IMAGES } from "./guardrail-workflow-pins.mjs";
 import {
   children,
   readJobs,
@@ -15,6 +15,11 @@ import {
 const linuxReleaseRunners = {
   "linux-x86_64": "ubuntu-22.04",
   "linux-aarch64": "ubuntu-22.04-arm",
+};
+
+const linuxReleaseTargets = {
+  "linux-x86_64": "x86_64-unknown-linux-musl",
+  "linux-aarch64": "aarch64-unknown-linux-musl",
 };
 
 const runners = {
@@ -157,6 +162,23 @@ export function releaseRunnerBaselineFailures(read, { releaseWorkflow = true } =
       if (matches.length !== 1 || scalar(matches[0].get("os")) !== runner) {
         failures.push(`release.yml job ${id} target ${target} must run on ${runner}.`);
       }
+      const rustTarget = linuxReleaseTargets[target];
+      if (id === "build" && scalar(matches[0]?.get("rust_target")) !== rustTarget) {
+        failures.push(`release.yml job build target ${target} must build ${rustTarget}.`);
+      }
+    }
+  }
+  if (releaseWorkflow) {
+    const smoke = (workflowJobSteps(release).get("verify-release") ?? []).find(
+      (step) => scalar(step.get("name")) === "Smoke test the Linux CLI on Alpine",
+    );
+    const image = scalar(children(smoke?.get("env")).get("ALPINE_IMAGE"));
+    if (
+      !isPinnedWorkflowImage(image) ||
+      !image.startsWith("alpine:") ||
+      !runCommand(smoke).includes('"$ALPINE_IMAGE"')
+    ) {
+      failures.push("release.yml must pin the Alpine Linux smoke image by tag and sha256 digest.");
     }
   }
 

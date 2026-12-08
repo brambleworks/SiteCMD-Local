@@ -53,7 +53,8 @@ require_minisign() {
 }
 
 fetch() {
-  curl --fail --silent --show-error --location --retry 3 \
+  curl --fail --silent --show-error --location \
+    --connect-timeout 15 --speed-limit 1024 --speed-time 60 --retry 3 --retry-max-time 900 \
     --proto '=https' --proto-redir '=https' --tlsv1.2 "$@"
 }
 
@@ -116,11 +117,37 @@ is_semver() {
   done
 }
 
-# True when $1 sorts before $2; both were validated by is_semver already.
-# Equal MAJOR.MINOR.PATCH parts: a pre-release suffix is older than the same
-# release without one; two pre-releases of the same release compare by
-# plain string order of the suffix (good enough for a downgrade check, not a
-# full semver precedence implementation).
+# Numeric identifiers sort before alphanumeric ones and can exceed shell integer width.
+prerelease_identifier_is_older() {
+  case $1 in
+    *[!0-9]*)
+      case $2 in *[!0-9]*) ;; *) return 1 ;; esac
+      ;;
+    *)
+      case $2 in *[!0-9]*) return 0 ;; esac
+      [ "${#1}" -lt "${#2}" ] && return 0
+      [ "${#1}" -gt "${#2}" ] && return 1
+      ;;
+  esac
+  LC_ALL=C expr "x$1" '<' "x$2" >/dev/null
+}
+
+prerelease_is_older() {
+  while [ -n "$1" ] && [ -n "$2" ]; do
+    left_id=${1%%.*}
+    right_id=${2%%.*}
+    if [ "$left_id" != "$right_id" ]; then
+      prerelease_identifier_is_older "$left_id" "$right_id"
+      return $?
+    fi
+    left_tail=${1#"$left_id"}
+    right_tail=${2#"$right_id"}
+    set -- "${left_tail#.}" "${right_tail#.}"
+  done
+  [ -n "$2" ]
+}
+
+# Compare the release components, then apply SemVer prerelease precedence.
 version_is_older() {
   left_main=${1%%-*}
   right_main=${2%%-*}
@@ -146,17 +173,9 @@ version_is_older() {
   [ "$3" -lt "$6" ] && return 0
   [ "$3" -gt "$6" ] && return 1
 
-  if [ -z "$left_suffix" ] && [ -z "$right_suffix" ]; then
-    return 1
-  elif [ -z "$left_suffix" ]; then
-    return 1
-  elif [ -z "$right_suffix" ]; then
-    return 0
-  elif [ "$left_suffix" = "$right_suffix" ]; then
-    return 1
-  else
-    expr "x$left_suffix" '<' "x$right_suffix" >/dev/null
-  fi
+  [ -n "$left_suffix" ] || return 1
+  [ -n "$right_suffix" ] || return 0
+  prerelease_is_older "$left_suffix" "$right_suffix"
 }
 
 detect_target() {

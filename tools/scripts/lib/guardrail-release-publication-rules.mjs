@@ -71,8 +71,16 @@ export function releasePublicationSafetyFailures(read) {
         `jq -e --arg name "$asset" '.assets | any(.name == $name)' release-state.json`,
       ) &&
       publisherJob.includes('gh release upload "$TAG_NAME" "payload/$asset"') &&
-      publisherJob.includes("--clobber"),
-    "release.yml publish-release must repair an existing Release instead of exiting clean: fail the step on a draft, and attach any missing SHA256SUMS or SHA256SUMS.minisig with gh release upload --clobber.",
+      !publisherJob.includes("--clobber"),
+    "release.yml publish-release must repair an existing Release: fail on a draft and attach missing SHA256SUMS or SHA256SUMS.minisig without overwriting assets.",
+  );
+  check(
+    publisherJob.includes('gh release download "$TAG_NAME" --repo "$GITHUB_REPOSITORY"') &&
+      publisherJob.includes('--pattern "$asset" --output "publication/$asset"') &&
+      publisherJob.includes('expected=$(sha256sum "payload/$asset"') &&
+      publisherJob.includes('actual=$(sha256sum "publication/$asset"') &&
+      publisherJob.includes('if [ "$actual" != "$expected" ]; then'),
+    "release.yml publish-release must download and hash existing checksum assets before accepting them.",
   );
 
   // The Release notes send readers to one README section for the checksum

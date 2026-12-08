@@ -41,6 +41,9 @@ function createInstallerFixture() {
     `#!/bin/sh
 output=
 url=
+if [ -n "$FAKE_CURL_LOG" ]; then
+  printf '%s\\n' "$*" >> "$FAKE_CURL_LOG"
+fi
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "--output" ]; then
     output=$2
@@ -50,9 +53,6 @@ while [ "$#" -gt 0 ]; do
   url=$1
   shift
 done
-if [ -n "$FAKE_CURL_LOG" ]; then
-  printf '%s\\n' "$url" >> "$FAKE_CURL_LOG"
-fi
 if [ -z "$output" ]; then
   printf '%s\\n' "$FAKE_LATEST_RESPONSE"
   exit 0
@@ -194,6 +194,61 @@ afterEach(() => {
 });
 
 describe("CLI installers", { timeout: 15_000 }, () => {
+  it.each([
+    ["public", "", 4],
+    ["setup", VERSION, 2],
+  ])("every_installer_download_has_a_stall_limit (%s)", (kind, pinned, count) => {
+    const fixture = createInstallerFixture();
+    const log = path.join(fixture.root, "curl.log");
+    const result = runInstaller(fixture, kind, { SITECMD_VERSION: pinned, FAKE_CURL_LOG: log });
+
+    expect(result.status, result.stderr).toBe(0);
+    const downloads = fs.readFileSync(log, "utf8").trim().split("\n");
+    expect(downloads).toHaveLength(count);
+    for (const download of downloads) {
+      expect(download).toContain(
+        "--connect-timeout 15 --speed-limit 1024 --speed-time 60 --retry 3 --retry-max-time 900",
+      );
+    }
+  });
+
+  it.each([
+    ["2.2.1-rc.10", "2.2.1-rc.2", true],
+    ["2.2.1-rc.2", "2.2.1-rc.10", false],
+    ["2.2.1-rc.9", "2.2.1", false],
+    ["2.2.1", "2.2.1-rc.9", true],
+    ["2.2.1-beta", "2.2.1-alpha", true],
+    ["2.2.1-alpha-beta", "2.2.1-alpha.1", true],
+    ["2.2.1-rc.-", "2.2.1-rc.1", true],
+    ["2.2.1-rc.99999999999999999999", "2.2.1-rc.100000000000000000000", false],
+    ["2.2.1-rc.1", "2.2.1-rc", true],
+    ["2.2.1-rc.1", "2.2.1-rc.1", false],
+  ])(
+    "prerelease_versions_compare_by_semver (%s installed, %s latest)",
+    (installed, latest, older) => {
+      const fixture = createInstallerFixture();
+      const destination = path.join(fixture.installDir, "sitecmd");
+      writeExecutable(destination, `#!/bin/sh\nprintf 'sitecmd ${installed}\\n'\n`);
+      writeExecutable(fixture.binary, `#!/bin/sh\nprintf 'sitecmd ${latest}\\n'\n`);
+
+      const result = fixture.runPublic({
+        SITECMD_VERSION: "",
+        FAKE_LATEST_RESPONSE: JSON.stringify({ latest_version: latest }),
+      });
+
+      if (older) {
+        expect(result.stderr).toContain("refusing to downgrade");
+        expectPreserved(result, {
+          installed: destination,
+          source: `#!/bin/sh\nprintf 'sitecmd ${installed}\\n'\n`,
+        });
+      } else {
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain(`Installed sitecmd ${latest}`);
+      }
+    },
+  );
+
   it("replaces an existing public CLI through a destination-local rename", () => {
     const fixture = createInstallerFixture();
     const { installed } = seedInstalledCli(fixture);

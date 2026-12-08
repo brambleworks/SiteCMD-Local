@@ -5,6 +5,29 @@ import { workflowSafetyFailures } from "./lib/guardrail-workflow-rules.mjs";
 const MATRIX_OS = "${{ matrix.os }}";
 
 it.each([
+  ["linux-x86_64", "x86_64"],
+  ["linux-aarch64", "aarch64"],
+])("rejects glibc release targets for %s", (target, arch) => {
+  const read = (file) =>
+    file === ".github/workflows/release.yml"
+      ? realRead(file).replace(`${arch}-unknown-linux-musl`, `${arch}-unknown-linux-gnu`)
+      : realRead(file);
+  expect(
+    workflowSafetyFailures(read, () => [".github/workflows/release.yml"], { exported: true }),
+  ).toContain(`release.yml job build target ${target} must build ${arch}-unknown-linux-musl.`);
+});
+
+it("rejects an unpinned Alpine smoke image for the Linux release", () => {
+  const read = (file) =>
+    file === ".github/workflows/release.yml"
+      ? realRead(file).replace(/(alpine:3)@sha256:[0-9a-f]{64}/, "$1")
+      : realRead(file);
+  expect(
+    workflowSafetyFailures(read, () => [".github/workflows/release.yml"], { exported: true }),
+  ).toContain("release.yml must pin the Alpine Linux smoke image by tag and sha256 digest.");
+});
+
+it.each([
   [
     "release linux-x86_64 moved to ubuntu-26.04",
     "release",

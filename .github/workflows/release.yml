@@ -373,14 +373,14 @@ jobs:
             rust_target: universal-apple-darwin
           - os: ubuntu-22.04
             target: linux-x86_64
-            rust_target: x86_64-unknown-linux-gnu
+            rust_target: x86_64-unknown-linux-musl
           # Pin the Windows toolchain instead of following windows-latest.
           - os: windows-2025-vs2026
             target: windows-x86_64
             rust_target: x86_64-pc-windows-msvc
           - os: ubuntu-22.04-arm
             target: linux-aarch64
-            rust_target: aarch64-unknown-linux-gnu
+            rust_target: aarch64-unknown-linux-musl
     runs-on: ${{ matrix.os }}
     # Bound hung platform builds well below GitHub's default timeout.
     timeout-minutes: 75
@@ -439,6 +439,13 @@ jobs:
 
       - name: Fetch the pinned engine
         run: pnpm engine:fetch
+
+      - name: Install musl build tools
+        if: startsWith(matrix.target, 'linux-')
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
 
       - name: Install cargo-license
         uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
@@ -873,6 +880,24 @@ jobs:
             node tools/scripts/verify-engine-pin.mjs cli-check/sitecmd-x86_64
           fi
 
+      - name: Smoke test the Linux CLI on Alpine
+        if: startsWith(matrix.target, 'linux-')
+        env:
+          ALPINE_IMAGE: alpine:3@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+          EXPECTED_VERSION: ${{ needs.prepare-candidate.outputs.version }}
+        shell: bash
+        run: |
+          docker run --rm --network none --env EXPECTED_VERSION \
+            --mount "type=bind,source=$PWD/cli-check/sitecmd,target=/usr/local/bin/sitecmd,readonly" \
+            "$ALPINE_IMAGE" sh -eu -c '
+              test "$(sitecmd --version)" = "sitecmd $EXPECTED_VERSION"
+              sitecmd engine info
+              fixture=$(mktemp -d)
+              printf "{\"name\":\"sitecmd-release-smoke\"}\n" > "$fixture/package.json"
+              printf "export const ready = true;\n" > "$fixture/index.js"
+              sitecmd audit "$fixture" --format json
+            '
+
   publish-release:
     name: Publish verified release
     needs: [prepare-candidate, verify-release]
@@ -1038,9 +1063,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The release manifest already advanced, so clients are offered this
-          # version before the Release exists. An existing Release is repaired
-          # rather than left as it is.
+          # The release manifest advances before this step, so repair any missing assets on retry.
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" \
                --json isDraft,assets > release-state.json 2>/dev/null; then
             if [ "$(jq -r '.isDraft' release-state.json)" = "true" ]; then
@@ -1049,13 +1072,21 @@ jobs:
             fi
             for asset in SHA256SUMS SHA256SUMS.minisig; do
               if jq -e --arg name "$asset" '.assets | any(.name == $name)' release-state.json >/dev/null; then
+                gh release download "$TAG_NAME" --repo "$GITHUB_REPOSITORY" \
+                  --pattern "$asset" --output "publication/$asset"
+                expected=$(sha256sum "payload/$asset" | awk '{print $1}')
+                actual=$(sha256sum "publication/$asset" | awk '{print $1}')
+                if [ "$actual" != "$expected" ]; then
+                  echo "::error::Release $TAG_NAME asset $asset already exists with different bytes." >&2
+                  exit 1
+                fi
                 continue
               fi
               echo "Release $TAG_NAME is missing $asset; attaching it."
               gh release upload "$TAG_NAME" "payload/$asset" \
-                --repo "$GITHUB_REPOSITORY" --clobber
+                --repo "$GITHUB_REPOSITORY"
             done
-            echo "GitHub Release $TAG_NAME exists with both checksum assets attached."
+            echo "GitHub Release $TAG_NAME has both verified checksum assets."
             exit 0
           fi
           gh release create "$TAG_NAME" \

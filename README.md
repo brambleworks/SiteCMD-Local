@@ -21,8 +21,9 @@ Scans of public sites run on SiteCMD's hosted scanner, which the CLI calls when 
 
 ## Install and try it
 
-npm carries the platform binary for macOS, Linux (x86_64 and arm64), and
-Windows:
+npm carries the platform binary for macOS, Windows, and Linux x86_64 and
+arm64. The Linux binaries are statically linked with musl and run on both
+Alpine and glibc-based distributions.
 
 ```bash
 npx @sitecmd/cli audit .

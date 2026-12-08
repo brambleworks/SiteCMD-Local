@@ -67,25 +67,32 @@ The gate builds its scan candidate in memory.
 Release preflight and platform builds fetch the module pinned by `/engine.lock` with
 `pnpm engine:fetch`. Preflight runs nextest's `release-real` profile with the pinned module,
 excluding `standin_` tests. It then runs the full workspace with the stand-in and the `ci`
-profile. The build checks `--version` without signing credentials. The separate
-platform signing job verifies the artifact digest and signs and packages the binaries without
+profile. The Linux legs install `musl-tools` and build static musl binaries on their native
+Ubuntu runners. The build checks `--version` without signing credentials. The separate platform
+signing job verifies the artifact digest and signs and packages the binaries without
 executing them. One workflow concurrency group serializes releases across all tags. The tag
 verification environment runs without review, and the four signing and publishing environments
 require approval. Downstream release artifacts are retained for seven days. Each platform verifier
-checks the signed archive and embedded pin before publication. The Windows verifier also matches
-the embedded Authenticode signer's subject and durable Azure profile EKU to the probe.
+checks the signed archive and embedded pin before publication. The Linux verifier checks the ELF
+headers for dynamic linking and smoke tests `--version`, `engine info`, and a fixture audit in
+digest-pinned Alpine. The Windows verifier matches the embedded Authenticode signer's subject
+and durable Azure profile EKU to the probe.
 [Azure certificate profile EKU](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management#certificate-profile-eku)
 
 The checkout-free publisher creates R2 objects conditionally. On an AWS CLI `PreconditionFailed`
 or `412` error it downloads the existing object and verifies its digest. It advances the release
-manifest with GitHub OIDC and creates the GitHub Release. The `publish-npm` job uses npm trusted
-publishing.
+manifest with GitHub OIDC and creates the GitHub Release. On retry it verifies the digest of
+each existing GitHub checksum asset and attaches missing assets. The `publish-npm` job uses
+npm trusted publishing and skips an existing version only when its registry integrity matches
+the local pack.
 
 ## Invariants
 
 - Every third-party action is pinned to a commit SHA with an exact version comment (vX.Y.Z), and Rust is
   installed with rustup: `/tools/scripts/lib/ci-step-pins.mjs`.
 - Runner labels are literal and versioned, never `-latest`: `/tools/scripts/lib/guardrail-workflow-pins.mjs`.
+- Linux release targets use musl and the Alpine smoke image pins its tag and SHA-256 digest:
+  `/tools/scripts/lib/guardrail-engine-pin-workflow-rules.mjs`.
 - Every CI check in `ci-inventory.json` names a real job, once:
   `/tools/scripts/lib/ci-inventory-rules.mjs`.
 - Workflow permissions, triggers, and step rules: `/tools/scripts/lib/guardrail-workflow-rules.mjs`
@@ -104,7 +111,7 @@ publishing.
   `/tools/scripts/lib/guardrail-nextest-profile-rules.mjs`.
 - `CODEOWNERS` covers every release, dependency, network, and privacy boundary:
   `/tools/scripts/lib/guardrail-codeowners-rules.mjs`.
-- The installers stay valid shell and pass their tests: `pnpm installer:check`.
+- The installers bound stalled downloads and pass `pnpm installer:check`.
 - The live protection and labels match the contracts: `pnpm protection:check:live` and
   `pnpm labels:check:live`, which a maintainer runs by hand; CI runs only the offline
   `pnpm protection:check` and `pnpm labels:check`.
@@ -118,6 +125,7 @@ pnpm workflows:check
 pnpm guardrails:repo
 pnpm installer:check
 pnpm exec vitest run tools/scripts/actions-inputs.test.mjs tools/scripts/release-payload-scripts.test.mjs
+pnpm exec vitest run tools/scripts/release-workflow-scripts.test.mjs
 ```
 
 `pnpm workflows:check` needs actionlint; see `/README.md` for the pinned version.

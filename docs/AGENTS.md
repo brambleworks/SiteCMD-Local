@@ -25,7 +25,8 @@ and accepted decisions only.
 - `engineering/entitlement-threat-model.md`, `engineering/security-review-cadence.md`,
   `engineering/naming-conventions.md`: threat model, review cadence, and naming.
 - `operations/releasing.md` and `operations/launch-smoke.md`: release environment setup,
-  approval stops and artifact deadlines, isolated signing, and smoke runbooks.
+  approval stops and artifact deadlines, isolated signing, static Linux verification,
+  publication retries, and smoke runbooks.
   `operations/publication-checklist.md` is the historical record of the public cutover.
 - `product/code-scan.md`: the Code Scan reference: audit examples, incomplete coverage, how
   secrets are graded, the rule listing's fields, the embedded engine command, and suppressions

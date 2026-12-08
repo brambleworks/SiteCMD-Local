@@ -70,7 +70,7 @@ function runnerFailures(job, context) {
   return failures;
 }
 
-function pinnedImage(image) {
+export function isPinnedWorkflowImage(image) {
   if (typeof image !== "string") return false;
   const [reference, digest, extra] = image.split("@");
   const colon = reference.lastIndexOf(":");
@@ -106,7 +106,7 @@ export function workflowPinFailures(read, listFiles) {
       const context = `${file} job ${id}`;
       failures.push(...runnerFailures(job, context));
       for (const [name, image] of jobImages(job)) {
-        if (!pinnedImage(image))
+        if (!isPinnedWorkflowImage(image))
           failures.push(`${context} ${name} must pin an image tag and sha256 digest.`);
       }
     }

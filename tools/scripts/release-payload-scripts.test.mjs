@@ -71,6 +71,46 @@ function run(script, cwd, env) {
   });
 }
 
+function createPackagedPayload() {
+  const { root } = createUnsignedPayload();
+  const files = path.join(root, "archive-files");
+  fs.mkdirSync(files);
+  for (const name of [
+    "sitecmd",
+    "sitecmd.exe",
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_NOTICES",
+    "THIRD_PARTY_DEPENDENCIES.json",
+    "THIRD_PARTY_LICENSES.txt",
+    "THIRD_PARTY_LICENSES.tsv",
+  ]) {
+    const binary = name === "sitecmd";
+    fs.writeFileSync(
+      path.join(files, name),
+      binary ? `#!/bin/sh\nprintf 'sitecmd ${VERSION}\\n'\n` : name + "\n",
+      { mode: binary ? 0o755 : 0o644 },
+    );
+  }
+  for (const target of TARGETS) {
+    const dir = path.join(root, "payload", target);
+    const archive = path.join(dir, archiveFor(target));
+    fs.mkdirSync(dir, { recursive: true });
+    const zipped = target.startsWith("windows");
+    const result = zipped
+      ? spawnSync("zip", ["-q", archive, ...fs.readdirSync(files)], { cwd: files })
+      : spawnSync("tar", ["-czf", archive, "-C", files, "."]);
+    expect(result.status, String(result.stderr)).toBe(0);
+    writeChecksums(dir);
+  }
+  fs.cpSync(path.join(ROOT, "packaging", "npm"), path.join(root, "packaging", "npm"), {
+    recursive: true,
+  });
+  for (const name of ["LICENSE", "NOTICE"])
+    fs.copyFileSync(path.join(files, name), path.join(root, name));
+  return root;
+}
+
 function stage(payload) {
   const result = run("stage-signer-inputs.sh", payload.root, {
     EXPECTED_CANDIDATE_HASH: payload.candidateHash,
@@ -150,6 +190,78 @@ afterEach(() => {
 });
 
 describe("release payload scripts", { timeout: 20_000 }, () => {
+  it.each([
+    ["  INTERP         0x0000", 1],
+    [" 0x0000000000000001 (NEEDED) Shared library: [libc.so.6]", 1],
+    ["  LOAD           0x0000", 0],
+  ])("refuses dynamically linked Linux release binaries (%s)", (elfHeaders, status) => {
+    const root = createPackagedPayload();
+    fs.writeFileSync(
+      path.join(root, "payload", LINUX_ARM, "fragment.json"),
+      JSON.stringify({ cli_archive: archiveFor(LINUX_ARM) }),
+    );
+    fs.writeFileSync(
+      path.join(root, "readelf"),
+      '#!/bin/sh\ntest "$*" = "-l -d cli-check/sitecmd" && printf "%s\\n" "$ELF_HEADERS"\n',
+      { mode: 0o700 },
+    );
+    const result = run("verify-unix-artifacts.sh", root, {
+      PATH: `${root}${path.delimiter}${process.env.PATH}`,
+      TARGET: LINUX_ARM,
+      EXPECTED_VERSION: VERSION,
+      ELF_HEADERS: elfHeaders,
+    });
+    expect(result.status, result.stderr).toBe(status);
+    if (status) expect(result.stderr).toContain("must be statically linked");
+  });
+
+  it.each([
+    ["other_bytes", '"sha512-registry"', 1, 0],
+    ["missing_integrity", "", 1, 0],
+    ["matching_bytes", '"sha512-local"', 0, 0],
+    ["missing_version", '{"error":{"code":"E404"}}', 0, 5],
+    ["registry_failure", '{"error":{"code":"E503"}}', 1, 0],
+  ])(
+    "npm_publish_refuses_an_existing_version_with_other_bytes (%s)",
+    (scenario, view, status, published) => {
+      const root = createPackagedPayload();
+      const calls = path.join(root, "npm-calls");
+      fs.writeFileSync(
+        path.join(root, "npm"),
+        `#!/bin/sh
+printf '%s\\n' "$*" >> "$NPM_CALLS"
+case $1 in
+  pkg|publish) exit 0 ;;
+  view)
+    if [ "$3" = version ]; then printf '%s\\n' "$VERSION"; exit "$NPM_VIEW_STATUS"; fi
+    test "$3" = dist.integrity || exit 2
+    printf '%s\\n' "$NPM_VIEW"
+    exit "$NPM_VIEW_STATUS"
+    ;;
+  pack) printf '%s\\n' '[{"integrity":"sha512-local"}]' ;;
+  *) exit 2 ;;
+esac
+`,
+        { mode: 0o700 },
+      );
+
+      const result = run("publish-npm-packages.sh", root, {
+        VERSION,
+        PATH: `${root}${path.delimiter}${process.env.PATH}`,
+        RUNNER_TEMP: root,
+        NPM_CALLS: calls,
+        NPM_VIEW: view,
+        NPM_VIEW_STATUS: ["missing_version", "registry_failure"].includes(scenario) ? "1" : "0",
+      });
+
+      expect(result.status, result.stderr).toBe(status);
+      if (status) expect(result.stderr).toContain(`@sitecmd/cli-darwin-universal@${VERSION}`);
+      const log = fs.readFileSync(calls, "utf8");
+      expect(log).toContain(`view @sitecmd/cli-darwin-universal@${VERSION} dist.integrity`);
+      expect(log.match(/^publish /gm) ?? []).toHaveLength(published);
+    },
+  );
+
   it("stages exactly the four CLI archives with their checksum sidecars", () => {
     // A missing or unexpected payload can enter the CLI signing plan.
     const payload = createUnsignedPayload();
