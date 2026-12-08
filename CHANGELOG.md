@@ -11,6 +11,8 @@ public repository history.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-07
+
 ### Changed
 
 - Web Scan terminal output shows open issues by severity. Local watch reports
