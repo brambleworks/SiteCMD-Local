@@ -9,13 +9,13 @@ use crate::constants::CODE_SCAN_DEADLINE;
 const TIMEOUT_ENV: &str = "SITECMD_CODE_SCAN_TIMEOUT_SECS";
 
 #[derive(Clone, Copy)]
-pub(super) struct AuditDeadline {
-    pub(super) at: Instant,
+pub(in crate::core) struct AuditDeadline {
+    pub(in crate::core) at: Instant,
     timeout: Duration,
 }
 
 impl AuditDeadline {
-    pub(super) fn from_env() -> Result<Self, CodeScanError> {
+    pub(in crate::core) fn from_env() -> Result<Self, CodeScanError> {
         let timeout = code_scan_timeout(std::env::var_os(TIMEOUT_ENV).as_deref())?;
         let at = Instant::now().checked_add(timeout).ok_or_else(|| {
             CodeScanError::Failed(format!(
@@ -38,16 +38,21 @@ impl AuditDeadline {
 
     pub(super) fn engine_error(self, error: EngineError) -> CodeScanError {
         match error {
-            EngineError::TimedOut => self.timed_out(),
+            EngineError::TimedOut if self.is_elapsed() => self.timed_out(),
             error => engine_error(error),
         }
     }
 
     fn timed_out(self) -> CodeScanError {
-        let minutes = format!("{:.2}", self.timeout.as_secs_f64() / 60.0);
-        let minutes = minutes.trim_end_matches('0').trim_end_matches('.');
+        let seconds = self.timeout.as_secs();
+        let (amount, unit) = if seconds.is_multiple_of(60) {
+            (seconds / 60, "minute")
+        } else {
+            (seconds, "second")
+        };
+        let plural = if amount == 1 { "" } else { "s" };
         CodeScanError::Failed(format!(
-            "Code Scan stopped after {minutes} minutes. Set {TIMEOUT_ENV} to allow longer."
+            "Code Scan stopped after {amount} {unit}{plural}. Set {TIMEOUT_ENV} to allow longer."
         ))
     }
 }
@@ -91,5 +96,68 @@ mod tests {
                 "{invalid:?}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn a_paging_timeout_before_the_audit_deadline_says_so() {
+        let deadline = AuditDeadline {
+            at: Instant::now() + CODE_SCAN_DEADLINE,
+            timeout: CODE_SCAN_DEADLINE,
+        };
+        assert_eq!(
+            deadline.engine_error(EngineError::TimedOut).to_string(),
+            "Engine execution timed out"
+        );
+    }
+
+    #[test]
+    fn audit_timeout_does_not_misstate_one_minute_or_partial_minutes() {
+        for (seconds, expected) in [(1, "1 second"), (60, "1 minute"), (61, "61 seconds")] {
+            let deadline = AuditDeadline {
+                at: Instant::now(),
+                timeout: Duration::from_secs(seconds),
+            };
+            assert_eq!(
+                deadline.engine_error(EngineError::TimedOut).to_string(),
+                format!("Code Scan stopped after {expected}. Set {TIMEOUT_ENV} to allow longer.")
+            );
+        }
+    }
+
+    #[test]
+    fn an_overflowing_code_scan_deadline_is_refused() {
+        const TEST_NAME: &str = concat!(
+            module_path!(),
+            "::an_overflowing_code_scan_deadline_is_refused"
+        );
+        const CHILD_MARKER: &str = "SITECMD_TEST_OVERFLOWING_SCAN_DEADLINE";
+
+        if std::env::var_os(CHILD_MARKER).is_some() {
+            let value = std::env::var_os(TIMEOUT_ENV).unwrap();
+            assert_eq!(code_scan_timeout(Some(&value)).unwrap().as_secs(), u64::MAX);
+            let Err(error) = AuditDeadline::from_env() else {
+                panic!("the deadline must fit in Instant");
+            };
+            assert_eq!(
+                error.to_string(),
+                format!("{TIMEOUT_ENV} exceeds the supported deadline range.")
+            );
+            return;
+        }
+
+        let test_name = TEST_NAME.split_once("::").unwrap().1;
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture"])
+            .env(TIMEOUT_ENV, u64::MAX.to_string())
+            .env(CHILD_MARKER, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(stdout.contains("1 passed"), "{stdout}");
     }
 }

@@ -13,7 +13,29 @@ use sitecmd_engine_host::{wants::ReadBudget, EngineError, Interrupt};
 use sitecmd_protocol::engine_abi::{AuditFailure, Done, Step, Want, WantAnswer};
 
 #[cfg(feature = "test-support")]
-pub(super) fn drive_module_for_test(
+pub(in crate::core) fn drive_module_for_test(
+    listing: &ProjectListing,
+    options: CodeScanOptions,
+    now_ms: i64,
+    progress: &dyn Fn(CodeScanAuditProgress),
+    cancelled: impl Fn() -> bool + Send + 'static,
+    max_text_bytes: u64,
+    observe: impl FnMut(&[Want]),
+) -> Result<SessionReport, CodeScanError> {
+    drive_module_for_test_with_deadline(
+        listing,
+        options,
+        now_ms,
+        AuditDeadline::from_env()?,
+        progress,
+        cancelled,
+        max_text_bytes,
+        observe,
+    )
+}
+
+#[cfg(feature = "test-support")]
+pub(super) fn drive_module_for_test_with_deadline(
     listing: &ProjectListing,
     options: CodeScanOptions,
     now_ms: i64,

@@ -3089,6 +3089,7 @@ dependencies = [
  "unicode-normalization",
  "unicode-security",
  "url",
+ "wat",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
  "zeroize",

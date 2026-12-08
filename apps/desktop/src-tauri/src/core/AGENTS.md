@@ -74,6 +74,9 @@ access, and the Web Scan vocabulary.
 - No reqwest client is constructed here: `/tools/scripts/audit/forbid-adhoc-rust-patterns.sh`.
 - PostgreSQL inspection reaches only loopback hosts or local sockets, and remote targets are
   refused: the tests in `database_targets.rs` and `engine_io_tests.rs`.
+- PostgreSQL startup and schema queries share `POSTGRES_INSPECTION_TIMEOUT` (30 seconds) or the
+  remaining audit time, whichever is shorter. `a_silent_postgres_server_times_out` in
+  `database_snapshot/postgres.rs` checks that expiry closes the socket under either deadline.
 - SQLite resolves scoped paths through the opened project directory after refusing network and
   device prefixes. Regression tests live in `database_targets.rs`.
 - Path-kind probes resolve links through the opened project directory. The

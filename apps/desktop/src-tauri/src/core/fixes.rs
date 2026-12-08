@@ -1,11 +1,14 @@
 //! Host adapter for fix text and template requests.
 
+use std::time::Instant;
+
 use sitecmd_engine_host::wants::{self, ReadBudget};
-use sitecmd_engine_host::Interrupt;
+use sitecmd_engine_host::{Engine, Interrupt};
 use sitecmd_protocol::engine_abi::{
     Done, FixTextTarget, RelPath, SessionBegin, Step, Task, Want, WantAnswer, AUDIT_MAX_FILE_BYTES,
 };
 
+use super::audit::AuditDeadline;
 use super::engine_io::ProjectIo;
 use super::project_listing::ProjectListing;
 
@@ -16,11 +19,30 @@ pub(crate) fn request(task: Task, project: Option<&ProjectListing>) -> Result<Do
 pub(crate) fn request_with_file(
     task: Task,
     project: Option<&ProjectListing>,
+    handed_file: impl FnMut(&RelPath, &[u8]),
+) -> Result<Done, String> {
+    let deadline = AuditDeadline::from_env().map_err(|error| error.to_string())?;
+    let engine = sitecmd_engine_host::load().map_err(|error| error.to_string())?;
+    run_fix_session(
+        &engine,
+        &Interrupt::new(),
+        deadline.at,
+        task,
+        project,
+        handed_file,
+    )
+}
+
+fn run_fix_session(
+    engine: &Engine,
+    interrupt: &Interrupt,
+    deadline: Instant,
+    task: Task,
+    project: Option<&ProjectListing>,
     mut handed_file: impl FnMut(&RelPath, &[u8]),
 ) -> Result<Done, String> {
-    let engine = sitecmd_engine_host::load().map_err(|error| error.to_string())?;
     let mut session = engine
-        .session(&Interrupt::new())
+        .session_with_cancellation(interrupt, deadline, || false)
         .map_err(|error| error.to_string())?;
     let request = SessionBegin {
         task,
@@ -71,4 +93,56 @@ pub(crate) fn fix_text(targets: Vec<FixTextTarget>) -> Result<Vec<String>, Strin
 
 pub(crate) fn one_fix_text(target: FixTextTarget) -> Result<String, String> {
     fix_text(vec![target]).map(|mut texts| texts.remove(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sitecmd_engine_host::{load_bytes, EngineError};
+    use sitecmd_protocol::engine_abi::{encode_answer, EngineInfo, ENGINE_ABI_VERSION};
+    use std::{sync::mpsc, thread, time::Duration};
+
+    #[test]
+    fn a_spinning_fix_session_times_out() {
+        let info = EngineInfo {
+            abi_version: ENGINE_ABI_VERSION,
+            module_version: "test-version".into(),
+            manifest_digest: "0".repeat(16).try_into().unwrap(),
+            code_rules: vec![],
+            local_checks: vec![],
+        };
+        let info: String = encode_answer(&serde_json::to_vec(&info).unwrap())
+            .iter()
+            .map(|byte| format!(r"\{byte:02x}"))
+            .collect();
+        let bytes = wat::parse_str(format!(
+            r#"(module
+                (memory (export "memory") 1)
+                (data (i32.const 16) "{info}")
+                (func (export "engine_info") (result i32) i32.const 16)
+                (func (export "engine_alloc") (param i32) (result i32) i32.const 1024)
+                (func (export "engine_free") (param i32 i32))
+                (func (export "session_begin") (param i32 i32) (result i32)
+                    (loop br 0) unreachable))"#
+        ))
+        .unwrap();
+        let engine = load_bytes(&bytes, None).unwrap();
+        let interrupt = Interrupt::new();
+        let session_interrupt = interrupt.clone();
+        let (finished, result) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_millis(200);
+            let task = Task::FixText { targets: vec![] };
+            let outcome =
+                run_fix_session(&engine, &session_interrupt, deadline, task, None, |_, _| {});
+            finished.send(outcome).unwrap();
+        });
+        let outcome = result.recv_timeout(Duration::from_secs(2));
+        interrupt.trigger();
+        worker.join().unwrap();
+        assert_eq!(
+            outcome.expect("fix guest exceeded the session deadline"),
+            Err(EngineError::TimedOut.to_string())
+        );
+    }
 }

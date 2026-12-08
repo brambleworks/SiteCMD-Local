@@ -53,6 +53,9 @@ editing that crate.
 Code Scan runs per-file analysis on up to eight module instances, defaulting to the available
 parallelism clamped to 1 through 8. Set `SITECMD_ENGINE_WORKERS` to an unsigned decimal integer
 for benchmarking or CI. The host clamps valid values to 1 through 8 and refuses invalid values.
+The audit deadline defaults to 30 minutes. Set `SITECMD_CODE_SCAN_TIMEOUT_SECS` to a positive
+decimal integer in seconds to override it. The host refuses any other value or a value beyond
+the timer's supported range.
 
 ## Invariants
 

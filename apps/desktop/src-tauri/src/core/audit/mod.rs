@@ -9,7 +9,7 @@ use sitecmd_protocol::vocab::Category;
 
 use std::path::Path;
 
-use deadline::AuditDeadline;
+pub(super) use deadline::AuditDeadline;
 
 mod deadline;
 pub(crate) mod fingerprints;
@@ -160,7 +160,7 @@ where
     let listing =
         crate::core::project_listing::list_project(root).map_err(|error| error.to_string())?;
     let mut rounds = 0;
-    let report = audit_session::drive_module_for_test(
+    let report = audit_session::drive_module_for_test_with_deadline(
         &listing,
         options,
         now_ms,
