@@ -163,7 +163,6 @@ pub struct NormalizedFinding {
     pub confidence_reason: Option<String>,
     pub title: String,
     pub description: String,
-    pub fix_prompt: Option<String>,
     pub producer_fix_prompt: Option<String>,
     pub manual_fix: Option<String>,
     pub why_it_matters: Option<String>,
@@ -221,14 +220,6 @@ pub struct NormalizedRunBatch {
     pub diagnostics: NormalizedRunDiagnostics,
     pub status_detail: Option<String>,
     pub findings: Vec<NormalizedFinding>,
-}
-
-pub(crate) fn actionable_findings(
-    findings: &[NormalizedFinding],
-) -> impl Iterator<Item = &NormalizedFinding> {
-    findings
-        .iter()
-        .filter(|row| matches!(row.verdict, CheckStatus::Fail | CheckStatus::Warn))
 }
 
 mod code;

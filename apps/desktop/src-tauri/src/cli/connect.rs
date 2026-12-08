@@ -12,14 +12,13 @@ use zeroize::Zeroizing;
 use super::autofix::github_api::GitHubApi;
 use super::connect_repo;
 use super::connect_seal::seal_for_github;
-use super::connected::{build_candidate_snapshot, scan_this_checkout};
+use super::connected::{audit_checkout, build_candidate_snapshot};
 use crate::connected_codes::{
     printable, wait_for_approval, BaselineRequest, BaselineStatus, CodeRefusal, CodeRequest,
     PollAnswer, ProvisionedReceipt, SecretsToken,
 };
 use crate::connected_export::{encrypt_site_connection, ImportedSiteConnection};
 use crate::connected_service::{ConnectedServiceClient, ConnectedServiceError};
-use crate::db::Database;
 
 const ADDRESS: &str = "The address must be the site's https address, such as https://example.com.";
 const WRITE_REFUSED: &str = "GitHub refused to write the secrets. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.";
@@ -36,7 +35,7 @@ pub struct ConnectArgs {
     pub path: Option<PathBuf>,
 }
 
-/// Use one origin key for the temporary audit and its eventual snapshot.
+/// Validate the site address and return its HTTPS origin.
 pub fn normalized_origin(url: &str) -> Result<String, String> {
     let url = url::Url::parse(url).map_err(|_| ADDRESS)?;
     if url.scheme() != "https"
@@ -113,10 +112,8 @@ async fn connect_with(
         fingerprint_key_version: 1,
         fingerprint_key: *key,
     });
-    let directory = tempfile::tempdir().map_err(|_| "could not prepare the checkout audit")?;
-    let db = Database::open(directory.path().join("audit.db"))?;
     notice(stderr, "Auditing this checkout.")?;
-    let audit = scan_this_checkout(&db, &connection, Some(&root))?;
+    let audit = audit_checkout(Some(&root))?;
     let request = match (
         origin.as_str().try_into(),
         repository.as_str().try_into(),
@@ -185,8 +182,7 @@ async fn connect_with(
         _ => return Err("SiteCMD returned an unexpected connection approval".into()),
     };
     let display_repository = printable(&approved_repository, 200);
-    // The audit's origin remains its lookup key; Connect's entry URL belongs only in the export.
-    let snapshot = build_candidate_snapshot(&db, &connection, &audit, Some(&head))?;
+    let snapshot = build_candidate_snapshot(&connection, &audit, Some(&head.parse()?))?;
     let body = BaselineRequest {
         schema_version: sitecmd_protocol::sync::SCHEMA_VERSION,
         site_id: connection
@@ -400,7 +396,7 @@ async fn write_secrets(
 
 #[cfg(test)]
 #[path = "connect_test_support.rs"]
-mod test_support;
+pub(super) mod test_support;
 #[cfg(test)]
 #[path = "connect_tests.rs"]
 mod tests;

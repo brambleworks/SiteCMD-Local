@@ -58,7 +58,6 @@ file that a guide lists under Guide triggers, review that guide in the same chan
 | Runtime                          | `apps/desktop/src-tauri/src/AGENTS.md`                |
 | Runtime commands                 | `apps/desktop/src-tauri/src/cli/AGENTS.md`            |
 | Code Scan host and scan core     | `apps/desktop/src-tauri/src/core/AGENTS.md`           |
-| Local database                   | `apps/desktop/src-tauri/src/db/AGENTS.md`             |
 | Repository tooling               | `tools/scripts/AGENTS.md`                             |
 | Documentation                    | `docs/AGENTS.md`                                      |
 | CI, Actions, and release scripts | `.github/AGENTS.md`                                   |
@@ -94,12 +93,9 @@ hook or guardrail without explicit permission.
 
 ### Data
 
-- SQLite runs on its dedicated worker thread (convention, not checked), and database closures
-  must be `Send + 'static`, which the compiler enforces. No mutex guard is held across `.await`:
-  Clippy's default `await_holding_lock`, under CI's `-D warnings`.
-- SQL values use `rusqlite::params!` or named parameters, never interpolation (convention, not
-  checked).
-- Session queries must not filter `session_id IS NULL` (convention, not checked).
+- Code Scan opens project SQLite databases only for explicitly requested, read-only schema
+  inspection. No mutex guard is held across `.await` (Clippy's `await_holding_lock`).
+- SQL values use `rusqlite::params!` or named parameters (convention, not checked).
 - Validate outbound targets through `network_policy::validate_url` (convention, not checked).
 
 ### Shared sources

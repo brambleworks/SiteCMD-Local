@@ -4,7 +4,6 @@ use crate::connected_ci::{ci_submission_body, DeploymentFacts};
 use crate::connected_export::ImportedSiteConnection;
 use crate::connected_service::ClaimedJob;
 use crate::core::audit::{audit_project, CodeIssue, CodeScanReport};
-use crate::db::Database;
 use sitecmd_protocol::engine_abi::{Brief, FixTextTarget};
 use sitecmd_protocol::sync::ProjectFingerprintKey;
 use std::path::Path;
@@ -226,17 +225,15 @@ fn collect_autofix_outputs(
 }
 
 fn collect_connected_outputs(root: &Path, outputs: &mut Vec<(String, String)>) {
-    let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(dir.path().join("canary.db")).unwrap();
     let connection = ImportedSiteConnection {
         site_id: "site_canary".into(),
         environment_scope_key: "https://example.com".into(),
         fingerprint_key_version: 1,
         fingerprint_key: [7; 32],
     };
-    let audit = super::super::connected::scan_this_checkout(&db, &connection, Some(root)).unwrap();
+    let audit = super::super::connected::audit_checkout(Some(root)).unwrap();
     let snapshot =
-        super::super::connected::build_candidate_snapshot(&db, &connection, &audit, None).unwrap();
+        super::super::connected::build_candidate_snapshot(&connection, &audit, None).unwrap();
     assert_eq!(snapshot.occurrences.len(), 1);
     assert_eq!(snapshot.occurrences[0].check, "code_scan.standin.rule");
     outputs.push((

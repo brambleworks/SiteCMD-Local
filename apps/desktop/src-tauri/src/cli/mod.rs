@@ -281,13 +281,6 @@ pub fn write_config(sitecmd_dir: &Path, config: &CliConfig) -> Result<(), String
     export::write_file(sitecmd_dir, "config.json", &contents)
 }
 
-pub fn default_desktop_db_path() -> Option<PathBuf> {
-    if let Some(env_path) = std::env::var_os("SITECMD_DB_PATH") {
-        return Some(PathBuf::from(env_path));
-    }
-    crate::app_identity::default_app_db_path()
-}
-
 #[cfg(test)]
 mod tests {
     use super::{read_config, CliConfig};

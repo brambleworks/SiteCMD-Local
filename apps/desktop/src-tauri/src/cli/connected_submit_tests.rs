@@ -1,6 +1,9 @@
 //! Tests for what a pipeline reads when a write is refused, and for the
 //! preview that sends nothing.
 
+#[path = "connected_submit_snapshot_tests.rs"]
+mod snapshot_tests;
+
 use super::*;
 
 use crate::cli::test_support::{clean_checkout, exported_site, through, CI_TOKEN, ENVIRONMENT_URL};
@@ -10,7 +13,6 @@ use crate::connected_service::test_double::{
     request_line, respond_in_sequence, ACCOUNT_INACTIVE_PROBLEM, ENTITLEMENT_SUSPENDED_PROBLEM,
 };
 use crate::connected_service::{ACCOUNT_INACTIVE_NOTICE, ACCOUNT_INACTIVE_RESULT_NOTICE};
-use crate::db::Database;
 use sitecmd_protocol::sync::ProjectFingerprintKey;
 
 const SITE_ID: &str = "site_cli_submit";
@@ -74,7 +76,6 @@ fn submit_args() -> SubmitArgs {
             .parse()
             .expect("fixture identifier"),
         token_env: UNSET_TOKEN_ENV.parse().expect("fixture identifier"),
-        db_path: None,
         project_path: None,
         deployment: facts(),
         dry_run: true,
@@ -473,23 +474,12 @@ fn connected_checkout_accepts_a_ci_workspace_outside_home() {
     )
     .expect("project marker");
 
-    let database = tempfile::tempdir().expect("database directory");
-    let db = Database::open(database.path().join("sitecmd.db")).expect("database");
-    let connection = ImportedSiteConnection {
-        site_id: SITE_ID.parse().expect("fixture identifier"),
-        environment_scope_key: ENVIRONMENT_URL.parse().expect("fixture identifier"),
-        fingerprint_key_version: 1,
-        fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
-    };
-
-    scan_this_checkout(&db, &connection, Some(&root)).expect("connected audit outside HOME");
+    audit_checkout(Some(&root)).expect("connected audit outside HOME");
 }
 
 #[test]
 fn an_audited_checkout_renders_as_the_ci_submission_the_service_reads() {
     let (_repo, root, head) = clean_checkout();
-    let database = tempfile::tempdir().expect("db tempdir");
-    let db = Database::open(database.path().join("sitecmd.db")).expect("database");
     let connection = ImportedSiteConnection {
         site_id: SITE_ID.parse().expect("fixture identifier"),
         environment_scope_key: ENVIRONMENT_URL.parse().expect("fixture identifier"),
@@ -497,9 +487,9 @@ fn an_audited_checkout_renders_as_the_ci_submission_the_service_reads() {
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
 
-    let audit = scan_this_checkout(&db, &connection, Some(&root)).expect("audit");
-    let snapshot =
-        build_candidate_snapshot(&db, &connection, &audit, Some(&head)).expect("snapshot");
+    let audit = audit_checkout(Some(&root)).expect("audit");
+    let snapshot = build_candidate_snapshot(&connection, &audit, Some(&head.parse().unwrap()))
+        .expect("snapshot");
     assert_eq!(
         snapshot.code_basis.kind,
         sitecmd_protocol::sync::CodeBasisKind::ExactCheckout
@@ -527,8 +517,6 @@ fn a_gate_candidate_claims_no_relationship_to_a_deployment() {
     // The same checkout without a deployment to compare against: a branch is
     // not a deployment, so the basis is unknown and resolves nothing.
     let (_repo, root, _head) = clean_checkout();
-    let database = tempfile::tempdir().expect("db tempdir");
-    let db = Database::open(database.path().join("sitecmd.db")).expect("database");
     let connection = ImportedSiteConnection {
         site_id: SITE_ID.parse().expect("fixture identifier"),
         environment_scope_key: ENVIRONMENT_URL.parse().expect("fixture identifier"),
@@ -536,8 +524,8 @@ fn a_gate_candidate_claims_no_relationship_to_a_deployment() {
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
 
-    let audit = scan_this_checkout(&db, &connection, Some(&root)).expect("audit");
-    let snapshot = build_candidate_snapshot(&db, &connection, &audit, None).expect("snapshot");
+    let audit = audit_checkout(Some(&root)).expect("audit");
+    let snapshot = build_candidate_snapshot(&connection, &audit, None).expect("snapshot");
     assert_eq!(
         snapshot.code_basis.kind,
         sitecmd_protocol::sync::CodeBasisKind::Unknown
@@ -577,8 +565,6 @@ fn standin_connected_snapshots_exclude_findings_acknowledged_by_project_policy()
 }"#,
     )
     .expect("suppression config");
-    let database = tempfile::tempdir().expect("db tempdir");
-    let db = Database::open(database.path().join("sitecmd.db")).expect("database");
     let connection = ImportedSiteConnection {
         site_id: SITE_ID.parse().expect("fixture identifier"),
         environment_scope_key: ENVIRONMENT_URL.parse().expect("fixture identifier"),
@@ -586,8 +572,8 @@ fn standin_connected_snapshots_exclude_findings_acknowledged_by_project_policy()
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
 
-    let summary = scan_this_checkout(&db, &connection, Some(&root)).expect("audit");
-    let snapshot = build_candidate_snapshot(&db, &connection, &summary, None).expect("snapshot");
+    let summary = audit_checkout(Some(&root)).expect("audit");
+    let snapshot = build_candidate_snapshot(&connection, &summary, None).expect("snapshot");
 
     assert_eq!(summary.suppressions.ignored_findings, 1);
     assert_eq!(summary.suppressions.stale_suppressions, 0);
@@ -638,7 +624,6 @@ fn live_submit_args(
         connection_export,
         passphrase_env,
         token_env,
-        db_path: Some(workspace.join("sitecmd.db")),
         project_path,
         deployment: DeploymentFacts {
             commit_sha: commit_sha.parse().unwrap(),
@@ -984,12 +969,11 @@ fn standin_postgres_remote_finding_keeps_only_host_class() {
         panic!("expected one hosted occurrence")
     };
     let key = ProjectFingerprintKey::from_bytes([7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN]);
-    let basis = crate::db::connected_payload::ConnectedCodeBasis {
+    let basis = crate::connected_snapshot::ConnectedCodeBasis {
         commit_sha: None,
         kind: sitecmd_protocol::sync::CodeBasisKind::Unknown,
     };
-    let occurrence =
-        crate::db::connected_payload::code_occurrence(observation, &key, &basis).unwrap();
+    let occurrence = crate::connected_snapshot::code_occurrence(observation, &key, &basis).unwrap();
     let body = serde_json::to_string(&occurrence).unwrap();
     assert!(!body.contains(summary));
     for detail in [
@@ -1037,13 +1021,13 @@ fn submission_refuses_an_unknown_rule_id() {
 fn standin_location_hash_never_depends_on_line() {
     // A covert channel from module to network
     let key = ProjectFingerprintKey::from_bytes([7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN]);
-    let basis = crate::db::connected_payload::ConnectedCodeBasis {
+    let basis = crate::connected_snapshot::ConnectedCodeBasis {
         commit_sha: None,
         kind: sitecmd_protocol::sync::CodeBasisKind::Unknown,
     };
     let location_hash = |line| {
         let observations = module_observations("standin.rule", &[line], 1).unwrap();
-        crate::db::connected_payload::code_occurrence(&observations[0], &key, &basis)
+        crate::connected_snapshot::code_occurrence(&observations[0], &key, &basis)
             .unwrap()
             .location_hash
     };

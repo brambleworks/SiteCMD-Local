@@ -1,11 +1,8 @@
 import { ENGINE_CRATES } from "./lib/publication-history-rules.mjs";
 import { expect, test } from "vitest";
-import { exportedTree, realRead, ROOT } from "./guardrail-test-support.mjs";
+import { realRead, ROOT } from "./guardrail-test-support.mjs";
 import { codeScanHostBoundaryFailures } from "./lib/guardrail-code-scan-host-boundary.mjs";
-import { runtimeBoundaryFailures } from "./lib/guardrail-runtime-boundary-rules.mjs";
 import { overlayIo } from "./lib/repo-overlay-io.mjs";
-
-const releaseCheck = { releaseWorkflow: !exportedTree };
 
 test.each(ENGINE_CRATES.map((name) => name.replaceAll("-", "_")))(
   "autofix refuses direct imports from %s",
@@ -23,32 +20,11 @@ test.each(ENGINE_CRATES.map((name) => name.replaceAll("-", "_")))(
   },
 );
 
-test("requires scan run persistence to use a transaction", () => {
-  // Bug: A failed projection update could leave a run committed without its findings.
-  const file = "apps/desktop/src-tauri/src/db/scan_runs.rs";
-  const source = realRead(file);
-  const io = overlayIo(ROOT, new Map([[file, source.replace("conn.transaction()?", "conn")]]));
-  expect(runtimeBoundaryFailures(io.read, io.listFiles, [], releaseCheck).join("\n")).toContain(
-    `${file}::persist_run_batch`,
-  );
-});
-
 test.each([
-  [
-    "admit_scan_execution",
-    `let tx = conn
-                    .transaction()
-                    .map_err(|error| ScanAdmissionError::Storage(error.to_string()))?;`,
-  ],
-  ["finish_scan_execution_component", "let tx = conn.transaction()?;"],
-])("requires %s to use a transaction", (operation, transaction) => {
-  // Bug: Removing the transaction could commit only part of the execution update.
-  const file = "apps/desktop/src-tauri/src/db/scan_executions.rs";
-  const source = realRead(file);
-  const withoutTransaction = source.replace(transaction, "let tx = conn;");
-  expect(withoutTransaction).not.toBe(source);
-  const io = overlayIo(ROOT, new Map([[file, withoutTransaction]]));
-  expect(runtimeBoundaryFailures(io.read, io.listFiles, [], releaseCheck)).toContain(
-    `Multi-step DB writes must run inside a transaction: ${file}::${operation}`,
-  );
+  ["const id = 'code_scan.rule:src/a.ts';", "must stay rule-level"],
+  ["checkId.split(':')", "must not parse or pattern-match canonical Code IDs"],
+])("rejects a path in a code check ID (%s)", (source, message) => {
+  const file = "apps/desktop/src-tauri/src/connected_snapshot.rs";
+  const io = overlayIo(ROOT, new Map([[file, source]]));
+  expect(codeScanHostBoundaryFailures(io.read, io.listFiles).join("\n")).toContain(message);
 });

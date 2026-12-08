@@ -21,8 +21,7 @@ editing that crate.
   synthetic module used in tests. Guide: `crates/engine-host/AGENTS.md`.
 - `crates/protocol/`: wire types shared by the CLI, the engine module, and the connected service.
   Guide: `crates/protocol/AGENTS.md`.
-- `src/`: the runtime source, with guides in `src/cli/AGENTS.md`, `src/core/AGENTS.md`, and
-  `src/db/AGENTS.md`.
+- `src/`: the runtime source, with guides in `src/cli/AGENTS.md` and `src/core/AGENTS.md`.
 - `tests/fixtures/`: shared fixtures, including Connect code-flow responses pinned by commit and
   SHA-256 in `tests/fixtures/connect/code-flow/provenance.json`, fix-template checkouts, the shared
   route storage corpus in `tests/fixtures/sync/route-cases.json`, and the wire identifier corpus
@@ -45,8 +44,8 @@ editing that crate.
    the build target, or for Wasmtime's Pulley interpreter on macOS, and embeds both the original
    and the compiled bytes.
 2. `crates/cli` parses arguments and calls command functions in `sitecmd_runtime::cli`. Those use
-   `src/core/` for Code Scan, `src/db/` for the local store, and `src/connected_service.rs` for the
-   connected service.
+   `src/core/` for Code Scan, `src/connected_snapshot.rs` for in-memory Code Scan snapshots,
+   and `src/connected_service.rs` for the connected service.
 3. The engine module owns check verdicts, coverage, and severity. Callers supply evaluation time
    and typed facts. The module has no clock, filesystem, network, or environment access; it sees
    only what the host hands it.

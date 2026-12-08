@@ -124,12 +124,13 @@ pub(crate) fn print_check_help() {
 pub(crate) fn print_connected_help() {
     eprintln!(
         "SiteCMD connected - Preview or submit a connected-service payload\n\n\
-Usage:\n  sitecmd connected --dry-run --connection-export <PATH> [options]\n  \
-  sitecmd connected --submit --connection-export <PATH> \\\n    \
+Usage:\n  sitecmd connected --submit --connection-export <PATH> \\\n    \
+                    --deployment-id <ID> --commit <SHA> [options]\n  \
+  sitecmd connected --submit --dry-run --connection-export <PATH> \\\n    \
                     --deployment-id <ID> --commit <SHA> [options]\n\n\
 Options:\n  \
-  --dry-run               Print the exact payload without sending it\n  \
-  --submit                Send this checkout's code evidence for a deployment\n  \
+  --submit                Audit this checkout for the named deployment\n  \
+  --dry-run               Print the CI payload without sending it\n  \
   --connection-export <PATH>\n                          Encrypted, credential-free connection export\n  \
   --passphrase-env <NAME> Read the export passphrase from this environment\n                          variable (default: SITECMD_CONNECTION_PASSPHRASE)\n  \
   --token-env <NAME>      Read the CI token from this environment variable\n                          (default: SITECMD_CI_TOKEN)\n  \
@@ -145,12 +146,9 @@ Options:\n  \
   --publish-sequence <N>  Ordinal allocated when publication succeeded\n  \
   --predecessor-deployment-id <ID>\n                          Exact deployment this publication replaced\n  \
   --path <PATH>           Project root to audit (default: working directory)\n  \
-  --db <PATH>             Local SiteCMD SQLite database (sitecmd.db)\n                          (or SITECMD_DB_PATH/default path)\n  \
   --help, -h              Show this help\n\n\
-With no deployment named, --dry-run emits the stored-evidence submission payload\n\
-from the local database, contacting nothing and reserving no submission sequence.\n\
-With one named, it emits the CI submission before server-derived ordering. A\n\
-send reads the site's ordering cursor and attaches the next causal publish fact\n\
+A dry run builds the submission in memory and prints it before server-derived\n\
+ordering. A send reads the site's ordering cursor and attaches the next causal publish fact\n\
 unless explicit ordering flags were supplied; a dry run contacts nothing, so\n\
 preview exact ordering only by supplying those advanced flags.\n\n\
 A submission audits this checkout and sends its code findings bound to the\n\

@@ -1,6 +1,7 @@
 //! Tests checkout claims and omission of unencodable evidence.
 
 use super::*;
+use sitecmd_protocol::coverage::CoverageException;
 
 // The full SHA a clean checkout observes, and the abbreviations a pipeline
 // legitimately states for it.
@@ -17,9 +18,6 @@ fn an_abbreviated_commit_still_names_the_checkout_it_abbreviates() {
 #[test]
 fn a_full_commit_still_names_the_checkout_it_equals() {
     assert!(names_the_same_commit(OBSERVED_SHA, OBSERVED_SHA));
-    // Equality answers first and answers alone, so the abbreviation floor
-    // below can never take back a checkout the stated commit exactly names.
-    assert!(names_the_same_commit("abc123", "abc123"));
 }
 
 #[test]
@@ -27,8 +25,6 @@ fn a_different_commit_is_never_read_as_the_checkout() {
     assert!(!names_the_same_commit("c0ffee2", OBSERVED_SHA));
     assert!(!names_the_same_commit("deadbee", OBSERVED_SHA));
     assert!(!names_the_same_commit("c0ffee", OBSERVED_SHA));
-    // The stated commit is longer than what was observed, so it cannot be an
-    // abbreviation of it.
     assert!(!names_the_same_commit(
         &format!("{OBSERVED_SHA}0"),
         OBSERVED_SHA
@@ -37,21 +33,13 @@ fn a_different_commit_is_never_read_as_the_checkout() {
 }
 
 #[test]
-fn i5_i6_unencodable_pairs_do_not_refuse_the_entire_submission() {
+fn unencodable_coverage_checks_make_the_claim_incomplete() {
     // One unencodable check ID can refuse all of the site's code evidence.
-    let engine = sitecmd_engine_host::load().unwrap();
-    let run = RunMaterial {
-        observed_at: 0,
-        based_on_event_sequence: 0,
-        coverage: ScanCoverageManifest::declared(
-            sitecmd_protocol::coverage::ScanCoverageKind::Project,
-            Vec::new(),
-            vec!["code_scan.bad id".into(), "code_scan.good-id".into()],
-        ),
-        diagnostics: NormalizedRunDiagnostics::default(),
-        stamp: crate::core::engine_release::code_stamp(engine.info(), None),
-    };
-    let coverage = canonical_coverage([&run.coverage]);
+    let coverage = canonical_coverage(ScanCoverageManifest::declared(
+        ScanCoverageKind::Project,
+        Vec::new(),
+        vec!["code_scan.bad id".into(), "code_scan.good-id".into()],
+    ));
     assert!(!coverage.complete);
     assert!(coverage.exceptions.iter().any(
         |e| e.reason == sitecmd_protocol::coverage::CoverageExceptionReason::SessionIncomplete
@@ -61,16 +49,13 @@ fn i5_i6_unencodable_pairs_do_not_refuse_the_entire_submission() {
 }
 
 #[test]
-fn i5_i6_omit_only_unencodable_occurrences() {
+fn an_unencodable_check_does_not_omit_valid_occurrences() {
     // A bad check ID can prevent an otherwise valid code finding from being sent.
     let occurrence = |check: &str| ObservedOccurrence {
-        identity: super::super::OccurrenceIdentity {
-            source: ScanEvidenceSource::CodeScan,
+        identity: OccurrenceIdentity {
             check_id: check.into(),
-            location: OccurrenceLocation::File {
-                rule: "hardcoded-secret".into(),
-                path: "src/a.ts".into(),
-            },
+            rule: "hardcoded-secret".into(),
+            path: "src/a.ts".into(),
             instance_count: 1,
         },
         severity: sitecmd_protocol::vocab::Severity::High,
@@ -85,4 +70,45 @@ fn i5_i6_omit_only_unencodable_occurrences() {
     assert!(valid.is_some());
     assert!(serde_json::to_string(&valid.unwrap()).is_ok());
     assert!(code_occurrence(&occurrence("code_scan.bad id"), &key, &basis).is_none());
+}
+
+const CHECK: &str = "code_scan.n-plus-one-query";
+
+fn assert_incomplete_coverage(coverage: ScanCoverageManifest) {
+    let wire = canonical_coverage(coverage);
+    assert!(!wire.complete, "{wire:?}");
+    assert!(wire.routes.is_empty());
+    assert_eq!(wire.checks, [CHECK.parse::<CheckId>().unwrap()]);
+    assert_eq!(
+        wire.exceptions,
+        [WireCoverageException {
+            route: None,
+            checks_not_run: wire.checks.clone(),
+            reason: CoverageExceptionReason::SessionIncomplete,
+        }]
+    );
+}
+
+#[test]
+fn project_coverage_with_leftover_page_urls_is_incomplete() {
+    // Dropping leftover page URLs can turn partial evidence into a complete claim.
+    let coverage = ScanCoverageManifest::declared(
+        ScanCoverageKind::Project,
+        vec!["https://example.com/page".into()],
+        vec![CHECK.into()],
+    );
+    assert_incomplete_coverage(coverage);
+}
+
+#[test]
+fn project_coverage_with_a_route_exception_is_incomplete() {
+    // Dropping a route exception can let a scan clear a check it did not run.
+    let mut coverage =
+        ScanCoverageManifest::declared(ScanCoverageKind::Project, vec![], vec![CHECK.into()]);
+    coverage.exceptions.push(CoverageException {
+        route: Some("https://example.com/page".into()),
+        checks_not_run: vec![CHECK.into()],
+        reason: CoverageExceptionReason::CheckSkipped,
+    });
+    assert_incomplete_coverage(coverage);
 }

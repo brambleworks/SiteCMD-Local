@@ -83,9 +83,11 @@ sees. The host gets the producer rule ID from the public
 A check ID must appear in the `engine_info` inventory. Severity and confidence
 use closed enums.
 
-`sitecmd connected --dry-run` prints the exact serialized bytes for the
-snapshot it builds without sending them. `CodeOccurrence` contains a check ID,
-a location hash, a count, a severity, a confidence, and a provenance.
+`sitecmd connect`, `sitecmd connected --submit`, and `sitecmd gate` build
+Code Scan snapshots in memory. `sitecmd connected --submit --dry-run` prints
+the CI submission JSON without contacting SiteCMD. It includes the ordering
+members when the caller supplies them explicitly. Each CI occurrence contains
+a check ID, a location hash, a count, a severity, and a confidence.
 
 For an autofix publish job, the host builds the GitHub requests. It checks
 that patches apply to files in the listing, redacts and sanitizes the issue

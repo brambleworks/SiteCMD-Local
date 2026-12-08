@@ -119,48 +119,6 @@ mod scan_type_tests {
             ["fail", "warn"],
         );
     }
-    use std::collections::BTreeSet;
-
-    fn variant_set<const N: usize>(all: [&'static str; N]) -> BTreeSet<&'static str> {
-        all.into_iter().collect()
-    }
-
-    fn constraint_values<'a>(definition: &'a str, marker: &str) -> BTreeSet<&'a str> {
-        definition
-            .split_once(marker)
-            .unwrap_or_else(|| panic!("missing scan_executions.{marker} constraint"))
-            .1
-            .split_once('(')
-            .expect("CHECK IN list")
-            .1
-            .split_once(')')
-            .expect("CHECK list body")
-            .0
-            .split(',')
-            .map(|value| value.trim().trim_matches('\''))
-            .collect()
-    }
-
-    /// Keep enum vocabularies synchronized with schema CHECK constraints.
-    #[test]
-    fn scan_type_vocabularies_match_schema_check_constraints() {
-        // A later migration can change the installed web_focus constraint.
-        let conn = crate::db::test_helpers::migrated_conn();
-        let definition: String = conn
-            .query_row(
-                "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'scan_executions'",
-                [],
-                |row| row.get(0),
-            )
-            .expect("read migrated scan_executions schema");
-        let scan_variants = variant_set(ScanType::ALL.map(|s| s.as_str()));
-        assert_eq!(
-            constraint_values(&definition, "web_focus IN"),
-            scan_variants,
-            "ScanType variants and scan_executions.web_focus disagree"
-        );
-    }
-
     #[test]
     fn scan_types_round_trip_and_reject_unknown_values() {
         for scan_type in ScanType::ALL {

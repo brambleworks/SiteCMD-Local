@@ -2037,9 +2037,8 @@ nothing else, which is the honest answer.
   from the record that a takeover does not change, so a receiver that
   deduplicates by that key sees one effect. Generic deploy hooks do not
   use the header: they deduplicate by `(site_id, event_id)` in the
-  deploy-door receipts (`site_hook_receipts`). Local precedent exists in
-  `scan_executions.idempotency_key UNIQUE`; server precedent in the
-  activation nonce and the hashed webhook event id.
+  deploy-door receipts (`site_hook_receipts`). The service also deduplicates
+  activation nonces and hashed webhook event IDs.
 - **Limits, v1 values:** request bodies are bounded per route (4 KiB
   unless the route states otherwise; restore reapplication uses this
   default. A route that takes an `Idempotency-Key` and reads no body of
@@ -4919,56 +4918,20 @@ key version, so the old pair is obsolete as well. The CLI attempts revocation,
 prints the secret-write refusal, sends no provisioning report, and recovers
 through the same command with a new code and key.
 
-The local producer behavior and the service's access rules are distinct:
+The CLI builds connected Code Scan snapshots in memory for `connect`,
+`connected --submit`, and `gate`. Snapshots carry the module manifest digest,
+checkout provenance, coverage, and keyed occurrence identities. The gate
+uses an unknown deployment basis. Connect and submit compare the checkout
+provenance against the commit for that baseline or deployment.
 
-1. **Release provenance.** Every persisted scan run carries the engine release,
-   capability-manifest digest, canonicalizer, crawl profile, execution profile,
-   and captured scope revision. Findings inherit those facts from their run.
-   The recorded check inventory makes added, retired, and re-contracted checks
-   distinguishable during comparisons.
-2. **Pair-precise coverage.** Coverage claims are derived from execution
-   outcomes. Verdicts prove execution, skipped checks become explicit
-   exceptions, incomplete sessions cannot prove absence, and dynamic families
-   declare their executed members. One `covers(route, check)` implementation
-   governs local reconciliation and connected submissions.
-3. **Verification provenance.** Lifecycle storage records who proved a
-   verification. A user claim maps to `claimed_fixed`; only comparable local,
-   hosted, or CI evidence can produce `verified_fixed`. Re-observation becomes
-   a regression only after evidence had proved absence.
-4. **Ordering and offline intent.** Desktop producers allocate durable,
-   local submission sequences and capture the event watermark at
-   scan start. Connect keys submissions by the sending credential's actor,
-   `user:<subject>` or `token:<token_id>`. Revision-guarded lifecycle decisions enter a transactional
-   outbox with their original basis and idempotency key. The shipped
-   desktop cannot deliver these mutations with its installation token;
-   a personal token is also refused because the route requires sign-in.
-   Pulling newer state never rebases an offline decision.
-5. **Canonical payload and inspectors.** The database builds the wire payload
-   from persisted runs, scope, lifecycle state, coverage, engine stamps, and
-   bootstrap tombstones. The desktop inspector and the standalone CLI
-   `connected --dry-run` render that exact serialization without allocating a
-   sequence or sending it. CI code-gate submissions use the same builder.
-6. **Credential custody and transfer.** The shipped desktop stores the
-   retired installation token and project fingerprint keys in the OS
-   credential store. Encrypted connection exports carry site metadata
-   and the fingerprint key, never the installation token. Connect refuses
-   that token. A direct client using personal tokens must keep them in
-   its credential store and exclude them from SQLite and connection
-   exports. Key rotation keeps a pending key until the completing snapshot
-   commits. Key-rotation mutations require a signed-in person through the
-   dashboard; the desktop cannot authorize them.
-7. **Bootstrap derivation.** Bootstrap is the union of current canonical groups
-   and stored lifecycle overrides. Last-known occurrences come from the most
-   recent complete execution that saw each group. Unknown or malformed state
-   fails closed instead of being repaired by guesswork.
-8. **Source boundaries.** The desktop submission schema carries Web and
-   Code Scan observations and bootstrap lifecycle state. Later lifecycle
-   changes use the separate signed-in mutation route. CI can submit code
-   evidence and deployment
-   provenance but cannot mutate groups or claim a desktop submission sequence.
+`sitecmd connected --submit --dry-run` prints the CI submission JSON without
+contacting Connect. It includes explicit publish ordering when the caller
+supplies the ordering flags. CI submissions carry code evidence and deployment
+facts. Connect assigns CI occurrence provenance and sequences accepted events.
 
-Changes to any of these invariants must update the shared wire types, inspector
-serialization, CLI behavior, and conformance fixtures in the same change.
+Connection exports carry encrypted site metadata and a project fingerprint
+key. CI credentials are supplied separately. Key rotation and lifecycle
+mutations are subject to the service's authorization rules.
 
 ## Disclosure contract
 

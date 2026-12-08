@@ -224,9 +224,6 @@ fn i3_provider_flags_survive_the_deploy_and_submit_parsers() {
                 .map(str::to_string),
         )
         .expect("provider submit flags");
-        let ConnectedInvocation::Submit(submit) = submit else {
-            panic!("submit invocation");
-        };
         assert_eq!(
             submit.deployment.provider_deployment_id.as_str(),
             "github:owner/repo@42"

@@ -31,7 +31,6 @@ import {
   ciCostSafetyFailures,
   deployWorkflowHardeningFailures,
 } from "./lib/guardrail-ci-cost-rules.mjs";
-import { unifiedScanArchitectureFailures } from "./lib/guardrail-unified-scan-rules.mjs";
 import { workflowSafetyFailures } from "./lib/guardrail-workflow-rules.mjs";
 import { releaseWorkflowSafetyFailures } from "./lib/guardrail-release-workflow-rules.mjs";
 import { commentQualityFailures } from "./lib/guardrail-comment-quality-rules.mjs";
@@ -228,7 +227,6 @@ export const rules = Object.freeze({
   stripComments,
   stripNonCode,
   supplyChainSafetyFailures,
-  unifiedScanArchitectureFailures,
   versionSyncFailures,
   workflowSafetyFailures,
 });

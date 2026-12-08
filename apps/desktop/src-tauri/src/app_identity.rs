@@ -2,7 +2,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub const STORAGE_DIR_NAME: &str = "com.sitecmd.app";
-pub const APP_DB_FILENAME: &str = "sitecmd.db";
 
 fn default_app_data_root() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
@@ -33,10 +32,6 @@ fn default_app_data_root() -> Option<PathBuf> {
 
 pub fn default_storage_dir() -> Option<PathBuf> {
     default_app_data_root().map(|root| root.join(STORAGE_DIR_NAME))
-}
-
-pub fn default_app_db_path() -> Option<PathBuf> {
-    default_storage_dir().map(|dir| dir.join(APP_DB_FILENAME))
 }
 
 pub fn ensure_private_directory(path: &Path) -> io::Result<()> {

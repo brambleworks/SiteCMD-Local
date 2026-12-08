@@ -74,7 +74,14 @@ impl Drop for Harness {
 }
 
 impl Harness {
-    pub async fn new(mut replies: Vec<Reply>) -> Self {
+    pub async fn new(replies: Vec<Reply>) -> Self {
+        Self::new_observing_requests(replies, |_| {}).await
+    }
+
+    async fn new_observing_requests(
+        mut replies: Vec<Reply>,
+        observe: impl Fn(&str) + Send + 'static,
+    ) -> Self {
         let checkout = tempfile::tempdir().unwrap();
         let path = checkout.path();
         std::fs::write(path.join("package.json"), "{\"name\":\"connect-test\"}\n").unwrap();
@@ -154,6 +161,7 @@ impl Harness {
                 let headers = std::str::from_utf8(&bytes[..header_end]).unwrap();
                 let first = headers.lines().next().unwrap();
                 let route = first.strip_suffix(" HTTP/1.1").unwrap().to_string();
+                observe(&route);
                 captured.lock().unwrap().push(Request {
                     route,
                     body: Zeroizing::new(
@@ -240,6 +248,18 @@ impl Harness {
             .unwrap();
         Zeroizing::new(self.key.unseal(&sealed).unwrap())
     }
+}
+
+pub(in crate::cli) async fn connect_observing_audit(
+    observe: impl Fn() + Send + 'static,
+) -> Result<String, String> {
+    let harness = Harness::new_observing_requests(success(1), move |route| {
+        if route == "POST /v1/cli/codes" {
+            observe();
+        }
+    })
+    .await;
+    harness.run().await.0
 }
 
 pub(super) fn success(version: i64) -> Vec<Reply> {

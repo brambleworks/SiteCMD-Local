@@ -60,7 +60,7 @@ Exit codes:
   `/tools/scripts/lib/guardrail-cli-surface-rules.mjs`.
 - `scan` has no `--type` option; categories go through `--categories` with the ten category keys:
   `src/tests.rs`.
-- Help never attributes the local store to the removed desktop app: `tests/no_desktop_handoff.rs`.
+- Connected command help describes the standalone CLI flow: `tests/no_desktop_handoff.rs`.
 - A release binary never prints `+unpinned`, and `engine info --json` reports the digest in
   `/engine.lock`: `/tools/scripts/verify-engine-pin.mjs`, tested by `/tools/scripts/engine-pin.test.mjs`.
   `/.github/workflows/release.yml` runs it on every release target.
@@ -84,7 +84,7 @@ The integration tests find the binary through `CARGO_BIN_EXE_sitecmd_cli` or
 - Depends on `sitecmd-runtime` (`../runtime/Cargo.toml`) for every command.
 - README.md, `/tools/scripts/sitecmd.mjs`, the installers, and the Actions in `/.github/actions/`
   call this binary. `/.github/workflows/release.yml` builds and packages it as `sitecmd`.
-- `sitecmd gate` builds its candidate in memory.
+- `sitecmd gate`, `sitecmd connect`, and `sitecmd connected --submit` build snapshots in memory.
 - `/packaging/npm/cli/bin/sitecmd.js` launches the binary from the platform npm package.
 
 ## Guide triggers

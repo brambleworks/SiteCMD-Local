@@ -8,14 +8,14 @@ use zeroize::Zeroizing;
 use crate::connected_ci::{ci_submission_body, DeploymentFacts, PublishOrdering};
 use crate::connected_export::{decrypt_site_connection, ImportedSiteConnection};
 use crate::connected_service::{CiDeploymentHead, ConnectedServiceClient, ConnectedServiceError};
+use crate::connected_snapshot::{collapse_code_observations, ObservedOccurrence};
 use crate::core::audit::{
     code_producer_rule_id, resolved_issue_id, INCONSISTENT_CODE_RULE, UNKNOWN_CODE_RULE,
 };
-use crate::db::{collapse_code_observations, Database, ObservedOccurrence};
 
 use super::audit_suppressions::SuppressedAudit;
 
-use super::connected::{build_candidate_snapshot, read_connection_export, scan_this_checkout};
+use super::connected::{audit_checkout, build_candidate_snapshot, read_connection_export};
 use super::{settle, ConnectStop};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +23,6 @@ pub struct SubmitArgs {
     pub connection_export: PathBuf,
     pub passphrase_env: String,
     pub token_env: String,
-    pub db_path: Option<PathBuf>,
     pub project_path: Option<PathBuf>,
     pub deployment: DeploymentFacts,
     /// Render the exact submission and send nothing.
@@ -69,18 +68,7 @@ fn open_connection(
     decrypt_site_connection(&serialized, &passphrase)
 }
 
-fn open_database(db_path: Option<PathBuf>) -> Result<Database, String> {
-    let db_path = db_path
-        .or_else(super::default_desktop_db_path)
-        .ok_or_else(|| {
-            "could not locate the local SiteCMD SQLite database (sitecmd.db)".to_string()
-        })?;
-    crate::app_identity::validate_private_file_target(&db_path)
-        .map_err(|error| format!("refused unsafe SiteCMD database path: {error}"))?;
-    Database::open(db_path)
-}
-
-/// Audit and submit this checkout rather than stale desktop state.
+/// Audit and submit this checkout's findings for a deployment.
 /// Dry runs omit credential-derived publish ordering and print only local data.
 pub async fn run_submit(args: SubmitArgs) -> Result<String, String> {
     run_submit_with(args, ConnectedServiceClient::configured).await
@@ -139,13 +127,11 @@ async fn submit(
     }
     args.deployment.validate()?;
 
-    let db = open_database(args.db_path)?;
-    let audit_summary = scan_this_checkout(&db, &connection, args.project_path.as_deref())?;
+    let audit_summary = audit_checkout(args.project_path.as_deref())?;
     if let Some(notice) = audit_summary.notice() {
         eprintln!("{notice}");
     }
     let snapshot = build_candidate_snapshot(
-        &db,
         &connection,
         &audit_summary,
         Some(&args.deployment.commit_sha),

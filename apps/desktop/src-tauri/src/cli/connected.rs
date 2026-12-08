@@ -1,89 +1,25 @@
-//! Inspect the exact connected payload from the standalone CLI.
+//! Audit a checkout and grade connected evidence against the site baseline.
 
 use crate::time::now_millis;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use sitecmd_protocol::sync::ProjectFingerprintKey;
+use jiff::Timestamp;
+use sitecmd_protocol::coverage::ScanCoverageManifest;
+use sitecmd_protocol::sync::{wire::CommitSha, CodeSnapshot, ProjectFingerprintKey};
 use zeroize::Zeroizing;
 
 use crate::connected_export::{
     decrypt_site_connection, ImportedSiteConnection, MAX_CONNECTION_EXPORT_BYTES,
 };
 use crate::connected_service::ConnectedServiceClient;
-use crate::connected_workflow::proposed_submission_sequence;
+use crate::connected_snapshot::{build_code_snapshot, ObservedOccurrence};
 use crate::core::audit::connected_audit_at;
 use crate::core::code_provenance::CodeCheckoutProvenance;
-use crate::db::{ConnectedSubmissionRequest, Database, ObservedOccurrence};
+use crate::core::normalized_scan::code_coverage;
 
 use super::{settle, ConnectStop};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConnectedArgs {
-    pub dry_run: bool,
-    pub connection_export: PathBuf,
-    pub passphrase_env: String,
-    pub db_path: Option<PathBuf>,
-}
-
-pub fn build_dry_run_payload(
-    db: &Database,
-    connection: &ImportedSiteConnection,
-) -> Result<String, String> {
-    // Any epoch the service coordinated is usable; the snapshot below is
-    // stamped with the export's own version. Zero never named a key.
-    if connection.fingerprint_key_version < 1 {
-        return Err("the connection export carries an invalid fingerprint key version".into());
-    }
-    let project_id = db
-        .find_project_for_url_result(&connection.environment_scope_key)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| {
-            format!(
-                "no local SiteCMD project contains environment {}",
-                connection.environment_scope_key
-            )
-        })?;
-    let binding = db
-        .get_connected_site(project_id, &connection.environment_scope_key)
-        .map_err(|error| error.to_string())?;
-    if binding
-        .as_ref()
-        .is_some_and(|site| site.site_id != connection.site_id)
-    {
-        return Err(
-            "the connection export belongs to a different connected site than this environment"
-                .into(),
-        );
-    }
-    let include_groups = binding
-        .as_ref()
-        .is_none_or(|site| site.bootstrapped_at.is_none());
-    let producer = db
-        .get_producer_identity()
-        .map_err(|error| error.to_string())?;
-    let submission_sequence = proposed_submission_sequence(producer.as_ref())?;
-    let submission = db
-        .build_connected_submission(
-            project_id,
-            &connection.environment_scope_key,
-            ConnectedSubmissionRequest {
-                site_id: connection.site_id.clone(),
-                submission_sequence,
-                include_groups,
-                fingerprint_key: Some(ProjectFingerprintKey::from_bytes(
-                    connection.fingerprint_key,
-                )),
-                fingerprint_key_version: connection.fingerprint_key_version,
-                deployed_commit: None,
-            },
-        )
-        .map_err(|error| error.to_string())?;
-    submission
-        .render_for_inspection()
-        .map_err(|error| format!("failed to render connected payload: {error}"))
-}
 
 pub(crate) fn read_connection_export(path: &std::path::Path) -> Result<String, String> {
     crate::app_identity::validate_private_file_target(path)
@@ -115,12 +51,6 @@ pub struct GateArgs {
     pub outputs: Option<PathBuf>,
 }
 
-pub(super) struct CheckoutAuditSummary {
-    run_id: i64,
-    occurrences: Vec<ObservedOccurrence>,
-    pub(super) suppressions: CheckoutSuppressions,
-}
-
 pub(super) struct CheckoutSuppressions {
     pub ignored_findings: usize,
     pub stale_suppressions: usize,
@@ -138,13 +68,13 @@ impl CheckoutSuppressions {
     }
 }
 
-impl CheckoutAuditSummary {
+impl CheckoutAudit {
     pub(super) fn notice(&self) -> Option<String> {
         self.suppressions.notice()
     }
 }
 
-/// Evaluate a desktop-shaped candidate without mutating connected site state.
+/// Evaluate a checkout candidate without mutating connected site state.
 pub async fn run_gate(args: GateArgs) -> Result<(u8, String), String> {
     run_gate_with(args, ConnectedServiceClient::configured).await
 }
@@ -204,19 +134,8 @@ async fn gate(
         return Err(format!("{} is empty", args.token_env).into());
     }
     let connection = decrypt_site_connection(&serialized, &passphrase)?;
-    if connection.fingerprint_key_version < 1 {
-        return Err("the connection export carries an invalid fingerprint key version".into());
-    }
-    let root = checkout_root(args.project_path.as_deref())?;
-    let audit = audit_checkout(&root)?;
-    let snapshot = crate::db::connected_payload::build_gate_code_snapshot(
-        audit.checked_at.saturating_add(audit.duration_ms as i64),
-        audit.provenance,
-        audit.occurrences,
-        ProjectFingerprintKey::from_bytes(connection.fingerprint_key),
-        connection.fingerprint_key_version,
-    )
-    .map_err(|error| error.to_string())?;
+    let audit = audit_checkout(args.project_path.as_deref())?;
+    let snapshot = build_candidate_snapshot(&connection, &audit, None)?;
     let client = connect(token.trim())?;
     let verdict = client
         .gate(
@@ -255,102 +174,57 @@ fn checkout_root(project_path: Option<&Path>) -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot resolve project path: {error}"))
 }
 
-struct CheckoutAudit {
-    report: crate::core::audit::CodeScanReport,
+pub(super) struct CheckoutAudit {
+    observed_at: Timestamp,
     occurrences: Vec<ObservedOccurrence>,
     provenance: CodeCheckoutProvenance,
-    checked_at: i64,
-    duration_ms: u64,
-    suppressions: CheckoutSuppressions,
+    coverage: ScanCoverageManifest,
+    pub(super) suppressions: CheckoutSuppressions,
 }
 
-fn audit_checkout(root: &Path) -> Result<CheckoutAudit, String> {
+pub(super) fn audit_checkout(project_path: Option<&Path>) -> Result<CheckoutAudit, String> {
+    let root = checkout_root(project_path)?;
     let display = root.to_string_lossy();
     let before = CodeCheckoutProvenance::capture(&display);
     let started = std::time::Instant::now();
     let now_ms = now_millis();
-    let (wire, report) = connected_audit_at(root, now_ms).map_err(|error| error.to_string())?;
+    let (wire, report) = connected_audit_at(&root, now_ms).map_err(|error| error.to_string())?;
     let engine = sitecmd_engine_host::load().map_err(|error| error.to_string())?;
-    let audit = super::audit_suppressions::apply_project_suppressions_at(root, report, now_ms)?;
+    let audit = super::audit_suppressions::apply_project_suppressions_at(&root, report, now_ms)?;
     let occurrences =
         super::connected_submit::submission_observations(&wire, &audit, engine.info())?;
     let provenance = before.confirm_unchanged(CodeCheckoutProvenance::capture(&display));
+    let observed_at =
+        Timestamp::from_millisecond(now_ms.saturating_add(started.elapsed().as_millis() as i64))
+            .map_err(|error| error.to_string())?;
     let suppressions = CheckoutSuppressions {
         ignored_findings: audit.ignored_findings.len(),
         stale_suppressions: audit.stale_suppression_count(),
         configured_suppressions: audit.suppressions.len(),
     };
     Ok(CheckoutAudit {
-        report: audit.report,
+        observed_at,
         occurrences,
         provenance,
-        checked_at: now_ms,
-        duration_ms: started.elapsed().as_millis() as u64,
+        coverage: code_coverage(engine.info()),
         suppressions,
     })
 }
 
-/// Audit and persist the working tree for a connected submission.
-pub(super) fn scan_this_checkout(
-    db: &Database,
-    connection: &ImportedSiteConnection,
-    project_path: Option<&Path>,
-) -> Result<CheckoutAuditSummary, String> {
-    let root = checkout_root(project_path)?;
-    let display = root.to_string_lossy().into_owned();
-    let name = root
-        .file_name()
-        .map(|name| name.to_string_lossy())
-        .unwrap_or("project".into());
-
-    let project_id = db
-        .upsert_project(&name, &display, None)
-        .map_err(|error| error.to_string())?;
-    db.add_environment(
-        project_id,
-        &connection.environment_scope_key,
-        "Production",
-        "production",
-        "cli",
-    )
-    .map_err(|error| error.to_string())?;
-
-    let audit = audit_checkout(&root)?;
-    let run_id = db
-        .save_code_scan_with_provenance(
-            project_id,
-            Some(connection.environment_scope_key.clone()),
-            display,
-            &audit.report,
-            audit.duration_ms,
-            audit.provenance,
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(CheckoutAuditSummary {
-        run_id,
-        occurrences: audit.occurrences,
-        suppressions: audit.suppressions,
-    })
-}
-
-/// A deployed commit upgrades a clean checkout to exact-checkout evidence.
 pub(super) fn build_candidate_snapshot(
-    db: &Database,
     connection: &ImportedSiteConnection,
-    audit: &CheckoutAuditSummary,
-    deployed_commit: Option<&str>,
-) -> Result<sitecmd_protocol::sync::CodeSnapshot, String> {
-    if connection.fingerprint_key_version < 1 {
-        return Err("the connection export carries an invalid fingerprint key version".into());
-    }
-    db.build_audited_code_snapshot(
-        audit.run_id,
-        audit.occurrences.clone(),
-        ProjectFingerprintKey::from_bytes(connection.fingerprint_key),
-        connection.fingerprint_key_version,
+    audit: &CheckoutAudit,
+    deployed_commit: Option<&CommitSha>,
+) -> Result<CodeSnapshot, String> {
+    build_code_snapshot(
+        audit.observed_at,
+        &audit.provenance,
         deployed_commit,
+        &audit.occurrences,
+        &ProjectFingerprintKey::from_bytes(connection.fingerprint_key),
+        connection.fingerprint_key_version,
+        audit.coverage.clone(),
     )
-    .map_err(|error| error.to_string())
 }
 
 /// CI-native output: counts, the threshold that produced the verdict, and the
@@ -382,36 +256,6 @@ fn render_verdict(verdict: &crate::connected_service::GateVerdict) -> String {
     lines.join("\n")
 }
 
-pub fn run(args: ConnectedArgs) -> Result<String, String> {
-    if !args.dry_run {
-        return Err("connected currently requires --dry-run".into());
-    }
-    let serialized = read_connection_export(&args.connection_export)?;
-    let passphrase = Zeroizing::new(std::env::var(&args.passphrase_env).map_err(|_| {
-        format!(
-            "set {} to the connection export passphrase",
-            args.passphrase_env
-        )
-    })?);
-    let connection = decrypt_site_connection(&serialized, &passphrase)?;
-    let db_path = args
-        .db_path
-        .or_else(crate::cli::default_desktop_db_path)
-        .ok_or_else(|| {
-            "could not locate the local SiteCMD SQLite database (sitecmd.db)".to_string()
-        })?;
-    crate::app_identity::validate_private_file_target(&db_path)
-        .map_err(|error| format!("refused unsafe SiteCMD database path: {error}"))?;
-    if !db_path.is_file() {
-        return Err(format!(
-            "The local SiteCMD SQLite database does not exist at {}",
-            db_path.display()
-        ));
-    }
-    let db = Database::open(db_path)?;
-    build_dry_run_payload(&db, &connection)
-}
-
 #[cfg(feature = "test-support")]
 pub struct CheckoutSuppressionCounts {
     pub ignored_findings: usize,
@@ -421,7 +265,6 @@ pub struct CheckoutSuppressionCounts {
 
 #[cfg(feature = "test-support")]
 pub fn audit_checkout_snapshot(
-    db: &Database,
     connection: &ImportedSiteConnection,
     path: &std::path::Path,
 ) -> Result<
@@ -431,8 +274,8 @@ pub fn audit_checkout_snapshot(
     ),
     String,
 > {
-    let audit = scan_this_checkout(db, connection, Some(path))?;
-    let snapshot = build_candidate_snapshot(db, connection, &audit, None)?;
+    let audit = audit_checkout(Some(path))?;
+    let snapshot = build_candidate_snapshot(connection, &audit, None)?;
     let counts = CheckoutSuppressionCounts {
         ignored_findings: audit.suppressions.ignored_findings,
         stale_suppressions: audit.suppressions.stale_suppressions,
@@ -446,132 +289,13 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::cli::test_support::{clean_checkout, exported_site, through, ENVIRONMENT_URL};
+    use crate::cli::test_support::{clean_checkout, exported_site, through};
     use crate::connected_service::test_double::{
         request_line, respond_in_sequence, ACCOUNT_INACTIVE_PROBLEM, ENTITLEMENT_SUSPENDED_PROBLEM,
     };
     use crate::connected_service::ACCOUNT_INACTIVE_GATE_NOTICE;
 
-    const SITE_ID: &str = "site_cli_preview";
     const GATE_SITE_ID: &str = "site_cli_gate";
-
-    fn fixture() -> (tempfile::TempDir, Database, i64, ImportedSiteConnection) {
-        let directory = tempfile::tempdir().expect("tempdir");
-        let db = Database::open(directory.path().join("sitecmd.db")).expect("database");
-        let project_id = db
-            .upsert_project(
-                "CLI Preview",
-                directory.path().to_str().expect("path"),
-                None,
-            )
-            .expect("project");
-        db.add_environment(
-            project_id,
-            ENVIRONMENT_URL,
-            "Production",
-            "production",
-            "test",
-        )
-        .expect("environment");
-        let connection = ImportedSiteConnection {
-            site_id: SITE_ID.into(),
-            environment_scope_key: ENVIRONMENT_URL.into(),
-            fingerprint_key_version: 1,
-            fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
-        };
-        (directory, db, project_id, connection)
-    }
-
-    fn seed_binding(
-        db: &Database,
-        project_id: i64,
-        site_id: &'static str,
-        bootstrapped_at: Option<i64>,
-    ) {
-        db.execute(move |conn| {
-            conn.execute(
-                "INSERT INTO connected_sites (project_id, env_url, site_id, connected_at, bootstrapped_at)
-                 VALUES (?1, ?2, ?3, 10, ?4)",
-                rusqlite::params![project_id, ENVIRONMENT_URL, site_id, bootstrapped_at],
-            )
-        }).unwrap().unwrap();
-    }
-
-    #[test]
-    fn dry_run_renders_the_exact_submission_without_allocating_a_sequence() {
-        let (_directory, db, _project_id, connection) = fixture();
-        assert_eq!(db.get_producer_identity().expect("producer"), None);
-
-        let rendered = build_dry_run_payload(&db, &connection).expect("dry run");
-        let payload: Value = serde_json::from_str(&rendered).expect("payload JSON");
-
-        assert_eq!(payload["site_id"], SITE_ID);
-        assert_eq!(payload["submission_sequence"], 1);
-        assert_eq!(payload["groups"]["mode"], "bootstrap");
-        assert_eq!(db.get_producer_identity().expect("producer"), None);
-    }
-
-    #[test]
-    fn dry_run_uses_the_next_sequence_and_omits_groups_after_bootstrap() {
-        let (_directory, db, project_id, connection) = fixture();
-        seed_binding(&db, project_id, SITE_ID, Some(11));
-        db.execute(|conn| {
-            conn.execute(
-                "INSERT INTO connected_producer
-                    (id, installation_id, submission_sequence, minted_at)
-                 VALUES (1, 'test-installation', 1, 12)",
-                [],
-            )
-        })
-        .unwrap()
-        .unwrap();
-
-        let rendered = build_dry_run_payload(&db, &connection).expect("dry run");
-        let payload: Value = serde_json::from_str(&rendered).expect("payload JSON");
-
-        assert_eq!(payload["submission_sequence"], 2);
-        assert!(payload.get("groups").is_none());
-        assert_eq!(
-            db.get_producer_identity()
-                .expect("producer")
-                .expect("identity")
-                .last_submission_sequence,
-            1
-        );
-    }
-
-    #[test]
-    fn dry_run_refuses_an_export_for_a_different_bound_site() {
-        let (_directory, db, project_id, connection) = fixture();
-        seed_binding(&db, project_id, "site_other", None);
-
-        let error = build_dry_run_payload(&db, &connection).expect_err("site mismatch");
-
-        assert!(error.contains("different connected site"), "{error}");
-    }
-
-    #[test]
-    fn dry_run_names_the_missing_local_sqlite_database() {
-        // A missing local database was reported as belonging to the desktop app.
-        let directory = tempfile::tempdir().expect("tempdir");
-        let (connection_export, passphrase_env, _) =
-            exported_site(directory.path(), SITE_ID, "SITECMD_TEST_MISSING_PREVIEW_DB");
-        let db_path = directory.path().join("sitecmd.db");
-        let error = run(ConnectedArgs {
-            dry_run: true,
-            connection_export,
-            passphrase_env,
-            db_path: Some(db_path.clone()),
-        })
-        .expect_err("database is missing");
-        assert_eq!(
-            error,
-            format!(
-                "The local SiteCMD SQLite database does not exist at {}",
-                db_path.display()
-            )
-        );
-    }
 
     fn gate_args(
         workspace: &std::path::Path,

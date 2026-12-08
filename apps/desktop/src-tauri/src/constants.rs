@@ -2,9 +2,6 @@
 
 use std::time::Duration;
 
-/// Upper bound for a normal operation on the serialized database worker.
-pub const DB_OP_TIMEOUT: Duration = Duration::from_secs(60);
-
 /// Default timeout for external API calls (integrations, registries)
 pub const API_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -77,11 +74,6 @@ pub const CONNECTED_PROVISIONED_MAX_ATTEMPTS: usize = 3;
 pub const CONNECTED_PROVISIONED_RETRY_DELAY: Duration = Duration::from_secs(1);
 /// A longer server wait ends this invocation without retrying early.
 pub const CONNECTED_PROVISIONED_MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
-
-/// A duplicate action key may return a settled execution for this long after
-/// completion. Planned and running executions are always reusable; a terminal
-/// key older than this is rejected and can never start new collection.
-pub const SCAN_IDEMPOTENCY_RETRY_WINDOW_SECS: i64 = 15 * 60;
 
 #[cfg(test)]
 mod tests {

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use sitecmd_protocol::engine_abi::{EngineInfo, FixTextTarget};
+use sitecmd_protocol::engine_abi::EngineInfo;
 
 use crate::core::audit::{code_producer_rule_id, CodeScanReport, UNKNOWN_CODE_RULE};
 use crate::core::code_provenance::CodeCheckoutProvenance;
@@ -35,29 +35,13 @@ pub(super) fn normalize_code_scan_with_inventory(
             issues.push((issue, ordinal, rule));
         }
     }
-    let framework = report.framework.as_deref().unwrap_or("not detected");
-    let prompts = crate::core::fixes::fix_text(
-        issues
-            .iter()
-            .map(|(issue, _, _)| {
-                let mut issue = (*issue).clone();
-                issue.evidence = None;
-                issue.absolute_path.clear();
-                FixTextTarget::Code {
-                    issue: Box::new(issue),
-                    framework: framework.into(),
-                }
-            })
-            .collect(),
-    )?;
     let findings = issues
         .into_iter()
-        .zip(prompts)
-        .map(|((issue, ordinal, rule), fix_prompt)| {
+        .map(|(issue, ordinal, rule)| {
             let canonical_check_id = rule.check_id.clone();
-            let mut persisted_issue = issue.clone();
-            persisted_issue.check_id = canonical_check_id.clone();
-            let mut detail = serde_json::to_value(&persisted_issue)?;
+            let mut normalized_issue = issue.clone();
+            normalized_issue.check_id = canonical_check_id.clone();
+            let mut detail = serde_json::to_value(&normalized_issue)?;
             detail["suppressionOrdinal"] = serde_json::json!(ordinal);
             Ok(NormalizedFinding {
                 occurrence_id: code_scan_occurrence_id(issue),
@@ -73,7 +57,6 @@ pub(super) fn normalize_code_scan_with_inventory(
                 confidence_reason: issue.confidence_reason.clone(),
                 title: issue.title.clone(),
                 description: issue.description.clone(),
-                fix_prompt: Some(fix_prompt),
                 producer_fix_prompt: issue.likely_fix.clone(),
                 manual_fix: None,
                 why_it_matters: issue.why_now.clone(),

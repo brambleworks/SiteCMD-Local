@@ -13,7 +13,7 @@ export function privateStorageSafetyFailures(read) {
     !auditLog.includes("restrict_open_private_file(&file)")
   ) {
     failures.push(
-      "CLI private state must keep app-data and log directories owner-only, keep database/audit/debug-secret files owner-only, and refuse symlink file writes.",
+      "CLI private state must keep app-data and log directories owner-only, keep audit and debug-secret files owner-only, and refuse symlink file writes.",
     );
   }
 

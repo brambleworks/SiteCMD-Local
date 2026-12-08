@@ -6,7 +6,6 @@ mod database_snapshot;
 pub mod database_targets;
 mod engine_facts;
 pub mod engine_io;
-pub mod engine_release;
 mod filesystem;
 pub mod fix_templates;
 pub(crate) mod fixes;
@@ -15,7 +14,6 @@ pub mod localhost;
 pub mod normalized_scan;
 pub mod project_listing;
 pub(crate) mod safe_fs;
-pub mod scan_execution;
 mod scan_scope;
 pub mod scan_types;
 #[cfg(feature = "test-support")]

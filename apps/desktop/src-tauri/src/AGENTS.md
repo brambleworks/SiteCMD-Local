@@ -1,8 +1,7 @@
 # Runtime
 
-`sitecmd-runtime` is the CLI's library: command behavior, the Code Scan host, the local SQLite
-store, shared HTTP transport and outbound URL policy, credentials, and the client for the
-connected service. Its manifest is `../crates/runtime/Cargo.toml`; this folder is its source.
+`sitecmd-runtime` is the CLI's library: command behavior, the Code Scan host, shared HTTP transport
+and outbound URL policy, credentials, and the client for the connected service. Its manifest is `../crates/runtime/Cargo.toml`; this folder is its source.
 
 ## Code map
 
@@ -10,7 +9,7 @@ connected service. Its manifest is `../crates/runtime/Cargo.toml`; this folder i
 - `cli/`: what each `sitecmd` command does. Guide: `cli/AGENTS.md`.
 - `core/`: the Code Scan host, project listing, host facts, fixes, Git, and scan vocabulary.
   Guide: `core/AGENTS.md`.
-- `db/`: the SQLite store and its migrations. Guide: `db/AGENTS.md`.
+- `connected_snapshot.rs`: build connected evidence from a checkout audit in memory.
 - `connected_service.rs` and `connected_service/`: the bounded, authenticated HTTP client for the
   connected service. `connected_service/request_body.rs` admits only audited request types,
   `connected_service/request_url.rs` builds paths and queries from typed parts,
@@ -20,7 +19,7 @@ connected service. Its manifest is `../crates/runtime/Cargo.toml`; this folder i
   one-use connection setup codes. `connected_codes/types.rs` reads baseline receipts with a
   withheld-route count that defaults to zero for older Connect responses.
 - `connected_export.rs`: the encrypted connection export that carries a site's fingerprint key.
-- `connected_ci.rs`, `connected_workflow.rs`, `deployment_input.rs`: CI submission, gate, and
+- `connected_ci.rs`, `deployment_input.rs`: CI submission, gate, and
   deployment contracts, payload decisions, and deployment flag parsing.
 - `http_client.rs` and `http_client/loopback_tls.rs`: the shared pooled clients and bounded body
   readers.
@@ -69,7 +68,7 @@ are scanned by the hosted scanner through the connected service.
 - `tracing::instrument` never records raw or secret-like fields:
   `/tools/scripts/lib/guardrail-runtime-boundary-rules.mjs`. A `Display` impl never calls an
   instrumented function: `/tools/scripts/lib/guardrail-rust-display-log-rules.mjs`.
-- App-data and log directories and database, audit, and secret files stay owner-only, and file
+- App-data and log directories and audit and secret files stay owner-only, and file
   writes refuse symlinks: `/tools/scripts/lib/guardrail-private-storage-rules.mjs`.
 - Connected requests serialize only audited request types; `connected_service/request_body.rs`
   is pinned by digest in `/tools/scripts/lib/guardrail-connected-request-rules.mjs`.
@@ -104,6 +103,7 @@ account or external network is needed.
 - `../crates/runtime/Cargo.toml`
 - `../crates/runtime/build.rs`
 - `runtime.rs`
+- `connected_snapshot.rs`
 - `connected_service.rs`
 - `connected_service/request_body.rs`
 - `http_client.rs`

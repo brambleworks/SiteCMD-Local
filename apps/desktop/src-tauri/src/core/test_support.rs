@@ -260,12 +260,12 @@ pub fn request_fix(
 }
 
 pub use crate::cli::connected_submit::submission_observations_for_test;
-pub use crate::db::connected_payload::ConnectedCodeBasis;
+pub use crate::connected_snapshot::{ConnectedCodeBasis, ObservedOccurrence};
 
 pub fn checkout_code_occurrence(
-    observation: &crate::db::ObservedOccurrence,
+    observation: &ObservedOccurrence,
     key: &sitecmd_protocol::sync::ProjectFingerprintKey,
     basis: &ConnectedCodeBasis,
 ) -> Option<sitecmd_protocol::sync::CodeOccurrence> {
-    crate::db::connected_payload::code_occurrence(observation, key, basis)
+    crate::connected_snapshot::code_occurrence(observation, key, basis)
 }

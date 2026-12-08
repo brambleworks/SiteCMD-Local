@@ -2,12 +2,10 @@
 import fs from "node:fs";
 import { ambientClockFailures } from "./lib/guardrail-ambient-clock-rules.mjs";
 import { protocolVocabFailures } from "./lib/guardrail-protocol-vocab-rules.mjs";
-import { scanRunStampFailures } from "./lib/guardrail-scan-run-stamp-rules.mjs";
 import { projectMetadataReadFailures } from "./lib/guardrail-project-metadata-rules.mjs";
 import { codeScanHostBoundaryFailures } from "./lib/guardrail-code-scan-host-boundary.mjs";
 import { accessibilityNamingFailures } from "./lib/guardrail-accessibility-naming-rules.mjs";
 import { desktopScannerBodySafetyFailures } from "./lib/guardrail-open-scanner-body-rules.mjs";
-import { verifiedGoodSchemaFailures } from "./lib/guardrail-verified-good-schema-rules.mjs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { testWiringFailures } from "./lib/guardrail-test-wiring-rules.mjs";
@@ -21,10 +19,6 @@ import { ciWorkflowFailures } from "./lib/guardrail-ci-workflow-rules.mjs";
 import { localDeliveryFailures } from "./lib/guardrail-local-delivery-rules.mjs";
 import { ciCostSafetyFailures } from "./lib/guardrail-ci-cost-rules.mjs";
 import { connectedSetupFailures } from "./lib/guardrail-connected-setup-rules.mjs";
-import { verificationProvenanceFailures } from "./lib/guardrail-issue-state-rules.mjs";
-import { submissionOrderingFailures } from "./lib/guardrail-submission-ordering-rules.mjs";
-import { connectedOutboxFailures } from "./lib/guardrail-connected-outbox-rules.mjs";
-import { connectedBootstrapFailures } from "./lib/guardrail-connected-bootstrap-rules.mjs";
 import { cliSurfaceFailures } from "./lib/guardrail-cli-surface-rules.mjs";
 import { publicationRecordFailures } from "./lib/guardrail-publication-record-rules.mjs";
 import { connectedServicePayloadFailures } from "./lib/guardrail-sync-payload-rules.mjs";
@@ -33,10 +27,6 @@ import { coreLayeringFailures } from "./lib/guardrail-core-layering-rules.mjs";
 import { emptyTestBodyFailures } from "./lib/guardrail-empty-test-body-rules.mjs";
 import { standinTestFailures } from "./lib/guardrail-standin-test-rules.mjs";
 import { publicRustMemberRoots, versionSyncFailures } from "./lib/guardrail-version-sync-rules.mjs";
-import {
-  scanRunProjectionFailures,
-  unifiedScanArchitectureFailures,
-} from "./lib/guardrail-unified-scan-rules.mjs";
 import { privateStorageSafetyFailures } from "./lib/guardrail-private-storage-rules.mjs";
 import { nativeUpdateInventoryFailures } from "./lib/guardrail-update-rules.mjs";
 import { releaseArtifactSafetyFailures } from "./lib/guardrail-release-rules.mjs";
@@ -192,14 +182,9 @@ export function repoGuardrailFailures({ root, read, exists, listFiles }) {
   failures.push(...ciCredentialDisclosureFailures(read));
   failures.push(...issueConfidenceFailures(read));
   failures.push(...stripeKeyLiteralFailures(read, exists, listFiles));
-  failures.push(...verificationProvenanceFailures(read, exists));
-  failures.push(...submissionOrderingFailures(read, exists, listFiles));
-  failures.push(...connectedOutboxFailures(read, exists, listFiles));
-  failures.push(...connectedBootstrapFailures(read, exists, listFiles));
   failures.push(...cliSurfaceFailures(read, exists, listFiles));
   failures.push(...publicationRecordFailures(read, exists, listFiles));
   failures.push(...connectedServicePayloadFailures(read, exists, listFiles));
-  failures.push(...unifiedScanArchitectureFailures(read, exists, listFiles));
   failures.push(...rustLineBudgetFailures(read, listFiles));
   failures.push(...nativeUpdateInventoryFailures(read));
 
@@ -210,7 +195,6 @@ export function repoGuardrailFailures({ root, read, exists, listFiles }) {
   failures.push(...testWorkerFailures((file) => (exists(file) ? read(file) : "")));
   failures.push(...publicFaceFailures(read, exists, listFiles));
 
-  failures.push(...verifiedGoodSchemaFailures(read));
   failures.push(...desktopScannerBodySafetyFailures(read));
   failures.push(...accessibilityNamingFailures(read, exists, listFiles));
   failures.push(...codeScanHostBoundaryFailures(read, listFiles));
@@ -222,8 +206,6 @@ export function repoGuardrailFailures({ root, read, exists, listFiles }) {
       ),
     ),
   );
-  failures.push(...scanRunStampFailures(read));
-  failures.push(...scanRunProjectionFailures(read));
   failures.push(...protocolVocabFailures(read));
   const crateDirectory = `${RUST_WORKSPACE}/crates`;
   const clockRoots = [

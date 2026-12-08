@@ -1,7 +1,7 @@
 //! SiteCMD CLI for local scanning and connected CI/CD pipelines.
 
 use sitecmd_runtime::cli::check::{self, CheckArgs};
-use sitecmd_runtime::cli::connected::{self, ConnectedArgs, GateArgs};
+use sitecmd_runtime::cli::connected::{self, GateArgs};
 use sitecmd_runtime::cli::connected_submit::{self, DeployArgs, SubmitArgs};
 use sitecmd_runtime::cli::fix::{self, FixArgs};
 use sitecmd_runtime::cli::init::{self, InitArgs};
@@ -251,12 +251,6 @@ fn parse_check_args(mut args: impl Iterator<Item = String>) -> Result<CheckArgs,
     })
 }
 
-/// Parsed `connected` invocation.
-enum ConnectedInvocation {
-    Preview(ConnectedArgs),
-    Submit(Box<SubmitArgs>),
-}
-
 /// The deployment flags both writing commands share, collected as they are
 /// seen. `false` when the token was not one of them.
 fn take_deployment_flag(
@@ -304,15 +298,12 @@ fn take_deployment_flag(
     Ok(true)
 }
 
-fn parse_connected_args(
-    mut args: impl Iterator<Item = String>,
-) -> Result<ConnectedInvocation, String> {
+fn parse_connected_args(mut args: impl Iterator<Item = String>) -> Result<SubmitArgs, String> {
     let mut dry_run = false;
     let mut submit = false;
     let mut connection_export = None;
     let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".to_string();
     let mut token_env = "SITECMD_CI_TOKEN".to_string();
-    let mut db_path = None;
     let mut project_path = None;
     let mut deployment = DeploymentInput::default();
 
@@ -345,53 +336,26 @@ fn parse_connected_args(
             "--path" => {
                 project_path = Some(next_value(&mut args, "--path")?.into());
             }
-            "--db" => {
-                db_path = Some(next_value(&mut args, "--db")?.into());
-            }
             t if t.starts_with('-') => return Err(format!("Unknown option: {}", t)),
             t => return Err(format!("Unexpected argument: {}", t)),
         }
     }
-    if dry_run && submit {
-        return Err("use --dry-run to preview or --submit to send, not both".into());
-    }
-    if !dry_run && !submit {
-        return Err("--dry-run or --submit is required".into());
+    if !submit {
+        return Err(
+            "--submit is required. Use `sitecmd connected --submit --dry-run` to preview.".into(),
+        );
     }
     let connection_export =
         connection_export.ok_or_else(|| "--connection-export is required".to_string())?;
 
-    let named_deployment = !deployment.provider_deployment_id.is_empty()
-        || !deployment.commit_sha.is_empty()
-        || deployment.git_ref.is_some()
-        || deployment.previous_sha.is_some()
-        || deployment.target.is_some()
-        || deployment.provider_created_at.is_some()
-        || deployment.published
-        || deployment.ordering.is_some();
-    if submit && !named_deployment {
-        return Err(
-            "--submit needs the deployment its evidence is about: pass --deployment-id and --commit"
-                .into(),
-        );
-    }
-    if !named_deployment {
-        return Ok(ConnectedInvocation::Preview(ConnectedArgs {
-            dry_run,
-            connection_export,
-            passphrase_env,
-            db_path,
-        }));
-    }
-    Ok(ConnectedInvocation::Submit(Box::new(SubmitArgs {
+    Ok(SubmitArgs {
         connection_export,
         passphrase_env,
         token_env,
-        db_path,
         project_path,
         deployment: deployment.finish()?,
         dry_run,
-    })))
+    })
 }
 
 fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArgs, String> {
@@ -659,10 +623,9 @@ fn main() -> ExitCode {
         },
 
         "connected" => match parse_connected_args(argv) {
-            Ok(ConnectedInvocation::Preview(args)) => report_preview(connected::run(args)),
-            Ok(ConnectedInvocation::Submit(args)) => {
+            Ok(args) => {
                 let dry_run = args.dry_run;
-                let outcome = build_runtime().block_on(connected_submit::run_submit(*args));
+                let outcome = build_runtime().block_on(connected_submit::run_submit(args));
                 if dry_run {
                     report_preview(outcome)
                 } else {

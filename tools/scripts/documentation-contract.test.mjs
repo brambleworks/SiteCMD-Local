@@ -96,7 +96,7 @@ describe("maintained CLI documentation", () => {
       "sitecmd-engine-host",
       "sitecmd engine info",
       "--save",
-      "connected --dry-run",
+      "connected --submit --dry-run",
       "location_hash",
       "instance_count",
       "engine_info",

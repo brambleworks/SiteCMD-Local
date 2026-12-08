@@ -144,11 +144,11 @@ repository is public:
   your machine; it sees only what this code hands it.
   [docs/engineering/engine-boundary.md](docs/engineering/engine-boundary.md)
   shows how to check that yourself.
-- The sync payload builder is in this source too. `sitecmd connected --dry-run`
-  renders a concrete snapshot with the same public wire schema and serializer
-  used for transmission, without sending it. The displayed bytes are the exact
-  serialization of that inspected snapshot. A later sync rebuilds the payload
-  from current local and connected state, so its values may have changed.
+- `sitecmd connected --submit --dry-run` audits the checkout and prints the CI
+  submission JSON without contacting SiteCMD. Pass `--connection-export`,
+  `--deployment-id`, and `--commit` to identify the site and deployment. Supply
+  explicit publish ordering flags to preview ordering that a live run would
+  otherwise derive from the site.
 - Site operators reading SiteCMD's identity out of an access log get the same
   treatment at [sitecmd.com/scanner](https://sitecmd.com/scanner): every kind
   of request, why some look hostile, and how to block them.

@@ -83,7 +83,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd connected --help",
     args: ["connected", "--help"],
-    sha256: "140c077f6a5c75593d856f4a9be7d34258f2df5e7f94fcd20a94d63a50fdd6c2",
+    sha256: "ee4e7179bbbf87d0050a826bad90c8db06ff5daeb3b99c7dcd9ff4d8f9034d90",
   },
   {
     label: "sitecmd deploy --help",

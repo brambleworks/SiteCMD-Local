@@ -19,8 +19,9 @@ redaction. Its production code does no I/O and reads no clock.
   the module-side helpers the stand-in uses; `src/engine_abi/fixes.rs` and
   `src/engine_abi/local_site_wire.rs` hold fix and local page messages. Local page answers contain only check results.
 - `src/sync/`: the connected payload. `src/sync/wire.rs` and `src/sync/wire_grammar.rs` hold
-  validated wire identifiers; `src/sync/payload.rs` and `src/sync/snapshot.rs` hold the submission
-  shapes; `src/sync/fingerprint.rs` holds the project fingerprint key and its one-way digests.
+  validated wire identifiers; `src/sync/payload.rs` holds shared lifecycle and environment
+  labels, and `src/sync/snapshot.rs` holds snapshot types. `src/sync/fingerprint.rs` holds the
+  project fingerprint key and its one-way digests.
 - `src/vocab.rs`: `Severity`, `Category`, `CheckStatus`, `CheckResult`, and `IssueConfidence`.
 - `src/code_scan.rs`, `src/code_scan/abi.rs`, `src/code_domain.rs`, `src/identity.rs`: Code Scan
   reports, domains, and delimiter-aware check and producer rule identities.

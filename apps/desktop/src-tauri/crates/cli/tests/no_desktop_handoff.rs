@@ -15,7 +15,7 @@ mod local_site;
 
 #[test]
 fn connected_and_gate_help_describe_standalone_commands() {
-    // Bug: Help still attributes the local store and preview to the removed desktop app.
+    // Bug: Help can point users to a desktop app for connected commands.
     for command in ["connected", "gate"] {
         let output = Command::new(cli_binary())
             .args([command, "--help"])
@@ -26,14 +26,9 @@ fn connected_and_gate_help_describe_standalone_commands() {
         assert!(!help.to_lowercase().contains("desktop"), "{help}");
         if command == "connected" {
             assert!(
-                help.contains("Local SiteCMD SQLite database (sitecmd.db)"),
+                help.contains("sitecmd connected --submit --dry-run"),
                 "{help}"
             );
-            assert!(
-                help.contains("stored-evidence submission payload"),
-                "{help}"
-            );
-            assert!(help.contains("reserving no submission sequence"), "{help}");
         }
     }
 }

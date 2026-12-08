@@ -6,8 +6,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 
 ## Code map
 
-- `mod.rs`: reading and writing the project's .sitecmd/config.json, the default local store
-  path, and `ConnectStop`, which turns a Connect refusal into a command result.
+- `mod.rs`: reading and writing the project's .sitecmd/config.json, and `ConnectStop`, which turns a Connect refusal into a command result.
 - `scan.rs`, `lane.rs`, `local_redirects.rs`: `sitecmd scan`. `lane.rs` picks the local or hosted
   lane and confines local fetches to loopback.
 - `hosted/`: the account, request, polling, and report flow for public sites on the hosted scanner.
@@ -22,8 +21,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   and per-origin token storage in the keyring or a private file.
 - `connect.rs`, `connect_repo.rs`, `connect_seal.rs`: `sitecmd connect`, which writes a site's
   connection secrets into its GitHub repository after a dashboard approval.
-- `connected.rs`: `sitecmd connected --dry-run` and `sitecmd gate`. `connected_submit.rs`:
-  `sitecmd connected --submit` and `sitecmd deploy`.
+- `connected.rs`: checkout audits and `sitecmd gate`. `connected_submit.rs` runs
+  `sitecmd connected --submit`, its `--dry-run` preview, and `sitecmd deploy`.
 - `init.rs`, `fix.rs`, `watch.rs`, `check.rs`: `sitecmd init`, `fix`, `watch`, and `check`.
 - `export.rs` and `export/`: the artifacts a full local scan writes to the project's .sitecmd
   folder, including last-scan.json, issues.md, issues.json, and rules.md.
@@ -57,9 +56,9 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - **Watch.** Hosted polling tracks waiting and running scans. An unfinished scan holds the
   pagination cutoff for up to 24 hours from its request time. Local polling reports changes
   to the open check IDs or their severity counts.
-- **Connected and gate.** Connected submissions use the local store in `../db/`. `--dry-run`
-  prints the exact serialized submission without sending it. `gate` sends a candidate built
-  from the checkout audit and provenance in memory to grade against the site's baseline.
+- **Connected and gate.** Submit, connect, and gate build snapshots from checkout audits in
+  memory. `sitecmd connected --submit --dry-run` prints the CI payload without contacting Connect.
+  The gate sends its candidate to Connect for comparison against the site's baseline.
 - **Login.** A device code is approved in the dashboard; the token is stored for that origin.
 - **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
   to stderr before provisioning repository secrets.
@@ -97,8 +96,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `/tools/scripts/lib/guardrail-code-scan-security-rules.mjs`.
 - Autofix uses only the public engine host and protocol APIs:
   `/tools/scripts/lib/guardrail-code-scan-host-boundary.mjs`.
-- The dry run renders the exact submission without allocating a sequence: the
-  `dry_run_renders_the_exact_submission_without_allocating_a_sequence` test in `connected.rs`.
+- Submit previews audit the checkout without opening a local database.
+  `submit_creates_no_local_database` in `connected_submit_snapshot_tests.rs` tests this behavior.
 - `SITECMD_TOKEN` never applies to an origin read from repository configuration:
   `credential_store/tests.rs`.
 - Connection exports carry the fingerprint key but no installation token or plaintext site

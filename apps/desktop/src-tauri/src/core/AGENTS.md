@@ -26,10 +26,10 @@ access, and the Web Scan vocabulary.
   job's build check, and its deny-by-default subprocess environment. `fixes.rs` adapts fix
   text and template requests to the module.
 - `git.rs`: hardened Git commands for tracked-file checks and checkout provenance.
-- `code_provenance.rs`, `engine_release.rs`: checkout identity and module release provenance for
-  Code Scan evidence.
+- `code_provenance.rs`: checkout identity at the audit boundary.
 - `scan_types.rs`: Web Scan results; it re-exports the protocol vocabulary.
-- `normalized_scan.rs`, `scan_execution.rs`: shared persistence shapes and scan intent.
+- `normalized_scan.rs` and `normalized_scan/code.rs`: normalized findings and the Code Scan
+  coverage manifest.
 - `localhost.rs`: local environment helpers.
 - `test_support.rs`, `postgres_test_support.rs`: fixtures behind the `test-support` feature.
 
@@ -110,7 +110,7 @@ localhost maintenance database and run
 - The engine module, through `sitecmd-engine-host`: the module decides findings, and this module
   decides what the module may read. `/docs/engineering/engine-boundary.md` walks through it.
 - The want and fact types come from `../../crates/protocol/src/engine_abi/`.
-- `../cli/` calls the audit entry points; `../db/` stores the resulting runs.
+- `../cli/` calls the audit entry points and builds connected snapshots from the findings.
 
 ## Guide triggers
 

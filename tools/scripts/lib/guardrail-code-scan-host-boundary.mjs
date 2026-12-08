@@ -1,7 +1,8 @@
 import { stripNonCode } from "./guardrail-source-text.mjs";
 import { ENGINE_CRATES } from "./publication-history-rules.mjs";
 
-const native = "apps/desktop/src-tauri/src/core";
+const runtime = "apps/desktop/src-tauri/src";
+const native = `${runtime}/core`;
 const sessionHost = `${native}/audit/session_host`;
 const autofix = "apps/desktop/src-tauri/src/cli/autofix";
 const constantsPath = "apps/desktop/src-tauri/src/constants.rs";
@@ -68,17 +69,7 @@ const fileExternalRoots = new Map([
 
 const sessionLocalPaths = new Map([
   [constantsPath, new Set(["super::USER_AGENT"])],
-  [
-    `${native}/git.rs`,
-    new Set([
-      "crate::db::EventSeverity",
-      "crate::db::EventSource",
-      "crate::db::EventType",
-      "crate::db::SiteEvent",
-      "crate::db::timestamp_text_to_ms",
-      "crate::time::now_utc",
-    ]),
-  ],
+  [`${native}/git.rs`, new Set(["crate::time::now_utc"])],
   [`${sessionHost}/report.rs`, new Set(["super::SessionReport", "super::native_issue"])],
   [
     `${sessionHost}/tests.rs`,
@@ -225,6 +216,53 @@ function hasOnlyFactImports(source, file) {
   );
 }
 
+// Flat alternatives avoid the nested quantifiers rejected by the regex audit.
+const TEST_MOD_PLAIN = /^#\[cfg\(test\)\]\s*mod\s+tests\b/;
+const TEST_MOD_WITH_PATH = /^#\[cfg\(test\)\]\s*#\[path\s*=\s*"[^"]*"\]\s*mod\s+tests\b/;
+
+function stripInlineRustTests(source) {
+  for (const match of source.matchAll(/#\[cfg\(test\)\]/g)) {
+    const rest = source.slice(match.index);
+    if (TEST_MOD_PLAIN.test(rest) || TEST_MOD_WITH_PATH.test(rest)) {
+      return source.slice(0, match.index);
+    }
+  }
+  return source;
+}
+
+function codeScanIdentityFailures(read, listFiles) {
+  const productionFiles = listFiles(
+    runtime,
+    (file) => file.endsWith(".rs") && !/(?:^|[/\\])(?:tests|[^/\\]+_tests)\.rs$/.test(file),
+  );
+  const failures = [];
+  const check = (condition, message) => {
+    if (!condition) failures.push(message);
+  };
+  const pathBearingCodeId = /code_scan\.[A-Za-z0-9_.-]+:[A-Za-z0-9_./\\-]+/;
+  const pathBearingFiles = productionFiles.filter((file) =>
+    pathBearingCodeId.test(stripInlineRustTests(read(file))),
+  );
+  check(
+    pathBearingFiles.length === 0,
+    `Canonical Code check IDs must stay rule-level; put files and lines in occurrence fields: ${pathBearingFiles.join(", ")}`,
+  );
+
+  const parserFiles = productionFiles.filter((file) => {
+    const source = stripInlineRustTests(read(file));
+    return (
+      source.includes("normalize_code_check_id") ||
+      /(?:check_id|checkId)[^;\n]{0,100}\.split(?:_once)?\s*\(\s*['"]:/.test(source)
+    );
+  });
+  check(
+    parserFiles.length === 0,
+    `Production consumers must not parse or pattern-match canonical Code IDs for locations: ${parserFiles.join(", ")}`,
+  );
+
+  return failures;
+}
+
 export function codeScanHostBoundaryFailures(read, listFiles) {
   const isModuleFile = (path, base) => path === `${base}.rs` || path.startsWith(`${base}/`);
   const nativeSources = listFiles(native, (path) => path.endsWith(".rs")).map((path) =>
@@ -251,7 +289,7 @@ export function codeScanHostBoundaryFailures(read, listFiles) {
       return [path, stripNonCode(code, path)];
     }),
   );
-  const failures = [];
+  const failures = codeScanIdentityFailures(read, listFiles);
   for (const path of listFiles(autofix, (file) => file.endsWith(".rs"))) {
     if (privateImports.test(stripNonCode(read(path), path))) {
       failures.push(`Autofix must use public engine host and protocol APIs: ${path}`);
