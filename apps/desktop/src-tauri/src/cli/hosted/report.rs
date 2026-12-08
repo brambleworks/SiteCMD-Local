@@ -161,11 +161,11 @@ impl CategoryRow {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct FindingView<'a> {
-    check_id: &'a str,
-    title: &'a str,
+pub(in crate::cli) struct FindingView<'a> {
+    pub(in crate::cli) check_id: &'a str,
+    pub(in crate::cli) title: &'a str,
     category: Option<Category>,
-    severity: Severity,
+    pub(in crate::cli) severity: Severity,
     occurrences: u32,
 }
 
@@ -203,12 +203,12 @@ struct ErrorView {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Diff<'a> {
+pub(in crate::cli) struct Diff<'a> {
     #[serde(skip)]
     previous_counts: [usize; 4],
-    fixed: Vec<FindingView<'a>>,
-    introduced: Vec<FindingView<'a>>,
-    remaining: Vec<FindingView<'a>>,
+    pub(in crate::cli) fixed: Vec<FindingView<'a>>,
+    pub(in crate::cli) introduced: Vec<FindingView<'a>>,
+    pub(in crate::cli) remaining: Vec<FindingView<'a>>,
 }
 
 fn category_in_view(category: Option<Category>, args: &ScanArgs) -> bool {
@@ -262,25 +262,33 @@ pub(in crate::cli) fn local_diff_json(
     current: &ScanResult,
     previous: Option<&ScanResult>,
 ) -> Result<String, serde_json::Error> {
-    fn visible(scan: &ScanResult) -> Vec<FindingView<'_>> {
-        actionable(&scan.issues)
-            .map(|issue| FindingView {
-                check_id: &issue.check_id,
-                title: &issue.title,
-                category: issue.category,
-                severity: issue.severity,
-                occurrences: 1,
-            })
-            .collect()
-    }
     serde_json::to_string_pretty(&scan_view(
         &current.url,
         &current.mode,
         current.scan_type,
         &current.timestamp,
-        visible(current),
-        previous.map(visible),
+        local_findings(current),
+        previous.map(local_findings),
     ))
+}
+
+pub(in crate::cli) fn local_diff<'a>(
+    current: &'a ScanResult,
+    previous: &'a ScanResult,
+) -> Diff<'a> {
+    diff(&local_findings(current), local_findings(previous))
+}
+
+fn local_findings(scan: &ScanResult) -> Vec<FindingView<'_>> {
+    actionable(&scan.issues)
+        .map(|issue| FindingView {
+            check_id: &issue.check_id,
+            title: &issue.title,
+            category: issue.category,
+            severity: issue.severity,
+            occurrences: 1,
+        })
+        .collect()
 }
 
 fn scan_view<'a>(
@@ -402,16 +410,13 @@ fn print_issues(issues: &[FindingView<'_>]) {
 }
 
 /// Strip control characters and Unicode bidi controls from displayed server text.
-pub(crate) fn clean(input: &str) -> String {
+pub(in crate::cli) fn clean(input: &str) -> String {
+    use icu_properties::{props::BidiControl, CodePointSetData};
+
+    let bidi = CodePointSetData::new::<BidiControl>();
     input
         .chars()
-        .filter(|ch| {
-            !ch.is_control()
-                && !matches!(
-                    *ch,
-                    '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-                )
-        })
+        .filter(|ch| !ch.is_control() && !bidi.contains(*ch))
         .collect()
 }
 

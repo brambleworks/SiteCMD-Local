@@ -387,10 +387,10 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
   regard to case), and that person's own connected GitHub identity must
   still administer it. The installation must be active, and an initial
   hosted observation must have applied before the first code baseline.
-  A non-rotation request is refused after connection secrets were written;
+  A non-rotation request is refused after the connection secret was written;
   `--rotate` is refused while no key exists. A retry before its earlier
   baseline aborts that earlier connect claim and burns its version. A
-  retry after its baseline, while connection secrets remain unwritten,
+  retry after its baseline, while the connection secret remains unwritten,
   is treated as a rotation even without `--rotate`. A claim belonging to
   another caller remains in progress. The first accepted complete project
   baseline completes the claim; the server never receives the key itself.
@@ -4901,7 +4901,10 @@ accepts one report per connection, so retries are safe. The report body and
 its actual revoke result are unchanged across retries.
 Provisioned-door refusals use the same six-code detail allowlist and suspension
 instruction as the secrets-token door. Everything else, including unauthorized
-and exhausted retries, uses the connection recovery sentence.
+and exhausted retries, uses the connection recovery sentence for initial setup.
+After a rotation saves `SITECMD_CONNECTION`, the fallback says SiteCMD could not
+confirm provisioning, the CI token or workflow setup may still be pending, and
+to run `sitecmd connect --rotate` again.
 The final success line follows the report's `workflow_state`: `installed`
 confirms the workflow is in place, `setup_pr_closed` explains that fixes await
 its workflow, and `setup_pending`, `setup_pr_open` or an unknown state use the

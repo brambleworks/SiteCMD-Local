@@ -105,6 +105,9 @@ pub(crate) fn coverage_notes(report: &CodeScanReport) -> CoverageNotes {
                     .rule_samples
                     .as_deref()
                     .unwrap_or_default()
+                    .iter()
+                    .map(|sample| escape_terminal_text(sample))
+                    .collect::<Vec<_>>()
                     .join("\n")
             )
         });
@@ -203,8 +206,14 @@ fn scan_report_labels() -> (&'static str, &'static str, &'static str, &'static s
 }
 
 pub(crate) fn escape_terminal_text(text: &str) -> String {
+    use icu_properties::{props::BidiControl, CodePointSetData};
+
+    let bidi = CodePointSetData::new::<BidiControl>();
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
+        if bidi.contains(character) {
+            continue;
+        }
         if character.is_control() {
             escaped.extend(character.escape_default());
         } else {

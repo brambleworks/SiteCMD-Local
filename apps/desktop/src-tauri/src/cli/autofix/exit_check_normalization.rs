@@ -36,8 +36,13 @@ pub(super) fn fingerprints(line: &str) -> impl Iterator<Item = String> {
 }
 
 fn decode(line: &str) -> Cow<'_, str> {
+    decode_with_work(line, |_| {})
+}
+
+fn decode_with_work(line: &str, visit: impl Fn(usize)) -> Cow<'_, str> {
     let mut decoded = Cow::Borrowed(line);
     for _ in 0..MAX_DECODE_PASSES {
+        visit(decoded.len());
         let url = if decoded.contains('%') {
             percent_decode_str(&decoded).decode_utf8_lossy()
         } else {
@@ -287,26 +292,20 @@ fn strip_list_marker(line: &str, whitespace: impl Fn(char) -> bool) -> Option<&s
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, strip_markdown, strip_markdown_with_work};
+    use super::{decode_with_work, strip_markdown_with_work};
     use std::cell::Cell;
-    use std::hint::black_box;
-    use std::time::{Duration, Instant};
 
-    fn best_of_five<T>(mut run: impl FnMut() -> T) -> Duration {
-        (0..5)
-            .map(|_| {
-                let start = Instant::now();
-                black_box(run());
-                start.elapsed()
-            })
-            .min()
-            .unwrap()
+    fn measure_work(run: impl FnOnce(&dyn Fn(usize))) -> usize {
+        let visited = Cell::new(0);
+        run(&|count| visited.set(visited.get() + count));
+        visited.get()
     }
 
-    fn assert_linear_growth(small: Duration, large: Duration) {
-        let ratio = large.as_secs_f64() / small.as_secs_f64();
-        eprintln!("n: {small:?}, 4n: {large:?}, ratio: {ratio:.2}x");
-        assert!(large < small * 8, "4n took {ratio:.2}x as long as n");
+    fn assert_linear_growth(small: usize, large: usize) {
+        assert!(
+            large >= small && large < small * 8,
+            "n: {small}, 4n: {large}"
+        );
     }
 
     #[test]
@@ -317,8 +316,8 @@ mod tests {
         let small = input(depth);
         let large = input(4 * depth);
         assert_linear_growth(
-            best_of_five(|| decode(black_box(&small))),
-            best_of_five(|| decode(black_box(&large))),
+            measure_work(|visit| drop(decode_with_work(&small, visit))),
+            measure_work(|visit| drop(decode_with_work(&large, visit))),
         );
     }
 
@@ -330,8 +329,15 @@ mod tests {
         let small = input(depth);
         let large = input(4 * depth);
         assert_linear_growth(
-            best_of_five(|| strip_markdown(black_box(&small))),
-            best_of_five(|| strip_markdown(black_box(&large))),
+            measure_work(|visit| {
+                assert_eq!(strip_markdown_with_work(&small, visit), &small[4 * depth..]);
+            }),
+            measure_work(|visit| {
+                assert_eq!(
+                    strip_markdown_with_work(&large, visit),
+                    &large[16 * depth..]
+                );
+            }),
         );
     }
 
@@ -343,8 +349,12 @@ mod tests {
         let small = input(depth);
         let large = input(4 * depth);
         assert_linear_growth(
-            best_of_five(|| strip_markdown(black_box(&small))),
-            best_of_five(|| strip_markdown(black_box(&large))),
+            measure_work(|visit| {
+                assert_eq!(strip_markdown_with_work(&small, visit), "x");
+            }),
+            measure_work(|visit| {
+                assert_eq!(strip_markdown_with_work(&large, visit), "x");
+            }),
         );
     }
 

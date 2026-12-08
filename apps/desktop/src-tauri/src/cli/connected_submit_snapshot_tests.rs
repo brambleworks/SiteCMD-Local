@@ -22,7 +22,6 @@ fn isolated_storage(test: &str) -> Option<PathBuf> {
         .env("TMPDIR", root.path())
         .env("TMP", root.path())
         .env("TEMP", root.path())
-        .env_remove("SITECMD_DB_PATH")
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);

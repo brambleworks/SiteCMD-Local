@@ -232,15 +232,31 @@ export function releaseRunnerBaselineFailures(read, { releaseWorkflow = true } =
     ["cli-build-smoke", linuxReleaseTargets["linux-x86_64"]],
     ["cli-linux-arm64", linuxReleaseTargets["linux-aarch64"]],
   ]) {
-    const commands = (ciSteps.get(job) ?? []).flatMap(
-      (step) => runCommand(step)?.split("\n") ?? [],
-    );
+    const steps = ciSteps.get(job) ?? [];
+    const commands = steps.flatMap((step) => runCommand(step)?.split("\n") ?? []);
     if (
       !commands.includes(
         `cargo build --locked --manifest-path crates/cli/Cargo.toml --target ${target}`,
       )
     ) {
       failures.push(`ci.yml job ${job} must build ${target}.`);
+    }
+    if (job === "cli-build-smoke") {
+      const binary = `apps/desktop/src-tauri/target/${target}/debug/sitecmd_cli`;
+      if (
+        !steps.some(
+          (step) =>
+            unconditionalWorkflowStep(step) &&
+            runCommand(step) === "node tools/scripts/cli-smoke.mjs --standin" &&
+            scalar(children(step.get("env")).get("SITECMD_CLI_BINARY")) === binary,
+        )
+      ) {
+        failures.push(
+          `ci.yml job ${job} must set SITECMD_CLI_BINARY to the ${target} binary on the smoke step.`,
+        );
+      }
+    } else if (!commands.includes(`target/${target}/debug/sitecmd_cli --version`)) {
+      failures.push(`ci.yml job ${job} must run the ${target} binary with --version.`);
     }
   }
 

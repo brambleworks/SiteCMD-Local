@@ -1,4 +1,7 @@
-use super::{audit_observing_files, native_module_report, run_module_audit, AuditOptions};
+use super::{
+    audit_observing_files, audit_with_interrupt_at, connected_audit_at, native_module_report,
+    run_module_audit, AuditOptions,
+};
 use crate::constants::CODE_SCAN_MAX_TEXT_BYTES;
 use sitecmd_engine_host::Interrupt;
 use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
@@ -24,13 +27,16 @@ fn standin_production_audit_refuses_a_file_beyond_the_configured_text_budget() {
         audit_observing_files(root.path(), |bytes| bytes_sent += bytes.len() as u64).unwrap();
 
     assert_eq!(bytes_sent, CODE_SCAN_MAX_TEXT_BYTES);
-    assert_eq!(
-        report.coverage,
-        [CodeScanCoverageEntry {
-            relative_path: "z-over-budget.rs".into(),
-            reason: Refusal::BudgetSpent,
-        }]
-    );
+    let expected = [CodeScanCoverageEntry {
+        relative_path: "z-over-budget.rs".into(),
+        reason: Refusal::BudgetSpent,
+    }];
+    assert_eq!(report.coverage, expected, "audit_observing_files");
+
+    let audit = audit_with_interrupt_at(root.path(), AuditOptions::default(), 0, &Interrupt::new());
+    assert_eq!(audit.unwrap().coverage, expected, "audit_with_interrupt_at");
+    let (_, report) = connected_audit_at(root.path(), 0).unwrap();
+    assert_eq!(report.coverage, expected, "connected_audit_at");
 }
 
 #[test]

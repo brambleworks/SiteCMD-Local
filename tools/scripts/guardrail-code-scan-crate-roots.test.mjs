@@ -29,6 +29,12 @@ test.each([
   expect(codeScanHostBoundaryFailures(io.read, io.listFiles).join("\n")).toContain(message);
 });
 
+test("allows directory reads through std::fs::read_dir", () => {
+  const file = "apps/desktop/src-tauri/src/cli/init.rs";
+  const io = overlayIo(ROOT, new Map([[file, `${realRead(file)}\nuse std::fs::read_dir;`]]));
+  expect(codeScanHostBoundaryFailures(io.read, io.listFiles)).toEqual([]);
+});
+
 test("PostgreSQL imports stay within the target validator and schema reader", () => {
   const native = "apps/desktop/src-tauri/src/core";
   const target = `${native}/database_targets.rs`;
@@ -51,18 +57,22 @@ test("PostgreSQL imports stay within the target validator and schema reader", ()
 });
 
 test.each([
-  ["cli/init.rs", "std::fs::read"],
-  ["core/fix_templates/build_check.rs", "fs::read_to_string"],
-  ["core/fix_templates/hosts.rs", "std::fs::read"],
-  ["core/engine_facts/npm.rs", "fs::read_to_string"],
-  ["core/engine_facts/inventory.rs", "std::fs::read"],
-])("rejects an unbounded metadata read in %s", (relativePath, read) => {
+  ["cli/init.rs", 'fn load() { let _ = std::fs::read("project.json"); }'],
+  ["cli/init.rs", "use std::fs::read_to_string;"],
+  [
+    "core/fix_templates/build_check.rs",
+    'fn load() { let _ = fs::read_to_string("project.json"); }',
+  ],
+  ["core/fix_templates/hosts.rs", 'fn load() { let _ = std::fs::read("project.json"); }'],
+  ["core/engine_facts/npm.rs", 'fn load() { let _ = fs::read_to_string("project.json"); }'],
+  ["core/engine_facts/inventory.rs", 'fn load() { let _ = std::fs::read("project.json"); }'],
+])("rejects an unbounded metadata read in %s (%s)", (relativePath, source) => {
+  // Bug: An unbounded read can bypass the shared reader through an imported function.
   const file = `apps/desktop/src-tauri/src/${relativePath}`;
-  const io = overlayIo(
-    ROOT,
-    new Map([[file, `${realRead(file)}\nfn load() { let _ = ${read}("project.json"); }`]]),
-  );
+  const original = overlayIo(ROOT, new Map());
+  expect(codeScanHostBoundaryFailures(original.read, original.listFiles)).toEqual([]);
+  const io = overlayIo(ROOT, new Map([[file, `${realRead(file)}\n${source}`]]));
   expect(codeScanHostBoundaryFailures(io.read, io.listFiles)).toContain(
-    "Code Scan host readers must use the shared bounded readers.",
+    `Code Scan host readers must use the shared bounded readers: ${file}`,
   );
 });

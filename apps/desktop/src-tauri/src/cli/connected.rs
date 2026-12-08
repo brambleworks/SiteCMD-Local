@@ -63,20 +63,19 @@ impl CheckoutAudit {
             return Ok(());
         }
         let notes = &self.coverage_notes;
-        let reasons = if notes.file_count > 0 {
-            &notes.file_reasons
+        let message = if notes.file_count > 0 {
+            format!(
+                "Code Scan skipped {} files ({}), so SiteCMD can't confirm fixes in them. Run sitecmd audit --format json to list them.",
+                notes.file_count, notes.file_reasons
+            )
         } else if notes.rule_note.is_some() {
-            "rules analysis incomplete"
+            "Code Scan coverage incomplete: rules analysis incomplete. Run sitecmd audit --format json for details.".into()
         } else {
-            "connected evidence could not be encoded"
+            "Code Scan coverage incomplete: connected evidence could not be encoded.".into()
         };
-        writeln!(
-            stderr,
-            "Code Scan skipped {} files ({reasons}), so SiteCMD can't confirm fixes in them. Run sitecmd audit --format json to list them.",
-            notes.file_count
-        )
-        .and_then(|()| stderr.flush())
-        .map_err(|_| "could not display Code Scan coverage".into())
+        writeln!(stderr, "{message}")
+            .and_then(|()| stderr.flush())
+            .map_err(|_| "could not display Code Scan coverage".into())
     }
 }
 
@@ -243,6 +242,7 @@ pub(super) fn audit_checkout(root: &Path) -> Result<CheckoutAudit, String> {
     })
 }
 
+/// Build a wire snapshot from the audited checkout and an optional deployed commit.
 pub(super) fn build_candidate_snapshot(
     connection: &ImportedSiteConnection,
     audit: &CheckoutAudit,
@@ -344,6 +344,34 @@ mod tests {
     use crate::connected_service::ACCOUNT_INACTIVE_GATE_NOTICE;
 
     const GATE_SITE_ID: &str = "site_cli_gate";
+
+    #[test]
+    fn incomplete_rules_or_encoding_coverage_does_not_claim_files_were_skipped() {
+        use sitecmd_protocol::coverage::ScanCoverageKind;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut audit = audit_checkout(root.path()).unwrap();
+        let coverage = WireCoverage {
+            kind: ScanCoverageKind::Project,
+            complete: false,
+            routes: vec![],
+            checks: vec![],
+            exceptions: vec![],
+        };
+        let messages = [Some("incomplete rules".into()), None].map(|rule_note| {
+            audit.coverage_notes.rule_note = rule_note;
+            let mut stderr = Vec::new();
+            audit.write_coverage_notice(&coverage, &mut stderr).unwrap();
+            String::from_utf8(stderr).unwrap()
+        });
+        assert_eq!(
+            messages,
+            [
+                "Code Scan coverage incomplete: rules analysis incomplete. Run sitecmd audit --format json for details.\n",
+                "Code Scan coverage incomplete: connected evidence could not be encoded.\n",
+            ]
+        );
+    }
 
     #[cfg(unix)]
     #[test]
@@ -487,7 +515,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn gate_summary_strips_control_characters_from_server_text() {
+    async fn gate_summary_strips_controls_and_collapses_split_backtick_runs() {
         let (_repo, root, _head) = clean_checkout();
         let workspace = tempfile::tempdir().unwrap();
         let args = gate_args(workspace.path(), "SITECMD_TEST_GATE_SUMMARY", root);
@@ -497,7 +525,7 @@ mod tests {
             "counts": { "new": 1, "failing": 0, "warned": 1 },
             "new_findings": [{
                 "severity": "low",
-                "check": "check```\r\nid",
+                "check": "check`\r`\n`id",
                 "identity": "id\u{7}entity",
                 "warned_because": "uncer\ntain``",
             }],

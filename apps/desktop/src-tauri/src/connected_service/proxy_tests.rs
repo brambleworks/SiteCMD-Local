@@ -154,12 +154,14 @@ async fn invalid_proxy_errors_name_the_variable_without_disclosing_credentials()
     assert!(!format!("{error:?}").contains("proxy-password"));
     let hosted_error = crate::cli::hosted::HostedError::from(error);
     assert!(hosted_error.to_string().contains(&variable));
+    assert!(!hosted_error.to_string().contains("proxy-password"));
     let login_error = ConnectedServiceClient::for_origin(&format!("https://{SERVICE_HOST}"), None)
         .unwrap()
         .request_code(&crate::connected_codes::CodeRequest::Login)
         .await
         .unwrap_err();
     assert!(login_error.message.contains(&variable));
+    assert!(!login_error.message.contains("proxy-password"));
     for error in [request_oidc().await, request_github_api().await] {
         assert!(error.contains(&variable), "{error}");
         assert!(!error.contains("proxy-password"));

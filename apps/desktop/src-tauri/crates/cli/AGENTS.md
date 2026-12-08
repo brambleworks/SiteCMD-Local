@@ -65,6 +65,8 @@ Exit codes:
   `src/tests.rs`.
 - Connected command help describes the standalone CLI flow and the Git repository root
   default for gate and submission: `tests/no_desktop_handoff.rs`.
+- A gate that cannot run exits 2 through the command dispatcher. See
+  `gate_runtime_error_exits_two` in `tests/connected.rs`.
 - A release binary never prints `+unpinned`, and `engine info --json` reports the digest in
   `/engine.lock`: `/tools/scripts/verify-engine-pin.mjs`, tested by `/tools/scripts/engine-pin.test.mjs`.
   `/.github/workflows/release.yml` runs it on every release target.

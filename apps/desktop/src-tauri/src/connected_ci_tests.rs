@@ -723,11 +723,12 @@ fn a_published_record_is_read_as_the_integer_column_the_service_answers_with() {
         r#"{"status": "applied", "event_sequence": 21, "provenance": "exact",
             "state_revision": 8, "canonical_snapshot_id": "snap_7",
             "deployment": {"provider": "ci", "provider_deployment_id": "run-42",
-            "commit_sha": "c0ffee1", "ref": "refs/heads/main", "previous_sha": null,
+            "commit_sha": "c0ffee1", "previous_sha": null,
             "target": "production", "ordering": "publish_sequence",
             "provider_created_at": null, "received_at": "2026-08-10T00:00:00.000Z",
             "published": 1, "authority_kind": "publish_attestation",
-            "authority_id": "github:1296269:authority", "authority_epoch": 3,
+            "authority_id": "github:1296269:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "authority_epoch": 3,
             "publish_sequence": 8, "predecessor_deployment_id": null,
             "became_current_at": "2026-08-10T00:00:00.000Z", "superseded_at": null,
             "immutable_facts_hash": "9e4b", "created": true}}"#,
@@ -737,6 +738,10 @@ fn a_published_record_is_read_as_the_integer_column_the_service_answers_with() {
     let deployment = receipt.deployment.expect("deployment record");
     assert_eq!(deployment.published, 1);
     assert_eq!(deployment.ordering, "publish_sequence");
+    assert_eq!(
+        deployment.authority_id,
+        Some(format!("github:1296269:{}", "a".repeat(64)))
+    );
     assert_eq!(deployment.authority_epoch, Some(3));
     assert_eq!(deployment.publish_sequence, Some(8));
     assert_eq!(deployment.immutable_facts_hash.as_deref(), Some("9e4b"));

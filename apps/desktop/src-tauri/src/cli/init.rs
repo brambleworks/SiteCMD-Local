@@ -26,7 +26,7 @@ pub fn run(args: InitArgs) -> Result<(), String> {
     let manifest = crate::core::fix_templates::build_check::package_json(&cwd);
     let url = resolve_url(&args, manifest.as_ref())?;
 
-    let name = resolve_name(&args, &cwd, manifest.as_ref());
+    let name = resolve_name(&args, &cwd, manifest.as_ref())?;
 
     let framework = detect_framework(&cwd, manifest.as_ref());
 
@@ -42,20 +42,19 @@ pub fn run(args: InitArgs) -> Result<(), String> {
 }
 
 fn resolve_url(args: &InitArgs, manifest: Option<&serde_json::Value>) -> Result<String, String> {
-    let suggestion = args
-        .url
-        .clone()
-        .or_else(|| manifest_string(manifest, "homepage").map(str::to_owned));
+    if let Some(url) = &args.url {
+        return normalize_url(url.clone());
+    }
+    let suggestion = manifest_string(manifest, "homepage");
 
     if args.yes {
         match suggestion {
-            Some(url) => return normalize_url(url),
+            Some(url) => return normalize_url(url.to_owned()),
             None => return Err("--yes specified but no URL found. Provide --url <URL> or set 'homepage' in package.json.".to_string()),
         }
     }
 
-    let url = prompt_url(suggestion.as_deref())?;
-    Ok(url)
+    prompt_url(suggestion)
 }
 
 fn manifest_string<'a>(manifest: Option<&'a serde_json::Value>, field: &str) -> Option<&'a str> {
@@ -75,7 +74,7 @@ fn prompt_url(suggestion: Option<&str>) -> Result<String, String> {
             .flush()
             .map_err(|e| format!("flush error: {}", e))?;
 
-        let input = read_line()?;
+        let input = read_line("No URL given. Run sitecmd init <url> --yes.")?;
 
         // Use suggestion if user pressed Enter without input
         let value = if input.is_empty() {
@@ -118,9 +117,9 @@ fn resolve_name(
     args: &InitArgs,
     cwd: &std::path::Path,
     manifest: Option<&serde_json::Value>,
-) -> String {
+) -> Result<String, String> {
     if let Some(ref name) = args.name {
-        return name.clone();
+        return Ok(name.clone());
     }
 
     // Detect from package.json `name` field or directory name
@@ -134,10 +133,10 @@ fn resolve_name(
         });
 
     if args.yes {
-        return detected;
+        return Ok(detected);
     }
 
-    prompt_name(&detected).unwrap_or(detected)
+    prompt_name(&detected)
 }
 
 fn prompt_name(suggestion: &str) -> Result<String, String> {
@@ -146,7 +145,7 @@ fn prompt_name(suggestion: &str) -> Result<String, String> {
         .flush()
         .map_err(|e| format!("flush error: {}", e))?;
 
-    let input = read_line()?;
+    let input = read_line("No project name given. Run sitecmd init <url> --yes.")?;
     if input.is_empty() {
         Ok(suggestion.to_string())
     } else {
@@ -233,7 +232,7 @@ fn print_summary(url: &str, name: &str, framework: Option<&str>, sitecmd_dir: &s
     println!("  sitecmd watch       Watch for changes to open issues");
 }
 
-fn read_line() -> Result<String, String> {
+fn read_line(end_of_input: &str) -> Result<String, String> {
     let stdin = std::io::stdin();
     let mut line = String::new();
     let bytes_read = stdin
@@ -241,7 +240,7 @@ fn read_line() -> Result<String, String> {
         .read_line(&mut line)
         .map_err(|e| format!("failed to read input: {}", e))?;
     if bytes_read == 0 {
-        return Err("No URL given. Run sitecmd init <url> --yes.".to_string());
+        return Err(end_of_input.into());
     }
     Ok(line.trim().to_string())
 }

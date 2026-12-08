@@ -19,6 +19,33 @@ it.each([
 });
 
 it.each([
+  [
+    "an unset SITECMD_CLI_BINARY on the smoke step",
+    "SITECMD_CLI_BINARY:",
+    "UNUSED_CLI_BINARY:",
+    "ci.yml job cli-build-smoke must set SITECMD_CLI_BINARY to the x86_64-unknown-linux-musl binary on the smoke step.",
+  ],
+  [
+    "a non-musl binary on the smoke step",
+    "SITECMD_CLI_BINARY: apps/desktop/src-tauri/target/x86_64-unknown-linux-musl",
+    "SITECMD_CLI_BINARY: apps/desktop/src-tauri/target/x86_64-unknown-linux-gnu",
+    "ci.yml job cli-build-smoke must set SITECMD_CLI_BINARY to the x86_64-unknown-linux-musl binary on the smoke step.",
+  ],
+  [
+    "a non-musl arm64 version check",
+    "target/aarch64-unknown-linux-musl/debug/sitecmd_cli --version",
+    "target/aarch64-unknown-linux-gnu/debug/sitecmd_cli --version",
+    "ci.yml job cli-linux-arm64 must run the aarch64-unknown-linux-musl binary with --version.",
+  ],
+])("rejects %s in CI", (_name, before, after, message) => {
+  const workflow = ".github/workflows/ci.yml";
+  const original = realRead(workflow);
+  expect(original).toContain(before);
+  const read = (file) => (file === workflow ? original.replace(before, after) : realRead(file));
+  expect(workflowSafetyFailures(read, () => [workflow], { exported: true })).toContain(message);
+});
+
+it.each([
   ["module-pin", "verify-pin", "ubuntu-22.04", "x86_64"],
   ["module-pin", "verify-pin", "ubuntu-22.04-arm", "aarch64"],
   ["cache", "warm-engine-pin", "ubuntu-22.04", "x86_64"],

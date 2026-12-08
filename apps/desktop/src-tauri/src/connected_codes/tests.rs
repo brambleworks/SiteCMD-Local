@@ -202,6 +202,40 @@ async fn polling_expires_without_a_further_request() {
 }
 
 #[tokio::test]
+async fn repeated_transient_poll_failures_do_not_extend_the_approval_deadline() {
+    use crate::connected_service::test_double::respond_during;
+    use std::cell::Cell;
+
+    let mut authorization = authorization();
+    authorization.interval = 5;
+    authorization.expires_in = 45;
+    let elapsed = Cell::new(Duration::ZERO);
+    let sleeps = std::cell::RefCell::new(Vec::new());
+    let unavailable = fixture("secrets-unavailable")["body"].to_string();
+    let responses = vec![(unavailable, "503 Service Unavailable"); 4];
+    let (answer, requests) = respond_during(responses, async |origin| {
+        let client =
+            ConnectedServiceClient::for_test_endpoint(&origin, "personal-fixture").unwrap();
+        wait_for_approval_with_clock(
+            &client,
+            &authorization,
+            |delay| {
+                sleeps.borrow_mut().push(delay.as_secs());
+                elapsed.set(elapsed.get() + delay);
+                Box::pin(async {})
+            },
+            || elapsed.get(),
+        )
+        .await
+    })
+    .await;
+    assert!(matches!(answer.unwrap(), PollAnswer::ExpiredToken));
+    assert_eq!(elapsed.get(), Duration::from_secs(authorization.expires_in));
+    assert_eq!(*sleeps.borrow(), [10, 20, 15]);
+    assert_eq!(requests.len(), 3);
+}
+
+#[tokio::test]
 async fn every_vendored_fixture_deserializes_as_its_wire_type() {
     // Bug: CLI response types can drift from Connect while both test suites pass.
     let provenance = fixture("provenance");

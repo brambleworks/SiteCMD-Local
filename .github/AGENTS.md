@@ -94,8 +94,9 @@ the local pack.
 - Every third-party action is pinned to a commit SHA with an exact version comment (vX.Y.Z), and Rust is
   installed with rustup: `/tools/scripts/lib/ci-step-pins.mjs`.
 - Runner labels are literal and versioned, never `-latest`: `/tools/scripts/lib/guardrail-workflow-pins.mjs`.
-- Linux release targets use musl and the Alpine smoke image pins its tag and SHA-256 digest:
-  `/tools/scripts/lib/guardrail-engine-pin-workflow-rules.mjs`.
+- Linux release targets use musl and the Alpine smoke image pins its tag and SHA-256 digest.
+  CI passes the x86_64 musl binary to the smoke script and runs the arm64 musl binary with
+  `--version`: `/tools/scripts/lib/guardrail-engine-pin-workflow-rules.mjs`.
 - Every CI check in `ci-inventory.json` names a real job, once:
   `/tools/scripts/lib/ci-inventory-rules.mjs`.
 - Workflow permissions, triggers, and step rules: `/tools/scripts/lib/guardrail-workflow-rules.mjs`

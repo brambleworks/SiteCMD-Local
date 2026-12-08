@@ -1,6 +1,8 @@
 //! Loopback HTTP doubles for the connected-service wire tests: a listener that
 //! answers a fixed response and hands back the exact bytes the client sent.
 
+use crate::constants::LOOPBACK_ACCEPT_TIMEOUT;
+
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -114,10 +116,19 @@ pub(crate) fn request_line(request: &str) -> &str {
 /// A flow that short-circuits must fail the test rather than hang it, so a
 /// connection that never arrives is bounded.
 async fn accept(listener: &TcpListener) -> (TcpStream, std::net::SocketAddr) {
-    tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+    tokio::time::timeout(LOOPBACK_ACCEPT_TIMEOUT, listener.accept())
         .await
-        .expect("a request within five seconds")
+        .expect("a request before the loopback test deadline")
         .expect("accept")
+}
+
+#[tokio::test(start_paused = true)]
+async fn loopback_accept_survives_a_slow_checkout_audit() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut accepting = std::pin::pin!(accept(&listener));
+    assert!(futures_util::poll!(&mut accepting).is_pending());
+    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    assert!(futures_util::poll!(&mut accepting).is_pending());
 }
 
 async fn read_and_answer(

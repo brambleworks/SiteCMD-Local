@@ -187,13 +187,13 @@ fn inspect_local_sqlite_file_with_hook(
     ))
 }
 
-/// Return `None` when the database or WAL changes make the copy unsafe to inspect.
 fn open_inspection_connection(path: &Path) -> rusqlite::Result<Connection> {
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
     Connection::open_with_flags(path, flags)
 }
 
+/// Return `None` when the database or WAL changes make the copy unsafe to inspect.
 fn copy_sqlite_snapshot(
     parent: &Dir,
     name: &Path,
@@ -222,13 +222,14 @@ fn copy_sqlite_snapshot(
     };
     let temporary = builder.tempdir()?;
     let mut remaining = SQLITE_INSPECTION_MAX_BYTES;
-    let before = database.metadata()?;
-    let copy = copy_sqlite_file(&database, &before, temporary.path(), &mut remaining)?;
-    after_main_copy();
-    let after = database.metadata()?;
-    if before.len() != after.len() || before.modified()? != after.modified()? {
+    let Some(copy) = copy_stable_sqlite_file(&database, |before| {
+        let copy = copy_sqlite_file(&database, before, temporary.path(), &mut remaining)?;
+        after_main_copy();
+        Ok(copy)
+    })?
+    else {
         return Ok(None);
-    }
+    };
     let path = copy.into_temp_path();
     let copied_generation = if let Some((wal, expected)) = live_wal {
         let mut copy = copy_sqlite_file(&wal, &wal.metadata()?, temporary.path(), &mut remaining)?;
@@ -286,6 +287,16 @@ fn wal_path(path: &Path) -> PathBuf {
     name.into()
 }
 
+fn copy_stable_sqlite_file(
+    source: &File,
+    copy: impl FnOnce(&Metadata) -> io::Result<tempfile::NamedTempFile>,
+) -> io::Result<Option<tempfile::NamedTempFile>> {
+    let before = source.metadata()?;
+    let copy = copy(&before)?;
+    let after = source.metadata()?;
+    Ok((before.len() == after.len() && before.modified()? == after.modified()?).then_some(copy))
+}
+
 fn copy_sqlite_file(
     source: impl Read,
     metadata: &Metadata,
@@ -322,8 +333,8 @@ fn quote_sqlite_identifier(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use crate::core::database_snapshot::sqlite::{
-        copy_sqlite_file, inspect_local_sqlite_file, inspect_local_sqlite_file_with_hook,
-        open_inspection_connection,
+        copy_sqlite_file, copy_stable_sqlite_file, inspect_local_sqlite_file,
+        inspect_local_sqlite_file_with_hook, open_inspection_connection,
     };
     use crate::core::database_snapshot::DrizzleMigrations;
     use crate::core::project_listing::list_project;
@@ -356,6 +367,27 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
         assert_eq!(grown_source.position(), budget + 1);
         assert_eq!(remaining, budget);
+        assert!(std::fs::read_dir(staging.path()).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn sqlite_copy_rejects_growth_during_copy_using_the_pre_copy_metadata() {
+        let source = tempfile::NamedTempFile::new().unwrap();
+        source.as_file().set_len(4).unwrap();
+        let reader = cap_std::fs::File::from_std(source.reopen().unwrap());
+        let staging = tempfile::tempdir().unwrap();
+        let mut remaining = 8;
+        let copy = copy_stable_sqlite_file(&reader, |before| {
+            assert_eq!(before.len(), 4);
+            source.as_file().set_len(5).unwrap();
+            copy_sqlite_file(&reader, before, staging.path(), &mut remaining)
+        })
+        .unwrap();
+
+        assert!(
+            copy.is_none(),
+            "growth during copying must invalidate the staged file"
+        );
         assert!(std::fs::read_dir(staging.path()).unwrap().next().is_none());
     }
 

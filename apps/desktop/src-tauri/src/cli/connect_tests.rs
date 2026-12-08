@@ -10,6 +10,42 @@ use crate::cli::connect_repo::github_repository;
 use crate::cli::connect_seal::seal_for_github;
 
 #[test]
+fn connect_coverage_escapes_control_characters_in_paths_and_rule_samples() {
+    use crate::core::audit::{audit_project, coverage_notes, AuditOptions};
+    use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
+    use sitecmd_protocol::engine_abi::Refusal;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut audit = audit_checkout(root.path()).unwrap();
+    let mut report = audit_project(root.path(), AuditOptions::default()).unwrap();
+    let path = "rules/\u{202e}file\nname.rules";
+    report.coverage.push(CodeScanCoverageEntry {
+        relative_path: path.into(),
+        reason: Refusal::TooLarge,
+    });
+    report.skipped_scopes.rule_blocks_skipped = Some(1);
+    report.skipped_scopes.rule_samples = Some(vec![format!("{path}:2:1: unsupported block")]);
+    audit.coverage_notes = coverage_notes(&report);
+    audit.refused_paths = vec![path.into()];
+
+    let mut output = Vec::new();
+    notice_incomplete_coverage(&mut output, &audit).unwrap();
+    let output = String::from_utf8(output).unwrap();
+    assert!(
+        output
+            .lines()
+            .any(|line| line == r"  rules/file\nname.rules"),
+        "{output:?}"
+    );
+    assert!(
+        output
+            .lines()
+            .any(|line| line == r"rules/file\nname.rules:2:1: unsupported block"),
+        "{output:?}"
+    );
+}
+
+#[test]
 fn connect_repository_accepts_github_remotes_only() {
     // Bug: SSH origins or non-GitHub remotes can identify the wrong repository.
     for remote in [
@@ -285,13 +321,13 @@ async fn a_failed_secret_write_after_rotation_says_to_rotate_again() {
 }
 
 #[tokio::test]
-async fn a_rotation_report_failure_confirms_the_secret_was_saved() {
+async fn a_rotation_report_failure_confirms_the_secret_was_saved_and_explains_retry() {
     let mut replies = success(2);
     replies[7] = Reply::json(401, json!({"code":"unauthorized"}));
     let mut harness = Harness::new(replies).await;
     harness.args.rotate = true;
     let error = harness.run().await.0.unwrap_err();
-    assert_eq!(error, "Saved SITECMD_CONNECTION to example-org/example-site's Actions secrets. SiteCMD could not confirm provisioning. The CI token or workflow setup may still be pending.");
+    assert_eq!(error, "Saved SITECMD_CONNECTION to example-org/example-site's Actions secrets. SiteCMD could not confirm provisioning. The CI token or workflow setup may still be pending. Run sitecmd connect --rotate again.");
     assert_eq!(super::failure_exit_code(&error), 2);
     assert_eq!(
         harness.routes()[5],
@@ -341,7 +377,7 @@ async fn connect_secret_refusals_revoke_and_never_report_provisioned() {
         let harness = Harness::new(replies).await;
         let (result, stderr) = harness.run().await;
         let error = result.unwrap_err();
-        assert_eq!(error, "GitHub refused to write the secrets. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.");
+        assert_eq!(error, "GitHub refused to write the connection secret. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.");
         assert_eq!(super::failure_exit_code(&error), 2);
         assert!(!stderr.contains("ghs_FIXTURE"));
         let routes = harness.routes();

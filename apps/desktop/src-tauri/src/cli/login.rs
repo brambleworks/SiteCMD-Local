@@ -227,6 +227,7 @@ async fn logout_with(
     let mut signed_out = Vec::new();
     let mut removed_without_revocation = Vec::new();
     let mut revocation_failed = false;
+    let mut revoked_copies_remaining = 0;
     for copies in stored.copies {
         let revoked = revoke_token(origin, &copies.token).await.is_ok();
         revocation_failed |= !revoked;
@@ -238,10 +239,10 @@ async fn logout_with(
                 }
                 Ok(Removal::Removed | Removal::Missing) if revoked => signed_out.push(name),
                 Ok(Removal::Removed | Removal::Missing) => removed_without_revocation.push(name),
-                Err(error) if revoked => errors.push(format!(
-                    "{error}\nThe token was revoked. Run sitecmd logout again to remove the local copy."
-                )),
-                Err(error) => errors.push(error),
+                Err(error) => {
+                    revoked_copies_remaining += usize::from(revoked);
+                    errors.push(error);
+                }
             }
         }
     }
@@ -256,6 +257,16 @@ async fn logout_with(
         errors.push(format!("The token was removed from {name}, but SiteCMD could not revoke it. Revoke it on your account's Personal tokens page."));
     } else if revocation_failed {
         errors.push("SiteCMD could not revoke a stored token. Revoke it on your account's Personal tokens page.".into());
+    }
+    match revoked_copies_remaining {
+        0 => {}
+        1 => errors.push(
+            "The token was revoked. Run sitecmd logout again to remove the local copy.".into(),
+        ),
+        _ => errors.push(
+            "Revocation succeeded. Run sitecmd logout again to remove the remaining local copies."
+                .into(),
+        ),
     }
     if errors.is_empty() {
         Ok(messages.join("\n"))

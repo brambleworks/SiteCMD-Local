@@ -53,7 +53,7 @@ connection.
 
 Personal tokens are stored per origin in the platform keyring or a private file
 (`cli/credential_store.rs`). When a storage directory is configured, credential changes hold
-its `credentials.lock` across the read, modify, and replace or removal. `SITECMD_TOKEN` is used only
+its credential lock across the read, modify, and replace or removal. `SITECMD_TOKEN` is used only
 for an origin named on the command line, the build's own endpoint, or a matching
 `SITECMD_CONNECT_ORIGIN`, never for an origin read from repository configuration.
 
@@ -80,7 +80,8 @@ are scanned by the hosted scanner through the connected service.
   and writes refuse symlinks. See `private_files_and_directories_are_owner_only` in `audit_log.rs`.
 - Connected requests serialize only audited request types; `connected_service/request_body.rs`
   is pinned by digest in `/tools/scripts/lib/guardrail-connected-request-rules.mjs`. CI submission
-  hashes and sends the encoded bytes that dry-run previews print.
+  hashes the encoded bytes it sends. Dry runs preview those bytes when explicit publish ordering
+  is supplied, or when the live submission adds no server-derived ordering.
 - Dashboard-only Connect calls stay out of this client:
   `/tools/scripts/lib/guardrail-connected-setup-rules.mjs`.
 - Durations live in `constants.rs`: `/tools/scripts/lib/guardrail-rust-ratchets.mjs`.
@@ -98,6 +99,7 @@ cargo test --locked -p sitecmd-runtime network_policy
 ```
 
 Connected-service tests run against loopback doubles in `connected_service/test_double.rs`.
+Their accept timeout comes from the test-only `LOOPBACK_ACCEPT_TIMEOUT` in `constants.rs`.
 The CONNECT tests run with isolated proxy settings in serial subprocesses and cover the connected
 service, GitHub API, and GitHub Actions OIDC paths.
 

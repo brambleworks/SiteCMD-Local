@@ -21,8 +21,9 @@ use crate::connected_service::{retry_transient, ConnectedServiceClient, Connecte
 use crate::core::audit::escape_terminal_text;
 
 const ADDRESS: &str = "The address must be the site's https address, such as https://example.com.";
-const WRITE_REFUSED: &str = "GitHub refused to write the secrets. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.";
+const WRITE_REFUSED: &str = "GitHub refused to write the connection secret. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.";
 const ROTATION_FAILED: &str = "SiteCMD rotated this site's key but couldn't save it to GitHub. Run sitecmd connect --rotate again.";
+const ROTATION_UNCONFIRMED: &str = "SiteCMD could not confirm provisioning. The CI token or workflow setup may still be pending. Run sitecmd connect --rotate again.";
 const DENIED: &str = "The request was denied in SiteCMD. Nothing was saved.";
 const EXPIRED: &str =
     "The code expired before it was approved. Run the command again for a new code.";
@@ -249,17 +250,16 @@ async fn connect_with(
     let revoked = github.revoke_installation_token(&token.token).await;
     written.map_err(before_save)?;
     let receipt = record_provisioned(client, &connection_token, revoked, sleep)
-    .await
-    .map_err(|error| {
-        if args.rotate {
-            let recovery = setup_recovery(&error, &display_repository).unwrap_or_else(|| {
-                "SiteCMD could not confirm provisioning. The CI token or workflow setup may still be pending.".into()
-            });
-            format!("Saved {CONNECTION_SECRET} to {display_repository}'s Actions secrets. {recovery}")
-        } else {
-            setup_refusal(&error, &display_repository)
-        }
-    })?;
+        .await
+        .map_err(|error| {
+            if args.rotate {
+                let recovery = setup_recovery(&error, &display_repository)
+                    .unwrap_or_else(|| ROTATION_UNCONFIRMED.into());
+                format!("Saved {CONNECTION_SECRET} to {display_repository}'s Actions secrets. {recovery}")
+            } else {
+                setup_refusal(&error, &display_repository)
+            }
+        })?;
     let final_line = if args.rotate {
         format!("Replaced {host}'s connection keys. The old connection export no longer works.")
     } else {

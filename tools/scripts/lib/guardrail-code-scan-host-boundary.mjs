@@ -330,14 +330,14 @@ export function codeScanHostBoundaryFailures(read, listFiles) {
     `${native}/fix_templates/build_check.rs`,
     `${native}/fix_templates/hosts.rs`,
   ];
-  if (
-    rawReadPaths.some((path) =>
-      /\bfs\s*::\s*(?:read(?:_to_string)?|File\s*::\s*open)\s*\(|\bFile\s*::\s*open\s*\(/.test(
+  for (const path of rawReadPaths) {
+    if (
+      /\bfs\s*::\s*read(?:_to_string)?\b|\bFile\s*::\s*open\s*\(/.test(
         sources.get(path) ?? stripNonCode(read(path), path),
-      ),
-    )
-  ) {
-    failures.push("Code Scan host readers must use the shared bounded readers.");
+      )
+    ) {
+      failures.push(`Code Scan host readers must use the shared bounded readers: ${path}`);
+    }
   }
   return failures;
 }

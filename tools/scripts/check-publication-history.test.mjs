@@ -972,6 +972,7 @@ it.each([
   expectRefusal(prePush(root, commit, { url }), commit, privatePath);
 });
 
+// Each URL launches the history-check process and its Git subprocesses.
 it("matches_the_public_url_path_across_hosts_and_transports", () => {
   // Engine code reaching the public repository. An SSH host alias skipped the public check.
   const root = repository();
@@ -995,7 +996,7 @@ it("matches_the_public_url_path_across_hosts_and_transports", () => {
     expect(result.status, url).toBe(1);
     expectRefusal(result, commit, privatePath);
   }
-});
+}, 30_000);
 
 it.each([
   "https://code.example.net/brambleworks//SiteCMD-Local.git",

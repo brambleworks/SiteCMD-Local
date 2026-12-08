@@ -168,6 +168,47 @@ fn what_the_command_already_did_comes_before_the_notice() {
 const IN_PROGRESS_PROBLEM: &str = r#"{"type":"about:blank","title":"Conflict","status":409,"detail":"A request under this Idempotency-Key is still being processed.","code":"request_in_progress","request_id":"req_0123456789abcdef"}"#;
 
 #[tokio::test]
+async fn retry_delay_honors_and_caps_retry_after() {
+    use std::cell::RefCell;
+
+    for (headers, seconds) in [
+        (&["Retry-After: 5"][..], 5),
+        (&["Retry-After: 600"][..], 30),
+    ] {
+        let responses = vec![
+            (IN_PROGRESS_PROBLEM.into(), "409 Conflict", headers),
+            ("{}".into(), "200 OK", &[][..]),
+        ];
+        let sleeps = RefCell::new(Vec::new());
+        let (result, requests) =
+            test_double::respond_during_with_headers(responses, async |origin| {
+                let client = ConnectedServiceClient::for_test_endpoint(&origin, "fixture").unwrap();
+                client
+                    .post_retrying::<Value>(
+                        client.url(&["v1", "sites", "s", "sync", "ci"]).unwrap(),
+                        None,
+                        &request_body::EmptyRequest {},
+                        None,
+                        CONNECTED_SUBMIT_TIMEOUT,
+                        |delay| {
+                            sleeps.borrow_mut().push(delay);
+                            Box::pin(async {})
+                        },
+                    )
+                    .await
+            })
+            .await;
+        assert_eq!(result.unwrap(), serde_json::json!({}));
+        assert_eq!(
+            *sleeps.borrow(),
+            [Duration::from_secs(seconds)],
+            "{headers:?}"
+        );
+        assert_eq!(requests.len(), 2);
+    }
+}
+
+#[tokio::test]
 async fn a_refusal_carries_the_seconds_its_retry_after_names() {
     let (origin, _) = test_double::respond_once_with_headers(
         IN_PROGRESS_PROBLEM,

@@ -30,6 +30,25 @@ fn init_stops_at_end_of_input() {
     assert_eq!(status.code(), Some(2), "{stderr}");
 }
 
+#[test]
+fn init_with_a_url_reports_missing_project_name_input_instead_of_missing_url() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = Command::new(cli_binary())
+        .args(["init", "https://example.com"])
+        .current_dir(directory.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("No project name given. Run sitecmd init <url> --yes."),
+        "{stderr}"
+    );
+    assert!(!directory.path().join(".sitecmd").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn non_unicode_argument_is_a_usage_error() {

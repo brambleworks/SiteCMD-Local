@@ -433,6 +433,35 @@ async fn logout_reports_revocation_and_retry_when_the_credential_lock_fails() {
     assert_eq!(double.captured.await.unwrap().len(), 1);
 }
 
+#[tokio::test]
+async fn logout_prints_one_retry_when_multiple_revoked_copies_cannot_be_removed() {
+    let double = ConnectDouble::serve(
+        vec![(String::new(), "204 No Content"); 2],
+        None,
+        &["old-bearer", "file-bearer"],
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("credentials.json");
+    let store = seed_pair(&double.origin, &path);
+    let lock = dir.path().join("credentials.lock");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(lock).unwrap();
+
+    let error = logout_with(&double.origin, &store, &mut Vec::new())
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.matches("Run sitecmd logout again").count(),
+        1,
+        "{error}"
+    );
+    assert_eq!(double.captured.await.unwrap().len(), 2);
+    assert!(double.live.lock().unwrap().is_empty());
+    assert_eq!(store.read_stored_all().unwrap().len(), 2);
+}
+
 #[test]
 fn login_audit_entry_is_written_before_return() {
     const CHILD: &str = "SITECMD_LOGIN_AUDIT_TEST_CHILD";

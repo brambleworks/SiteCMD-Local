@@ -81,7 +81,8 @@ key, never as source text or paths.
   `src/route/tests.rs`.
 - Page body case folding preserves UTF-8 byte offsets. See
   `body_lower_preserves_offsets_after_non_ascii_text` in `src/page.rs`.
-- Code Scan wire reports and coverage entries omit source excerpts. See
+- Code Scan wire issues, reports, and coverage entries omit source excerpts. See
+  `code_issue_wire_output_omits_source_excerpts` and
   `code_scan_report_wire_output_omits_source_excerpts` in `src/code_scan.rs`.
 - `src/storable.rs` applies Connect's credential-path classification to the parsed path alongside
   the other storage checks. `../../tests/fixtures/sync/route-cases.json` pins both decisions.

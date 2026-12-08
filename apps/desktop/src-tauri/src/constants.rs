@@ -2,6 +2,9 @@
 
 use std::time::Duration;
 
+#[cfg(test)]
+pub(crate) const LOOPBACK_ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Default timeout for external API calls (integrations, registries)
 pub const API_TIMEOUT: Duration = Duration::from_secs(15);
 

@@ -362,11 +362,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_silent_postgres_server_times_out() {
-        use crate::constants::POSTGRES_INSPECTION_TIMEOUT;
         use std::time::{Duration, Instant};
         use tokio::io::AsyncReadExt;
         use tokio::net::TcpListener;
 
+        const SHORT: Duration = Duration::from_millis(200);
+        const HARNESS_TIMEOUT: Duration = Duration::from_secs(3);
         for audit_expires_first in [false, true] {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let target = PostgresTarget {
@@ -380,11 +381,10 @@ mod tests {
                 host: None,
             };
             let inspection = tokio::task::spawn_blocking(move || {
-                let short = Duration::from_millis(200);
                 let (timeout, audit_deadline) = if audit_expires_first {
-                    (POSTGRES_INSPECTION_TIMEOUT, Some(Instant::now() + short))
+                    (HARNESS_TIMEOUT * 2, Some(Instant::now() + SHORT))
                 } else {
-                    (short, None)
+                    (SHORT, None)
                 };
                 inspect_with_timeout(
                     &target,
@@ -393,7 +393,7 @@ mod tests {
                     audit_deadline,
                 )
             });
-            let test_deadline = Instant::now() + CODE_SCAN_DATABASE_CONNECT_TIMEOUT;
+            let test_deadline = Instant::now() + HARNESS_TIMEOUT;
             let startup = tokio::time::timeout_at(test_deadline.into(), async {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut startup = Vec::new();

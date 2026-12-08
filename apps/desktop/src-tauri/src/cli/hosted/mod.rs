@@ -248,7 +248,10 @@ async fn run_with(
             .and_then(|cached| cached.older_than(&report))
             .cloned())
     };
-    let previous = if args.latest { Ok(previous?) } else { previous };
+    let previous = match previous {
+        Err(error) if args.latest => return Err(error),
+        previous => previous,
+    };
     report::finish(report, previous, args, dir)
 }
 

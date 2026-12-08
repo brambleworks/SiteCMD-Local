@@ -5,6 +5,28 @@ mod cli_binary;
 use cli_binary::cli_binary;
 
 #[test]
+fn gate_runtime_error_exits_two() {
+    let directory = tempfile::tempdir().unwrap();
+    let result = Command::new(cli_binary())
+        .args([
+            "gate",
+            "--connection-env",
+            "SITECMD_TEST_MISSING_GATE_EXPORT",
+        ])
+        .env_remove("SITECMD_TEST_MISSING_GATE_EXPORT")
+        .current_dir(directory.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert_eq!(result.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.starts_with("Error: ") && stderr.contains("SITECMD_TEST_MISSING_GATE_EXPORT"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("--help"), "{stderr}");
+}
+
+#[test]
 fn connected_without_submit_is_a_usage_error() {
     let result = Command::new(cli_binary())
         .args(["connected", "--dry-run"])

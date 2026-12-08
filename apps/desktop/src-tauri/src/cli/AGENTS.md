@@ -67,7 +67,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   memory. Submit and gate default to the Git repository root and require an explicit
   `--path` to resolve to that root. Submit resolves the root before contacting Connect.
   `sitecmd connected --submit --dry-run` prints the CI payload without contacting Connect.
-  CI commands read `SITECMD_CONNECTION` by default or use `--connection-env` or `--connection-export`.
+  CI commands read `SITECMD_CONNECTION` by default or use `--connection-env` or
+  `--connection-export`.
   The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard and the token is stored for that origin.
@@ -79,13 +80,16 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   to stderr before provisioning the connection secret. Secrets token requests, GitHub public key
   reads, and secret writes retry transient failures. A failed rotation distinguishes a failed
   secret write from an unconfirmed provisioning report and preserves GitHub recovery messages.
-  If Connect refuses a baseline for incomplete coverage,
-  `connect` reports the refusal reasons and up to 20 refused file paths to stderr.
+  If Connect refuses a baseline for incomplete coverage, `connect` reports the refusal reasons
+  and up to 20 refused file paths to stderr.
 
 ## Invariants
 
 - Command errors are sanitized; production code here never uses `.map_err(|e| e.to_string())`,
   and never constructs a reqwest client: `/tools/scripts/audit/forbid-adhoc-rust-patterns.sh`.
+- Gate summaries strip control and bidirectional formatting characters from server text before
+  collapsing backtick runs. See `gate_summary_strips_controls_and_collapses_split_backtick_runs`
+  in `connected.rs`.
 - Scan artifacts use the shared bounded readers and atomic writer:
   `/tools/scripts/lib/guardrail-sitecmd-artifact-rules.mjs`.
   `fix_refuses_a_linked_scan_cache` in `fix.rs` checks linked reads.
@@ -99,8 +103,11 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `init_refuses_linked_and_oversized_package_metadata` in `../../crates/cli/tests/no_desktop_handoff.rs`.
   The bounded-reader lint guards init's metadata reads in
   `/tools/scripts/lib/guardrail-code-scan-host-boundary.mjs`.
+- A URL passed to init skips the URL prompt. The URL and name prompts each report when input
+  ends and suggest `--yes`. See `../../crates/cli/tests/process_exit.rs`.
 - Local checks reuse fresh caches keyed by the SHA-256 digest of the normalized requested URL,
   including scans that were redirected. Local diffs use the same digest to select a baseline.
+  Text and JSON diffs compare actionable findings through the shared view in `hosted/report.rs`.
   Caches with the old plaintext `requestedUrl` field need a fresh scan. The tests
   `fresh_scan_cache_is_reused_for_the_requested_url_and_same_origin_redirect`,
   `cache_for_a_different_page_on_the_same_origin_requires_a_scan`, and
@@ -118,7 +125,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   Publish consumes the build job output as data and verifies the regenerated Git tree against
   the prepared candidate before committing or requesting an installation token. See the staged
   job tests in `autofix/prepare_job_tests.rs` and `../../crates/cli/tests/autofix_stages.rs`.
-- Code Scan reports omit source excerpts and code lines. See
+- Code Scan wire issues and reports omit source excerpts and code lines. See
+  `code_issue_wire_output_omits_source_excerpts` and
   `code_scan_report_wire_output_omits_source_excerpts` in `../../crates/protocol/src/code_scan.rs`.
 - Autofix uses only the public engine host and protocol APIs:
   `/tools/scripts/lib/guardrail-code-scan-host-boundary.mjs`.

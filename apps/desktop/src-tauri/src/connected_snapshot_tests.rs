@@ -18,6 +18,7 @@ fn an_abbreviated_commit_still_names_the_checkout_it_abbreviates() {
 #[test]
 fn a_full_commit_still_names_the_checkout_it_equals() {
     assert!(names_the_same_commit(OBSERVED_SHA, OBSERVED_SHA));
+    assert!(names_the_same_commit("abc123", "abc123"));
 }
 
 #[test]

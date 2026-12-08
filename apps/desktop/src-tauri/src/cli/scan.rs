@@ -388,22 +388,12 @@ fn print_diff(old: &ScanResult, new: &ScanResult) {
     eprintln!(); // clear progress line
     print!("{}", diff_header(old, new));
 
-    // Build sets of check IDs from failing issues
-    let old_failing = failing_check_ids(old);
-    let new_failing = failing_check_ids(new);
-
-    let fixed: Vec<_> = actionable(&old.issues)
-        .filter(|i| !new_failing.contains(i.check_id.as_str()))
-        .collect();
-
-    let introduced: Vec<_> = actionable(&new.issues)
-        .filter(|i| !old_failing.contains(i.check_id.as_str()))
-        .collect();
-
-    // Remaining: in both
-    let remaining: Vec<_> = actionable(&new.issues)
-        .filter(|i| old_failing.contains(i.check_id.as_str()))
-        .collect();
+    let hosted::report::Diff {
+        fixed,
+        introduced,
+        remaining,
+        ..
+    } = hosted::report::local_diff(new, old);
 
     if !fixed.is_empty() {
         println!("Fixed ({}):", fixed.len());
@@ -416,7 +406,7 @@ fn print_diff(old: &ScanResult, new: &ScanResult) {
     if !introduced.is_empty() {
         println!("New issues ({}):", introduced.len());
         for issue in &introduced {
-            print_issue(&issue.severity, &issue.check_id, &issue.title);
+            print_issue(&issue.severity, issue.check_id, issue.title);
         }
         println!();
     }
@@ -424,7 +414,7 @@ fn print_diff(old: &ScanResult, new: &ScanResult) {
     if !remaining.is_empty() {
         println!("Remaining ({}):", remaining.len());
         for issue in &remaining {
-            print_issue(&issue.severity, &issue.check_id, &issue.title);
+            print_issue(&issue.severity, issue.check_id, issue.title);
         }
         println!();
     }

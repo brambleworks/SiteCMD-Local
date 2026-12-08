@@ -213,19 +213,11 @@ Ask one question: **would you write a release note about it?**
   on broke. Any line reads "now does Z" or "Z changed."
 - **major** - something they depended on is gone or works incompatibly.
 
-Two tiebreakers override the judgment call: **new database migrations** (the app
-persists something it did not before) and **a user-facing number changing** (they
-will notice and will not know why).
+A change to a user-facing number warrants at least a minor release.
 
-`pnpm release patch` enforces the floor automatically via
-`tools/scripts/check-release-bump.mjs`. It diffs the range since the last `v*`
-tag and refuses a patch when any of these fire:
-
-| Tripwire           | Detects                                                       |
-| ------------------ | ------------------------------------------------------------- |
-| new persisted data | an **added** `apps/desktop/src-tauri/src/db/migrations/*.sql` |
-
-Private release checks also cover changes to the module's severity and product contracts.
+`pnpm release patch` runs `tools/scripts/check-release-bump.mjs`, which passes the
+range since the last `v*` tag to any configured private release checks for
+changes to the module's severity and product contracts.
 
 The check is deliberately one-directional. These diffs prove a release is _at
 least_ a minor; nothing can prove the inverse, since a one-line change inside an

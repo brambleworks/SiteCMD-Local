@@ -147,9 +147,9 @@ Options:\n  \
   --path <PATH>           Git repository root (default: current checkout's root)\n  \
   --help, -h              Show this help\n\n\
 A dry run builds the submission in memory and prints it before server-derived\n\
-ordering. A send reads the site's ordering cursor and attaches the next causal publish fact\n\
-unless explicit ordering flags were supplied; a dry run contacts nothing, so\n\
-preview exact ordering only by supplying those advanced flags.\n\n\
+ordering. A send reads the site's ordering cursor and attaches the next causal\n\
+publish fact unless explicit ordering flags were supplied; a dry run contacts\n\
+nothing, so preview exact ordering only by supplying those advanced flags.\n\n\
 A submission audits this checkout and sends its code findings bound to the\n\
 deployment. In GitHub Actions it requires `permissions: id-token: write` and\n\
 automatically presents GitHub's OIDC witness. A credential pinned to that\n\
