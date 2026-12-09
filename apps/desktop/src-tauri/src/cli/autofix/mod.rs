@@ -17,7 +17,7 @@ pub(crate) mod template_plan;
 pub(crate) mod test_support;
 
 pub const HELP: &str = concat!(
-    "SiteCMD autofix - Apply template fixes, or run a Connect fix job\n\n",
+    "SiteCMD autofix - Apply template fixes, or run a SiteCMD fix job\n\n",
     "Usage:\n  sitecmd autofix <command> [options]\n\n",
     "Commands:\n",
     "  apply                  Apply every applicable template fix to this checkout\n",

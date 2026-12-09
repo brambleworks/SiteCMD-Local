@@ -54,7 +54,7 @@ fn parse_format(mut args: impl Iterator<Item = String>) -> Result<bool, String> 
                 };
             }
             option if option.starts_with('-') => return Err(format!("Unknown option: {option}")),
-            value => return Err(format!("Unexpected argument: {value}")),
+            _ => return Err(super::EXTRA_ARGUMENT.into()),
         }
     }
     Ok(json)

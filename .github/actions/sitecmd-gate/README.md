@@ -33,10 +33,10 @@ archive with SiteCMD's updater signing key before it runs any product code.
 Run `sitecmd connect <url>` from the repository checkout with the site's URL,
 then approve the connection in the SiteCMD dashboard.
 
-| Action input | GitHub Actions secret                          | Contents                                                                |
-| ------------ | ---------------------------------------------- | ----------------------------------------------------------------------- |
-| `connection` | `SITECMD_CONNECTION`, written by the CLI       | The site identifier, environment scope, fingerprint key and key version |
-| `ci-token`   | `SITECMD_CI_TOKEN`, written by SiteCMD Connect | The bearer that may ask for a verdict on this site                      |
+| Action input | GitHub Actions secret                    | Contents                                              |
+| ------------ | ---------------------------------------- | ----------------------------------------------------- |
+| `connection` | `SITECMD_CONNECTION`, written by the CLI | The site identifier, fingerprint key, and key version |
+| `ci-token`   | `SITECMD_CI_TOKEN`, written by SiteCMD   | The bearer that may ask for a verdict on this site    |
 
 The Action passes the versioned connection export in its environment. The
 fingerprint key gives code locations a stable identity without sending their

@@ -35,11 +35,14 @@ behavior lives in the runtime; see `../../src/cli/AGENTS.md`.
    default, reads `std::env::args_os`, rejects non-Unicode arguments with exit 2, and matches the
    first argument.
 2. The parser for that command builds the runtime's argument struct, such as
-   `sitecmd_runtime::cli::scan::ScanArgs`. `--help` and `-h` print help and exit 0.
+   `sitecmd_runtime::cli::scan::ScanArgs`. Unexpected positional arguments are reported without
+   displaying the supplied value. `--help` and `-h` print help and exit 0.
 3. Asynchronous commands run on one Tokio runtime from `build_runtime` in `src/main.rs`.
 4. Results print to stdout. A failed local scan prints `Scan failed: ...` to stderr. In JSON
    mode, hosted scans include the error code in the stdout document, alongside the fresh
    report if a new scan finished and its comparison failed.
+5. On Unix, `audit` handles SIGINT, SIGTERM, and SIGHUP cooperatively, then raises the original
+   signal after the audit has unwound.
 
 Exit codes:
 
@@ -49,7 +52,7 @@ Exit codes:
   personal tokens). The `failure_exit_code` functions in `../../src/cli/login.rs` and
   `../../src/cli/connect.rs` decide this.
 - 2: a usage error or a refused command.
-- 130: an interrupted `audit` or `login`.
+- 130: Ctrl-C during `audit` or an interrupted `login`.
 
 ## Invariants
 
@@ -100,6 +103,7 @@ The integration tests find the binary through `CARGO_BIN_EXE_sitecmd_cli` or
 
 - `Cargo.toml`
 - `src/main.rs`
+- `src/audit_dispatch.rs`
 - `src/*_dispatch.rs`
 - `src/help.rs`
 - `src/validators.rs`

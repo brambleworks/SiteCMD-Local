@@ -27,6 +27,13 @@ the [audit session](../../apps/desktop/src-tauri/src/core/audit/audit_session.rs
 
 The module returns findings to the host, which formats the report.
 
+Opt-in SQLite inspection copies the database and any WAL into a temporary
+directory whose name starts with `sitecmd-sqlite-v1-`. Normal exit and
+cooperative cancellation remove the copies. On Unix, a first SIGINT,
+SIGTERM, or SIGHUP cancels the audit cooperatively. The next SQLite
+inspection checks the same temporary location for abandoned copies and
+removes recognized snapshots whose owning process has exited.
+
 ## 2. Inspect the shipped module
 
 The CLI runs the precompiled `local-engine.cwasm`. On macOS it is

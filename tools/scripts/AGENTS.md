@@ -98,6 +98,10 @@ Some suites need `cargo`, `git` history, or `minisign`. CI installs the pinned m
 Local runs skip that fixture when PowerShell is unavailable. `pnpm guardrails:publication:history`
 needs the Gitleaks CLI.
 
+Use the individual rule for planted mutations and keep full-runner cases for integration coverage.
+Give subprocess-heavy tests a scoped timeout with a one-line reason. The CLI notarization suite
+builds its unsigned input once and stages a separate copy for each signing case.
+
 ## Boundaries
 
 - These checks read the whole tree: the Rust workspace, `/docs/`, `/.github/`, `/packaging/npm/`,

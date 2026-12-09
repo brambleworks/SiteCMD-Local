@@ -24,7 +24,7 @@ const EXPIRED: &str =
     "The code expired before it was approved. Run the command again for a new code.";
 const TOKEN_LIMIT: &str = "Your SiteCMD account already holds the most personal tokens it may. Revoke one on your account's Personal tokens page, then sign in again.";
 pub(super) const NO_ORIGIN: &str =
-    "No SiteCMD Connect is set. Pass --connect-origin or set SITECMD_CONNECT_ORIGIN.";
+    "No SiteCMD service origin is set. Pass --connect-origin or set SITECMD_CONNECT_ORIGIN.";
 const ENVIRONMENT_NOTICE: &str = "SITECMD_TOKEN is set in this shell, and logout leaves that token as it is. Unset the variable, or revoke the token on your account's Personal tokens page.";
 
 /// Optional explicit origin for either authentication command.
@@ -65,7 +65,7 @@ fn resolve_origin(
         return Err(NO_ORIGIN.into());
     };
     let client = ConnectedServiceClient::for_endpoint(value, None, allow_http_loopback)
-        .map_err(|_| "SiteCMD Connect must be an HTTPS origin without user information")?;
+        .map_err(|_| "The SiteCMD service origin must use HTTPS without user information")?;
     Ok((client.origin(), source))
 }
 

@@ -23,6 +23,7 @@ const {
   rustLineBudgetFailures,
   rustRatchetFailures,
   rustUnwrapBudgetFailures,
+  sitecmdArtifactFailures,
 } = rules;
 
 describe.concurrent(
@@ -552,7 +553,7 @@ it.each([
   ['std::fs::read(sitecmd_dir.join("issues.json"))', "a byte read"],
 ])("rejects unbounded .sitecmd access through %s (%s)", (access) => {
   expectGuardrailFailure(
-    repoGuardrailFailures,
+    sitecmdArtifactFailures,
     (overlay) => {
       const file = "apps/desktop/src-tauri/src/cli/fix.rs";
       overlay.set(file, `${access};\n${realRead(file)}`);

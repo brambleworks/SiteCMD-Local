@@ -99,7 +99,9 @@ access, and the Web Scan vocabulary.
   It checks the size and modification time of the opened database around the copy and compares
   the WAL generation before copying and after staging. It retries once when either input
   changes and skips inspection if the retry is unstable. It removes the copies when inspection
-  ends. See `sqlite_discovery_does_not_offer_an_oversized_database` in `engine_io_tests.rs`.
+  ends. Snapshot directories start with `sitecmd-sqlite-v1-`. The next SQLite inspection uses the
+  owner marker, process liveness, and lease to reclaim abandoned copies. See
+  `sqlite_discovery_does_not_offer_an_oversized_database` in `engine_io_tests.rs`.
   Tests in `database_snapshot/sqlite.rs` cover the combined WAL budget, growth compared
   with pre-copy metadata, and refusal of writes through the inspection connection. Path scope
   tests live in `database_targets.rs`.
@@ -153,5 +155,6 @@ localhost maintenance database and run
 - `scan_scope.rs`
 - `database_targets.rs`
 - `database_snapshot/sqlite.rs`
+- `database_snapshot/sqlite_scratch.rs`
 - `git.rs`
 - `fix_templates/subprocess.rs`

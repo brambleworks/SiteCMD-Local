@@ -398,11 +398,13 @@ async fn reset_during_gate_post_reports_transport_failed_instead_of_sigpipe() {
             .env(CHILD, "1")
             .output()
             .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{}\n{stdout}", output.status);
         assert!(
-            output.status.success(),
-            "{}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout)
+            stdout
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed;")),
+            "the reset subprocess didn't run exactly one test: {stdout}"
         );
         return;
     }

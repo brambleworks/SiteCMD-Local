@@ -320,7 +320,7 @@ impl FixScanHarness {
     ) -> Result<String, String> {
         let (url, stack) = self.0.context();
         let FindingData::Local(issue) = self.0.issues()[0].data else {
-            return Err("Hosted fix text requires a Connect request.".into());
+            return Err("Hosted fix text requires a SiteCMD service request.".into());
         };
         local_prompt_with(issue, url, stack, module)
     }

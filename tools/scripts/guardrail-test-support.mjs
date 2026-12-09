@@ -21,6 +21,7 @@ import { rustLineBudgetFailures } from "./lib/guardrail-rust-loc-rules.mjs";
 import { rustRatchetFailures } from "./lib/guardrail-rust-ratchets.mjs";
 import { rustUnwrapBudgetFailures } from "./lib/guardrail-rust-rules.mjs";
 import { rustlsCryptoProviderFailures } from "./lib/guardrail-rustls-provider-rules.mjs";
+import { sitecmdArtifactFailures } from "./lib/guardrail-sitecmd-artifact-rules.mjs";
 import { supplyChainSafetyFailures } from "./lib/guardrail-supply-chain-rules.mjs";
 import { versionSyncFailures } from "./lib/guardrail-version-sync-rules.mjs";
 import {
@@ -156,6 +157,7 @@ const RULE_ARGUMENTS = new Map([
   [rustRatchetFailures, (io) => [io.read, io.exists, io.listFiles]],
   [rustUnwrapBudgetFailures, (io) => [io.read, io.exists, io.listFiles]],
   [rustlsCryptoProviderFailures, (io) => [io.read, io.listFiles]],
+  [sitecmdArtifactFailures, (io) => [io.read, io.listFiles]],
   [supplyChainSafetyFailures, (io) => [io.read, { root: io.root }]],
   [versionSyncFailures, (io) => [io.read]],
 ]);
@@ -212,6 +214,7 @@ export const rules = Object.freeze({
   rustRatchetFailures,
   rustUnwrapBudgetFailures,
   rustlsCryptoProviderFailures,
+  sitecmdArtifactFailures,
   stripComments,
   stripNonCode,
   supplyChainSafetyFailures,

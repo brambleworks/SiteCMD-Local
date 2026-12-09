@@ -109,6 +109,12 @@ struct ExportContent {
     fingerprint_key: String,
 }
 
+#[derive(Deserialize)]
+struct RetiredScopeField {
+    #[serde(rename = "environment_scope_key")]
+    _scope: serde::de::IgnoredAny,
+}
+
 impl Drop for ExportContent {
     fn drop(&mut self) {
         self.fingerprint_key.zeroize();
@@ -205,8 +211,13 @@ pub(crate) fn decode_site_connection(serialized: &str) -> Result<ImportedSiteCon
     if serialized.len() > MAX_CONNECTION_EXPORT_BYTES {
         return Err("connection export is too large".into());
     }
-    let mut content: ExportContent = serde_json::from_str(serialized)
-        .map_err(|_| "connection export is not valid JSON".to_string())?;
+    let mut content: ExportContent = serde_json::from_str(serialized).map_err(|error| {
+        if error.is_data() && serde_json::from_str::<RetiredScopeField>(serialized).is_ok() {
+            "This connection export includes an unsupported environment scope. Run `sitecmd connect <url> --rotate` from the repository checkout to write a new SITECMD_CONNECTION.".to_string()
+        } else {
+            "connection export is not valid JSON".to_string()
+        }
+    })?;
     validate_content(&content)?;
     let mut fingerprint_key = Zeroizing::new([0; KEY_LEN]);
     hex::decode_to_slice(&content.fingerprint_key, fingerprint_key.as_mut())
@@ -270,6 +281,21 @@ mod tests {
                 "serialize the full plaintext in one allocation for site ID length {length}"
             );
         }
+    }
+
+    #[test]
+    fn export_with_retired_scope_field_reports_rotation_without_echoing_values() {
+        let export = serde_json::json!({
+            "schema_version": 1,
+            "site_id": "private-site-fixture",
+            "environment_scope_key": "https://private-scope.example",
+            "fingerprint_key_version": 3,
+            "fingerprint_key": hex::encode([7; KEY_LEN]),
+        });
+        assert_eq!(
+            decode_site_connection(&export.to_string()).unwrap_err(),
+            "This connection export includes an unsupported environment scope. Run `sitecmd connect <url> --rotate` from the repository checkout to write a new SITECMD_CONNECTION."
+        );
     }
 
     #[test]

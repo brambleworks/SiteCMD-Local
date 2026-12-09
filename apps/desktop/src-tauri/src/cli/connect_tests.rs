@@ -569,7 +569,7 @@ mod standin_coverage {
             "first connect stopped before requesting a code: {result:?}"
         );
         assert!(result.is_ok(), "{result:?}");
-        assert_incomplete_baseline(&harness, false);
+        assert_incomplete_baseline(&harness, false, paths.iter().map(String::as_str));
         let (warning, _) = stderr.split_once("To connect ").unwrap();
         assert!(warning.contains(
             "Warning: Code Scan couldn't cover the whole project. Connection setup will continue."
@@ -585,7 +585,7 @@ mod standin_coverage {
             .any(|expected| *path == format!("{expected}: file is not text"))));
         assert_eq!(
             hint,
-            "Run sitecmd audit --format json to list every skipped file.\nTo scan a skipped file, address the reason listed for it, then run sitecmd audit from the checkout.\nPut files that should be outside the audit in a directory listed in .gitignore.\nOn a first connection, Connect records files Code Scan couldn't read as not scanned. Only scanned files can count as clean.\n"
+            "Run sitecmd audit --format json to list every skipped file.\nTo scan a skipped file, address the reason listed for it, then run sitecmd audit from the checkout.\nPut files that should be outside the audit in a directory listed in .gitignore.\nOn a first connection, SiteCMD records files Code Scan couldn't read as not scanned. Only scanned files can count as clean.\n"
         );
     }
 
@@ -610,7 +610,7 @@ mod standin_coverage {
             "rotation stopped before requesting a code: {result:?}"
         );
         assert!(result.is_ok(), "{result:?}");
-        assert_incomplete_baseline(&harness, true);
+        assert_incomplete_baseline(&harness, true, [oversized, non_text]);
         let (warning, _) = stderr.split_once("To replace ").unwrap();
         for line in [
             "Warning: Code Scan couldn't cover the whole project. Connection setup will continue.",
@@ -623,10 +623,39 @@ mod standin_coverage {
         ] {
             assert!(warning.lines().any(|actual| actual == line), "{warning}");
         }
+
+        std::fs::write(root.join(".gitignore"), "excluded/\n").unwrap();
+        let audit = audit_checkout(root).unwrap();
+        assert_eq!(audit.coverage_notes.file_count, 0);
     }
 
-    fn assert_incomplete_baseline(harness: &Harness, rotate: bool) {
+    fn assert_incomplete_baseline<'a>(
+        harness: &Harness,
+        rotate: bool,
+        skipped_paths: impl IntoIterator<Item = &'a str>,
+    ) {
         let requests = harness.requests.lock().unwrap();
+        let root = harness.args.path.as_ref().unwrap();
+        let canonical = root.canonicalize().unwrap();
+        let private_paths = [
+            root.to_str().unwrap(),
+            canonical.to_str().unwrap(),
+            "app.js",
+        ];
+        let assert_private = |path: &str| {
+            let wire_path = serde_json::to_string(path).unwrap();
+            let escaped = &wire_path[1..wire_path.len() - 1];
+            assert!(
+                requests.iter().all(|request| {
+                    !request.route.contains(path)
+                        && !request.body.contains(path)
+                        && !request.body.contains(escaped)
+                }),
+                "checkout path reached a connection request: {path}"
+            );
+        };
+        skipped_paths.into_iter().for_each(&assert_private);
+        private_paths.into_iter().for_each(assert_private);
         let code_request: Value = serde_json::from_str(&requests[0].body).unwrap();
         assert_eq!(code_request["rotate"], rotate);
         let baseline = requests

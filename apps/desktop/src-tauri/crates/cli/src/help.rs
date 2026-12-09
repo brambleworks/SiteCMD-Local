@@ -10,7 +10,7 @@ Commands:\n  \
   audit <path>            Run Code Scan against a source checkout\n  \
   rules                   List every Code Scan rule\n  \
   engine info             Inspect or save the embedded engine\n  \
-  autofix                 Apply template fixes, or run a Connect fix job\n  \
+  autofix                 Apply template fixes, or run a SiteCMD fix job\n  \
   scan                    Run a scan and export to .sitecmd/\n  \
   fix                     Output fix prompts from last scan\n  \
   watch                   Follow hosted scans or rescan a local site\n  \
@@ -46,7 +46,7 @@ fn scan_help() -> String {
             "  --categories <LIST>     Filter results: {},\n",
             "                          {}\n",
             "  --latest                Read the last finished hosted scan without starting one\n",
-            "  --connect-origin <URL>  Use this SiteCMD Connect origin for hosted scans\n",
+            "  --connect-origin <URL>  Use this SiteCMD service origin for hosted scans\n",
             "  --help, -h              Show this help\n\n",
             "Hosted scans create .sitecmd/ if needed.\n\n",
             "Exit codes:\n",
@@ -110,7 +110,7 @@ pub(crate) fn print_check_help() {
         "Options:\n",
         "  --install               Install as a git pre-push hook\n",
         "  --strict                Request a fresh scan and also fail on new issues\n",
-        "                          Use the latest applied scan if Connect limits scan starts\n",
+        "                          Use the latest applied scan if SiteCMD limits scan starts\n",
         "  --fail-on <SEV>         Exit 1 on open issues at or above SEV (critical, high, medium, low)\n",
         "                          Defaults to fail_on in .sitecmd/config.json\n",
         "  --help, -h              Show this help\n\n",
@@ -222,7 +222,7 @@ pub(crate) fn print_login_help(logout: bool) {
     } else {
         ("login", "Sign in to SiteCMD on this computer")
     };
-    eprintln!("SiteCMD {command} - {description}\n\nUsage:\n  sitecmd {command} [options]\n\nOptions:\n  --connect-origin <url> The SiteCMD Connect to use\n  --help, -h             Show this help");
+    eprintln!("SiteCMD {command} - {description}\n\nUsage:\n  sitecmd {command} [options]\n\nOptions:\n  --connect-origin <url> The SiteCMD service origin to use\n  --help, -h             Show this help");
 }
 
 pub(crate) fn print_connect_help() {
@@ -232,7 +232,7 @@ Usage:\n  sitecmd connect <url> [options]\n\n\
 Options:\n  \
   --repo owner/name      The GitHub repository, when origin does not name it\n  \
   --rotate               Replace the site's connection keys\n  \
-  --connect-origin <url> The SiteCMD Connect to use\n  \
+  --connect-origin <url> The SiteCMD service origin to use\n  \
   --path <PATH>          Checkout to audit (default: working directory)\n  \
   --help, -h             Show this help"
     );

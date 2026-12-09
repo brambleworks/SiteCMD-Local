@@ -36,9 +36,9 @@ const EXHAUSTED: &str = "This site has used its hosted scan budget for today.";
 const TIMEOUT: &str = "The hosted scan didn't finish within 20 minutes.";
 const DASHBOARD: &str = "Follow it in SiteCMD:";
 const INVALID_CONFIGURATION: &str =
-    "Configure a valid SiteCMD Connect origin with --connect-origin or SITECMD_CONNECT_ORIGIN.";
+    "Configure a valid SiteCMD service origin with --connect-origin or SITECMD_CONNECT_ORIGIN.";
 const INVALID_READ_CONFIGURATION: &str =
-    "Configure a valid SiteCMD Connect origin with SITECMD_CONNECT_ORIGIN.";
+    "Configure a valid SiteCMD service origin with SITECMD_CONNECT_ORIGIN.";
 const NO_FINISHED_SCAN: &str = "There is no finished hosted scan for this site.";
 const SCAN_HISTORY_UNAVAILABLE: &str =
     "SiteCMD couldn't read this site's scan history, so it can't compare scans.";

@@ -1278,9 +1278,9 @@ no finding alert intent. Activity records `code_connected` on bootstrap and
 Without a standing refusal, a second baseline is `409 baseline_recorded`.
 A mismatched commitment or unclaimed version is respectively
 `409 key_commitment_mismatch` or `409 unclaimed_key_version`. The snapshot
-must use the exact version the approval claimed. A pending claim that the
-submission can't complete answers `409 rotation_incomplete`. Erasing the
-site before the baseline is `401`.
+must use the exact version the approval claimed. For a pending dashboard
+key rotation claim, a submission without complete project coverage answers
+`409 rotation_incomplete`. Erasing the site before the baseline is `401`.
 A standing setup refusal recorded after approval is also refused before
 applying the baseline: `409 ci_token_refused`, `409 setup_pull_request_refused`
 or `409 repository_unlinking`. Suspension takes precedence and answers
@@ -1797,7 +1797,8 @@ and 404s on every other route, because the binding is the authorization and a
 runner's secret store is readable by anyone who can edit a workflow file. The
 cursor read returns only the selected authority and current deployment id;
 every other reach is a write, and every surface describing the credential
-names all four. Connect, submit, and gate share the CLI's `build_code_snapshot`
+names all four. `sitecmd connect`, `sitecmd connected --submit`, and `sitecmd gate`
+share the CLI's `build_code_snapshot`
 payload builder. The composite action at
 `.github/actions/sitecmd-gate` installs the published CLI and reports a
 blocked merge as exit 1 and an unreachable service as neither. An inactive

@@ -9,7 +9,7 @@ and accepted decisions only.
 
 - `README.md`: the docs index, linked from the root `/README.md`.
 - `engineering/engine-boundary.md`: how a reader verifies the CLI's filesystem and network
-  boundary and the engine module's empty import list.
+  boundary, SQLite snapshot cleanup, and the engine module's empty import list.
 - `engineering/connected-service/connected-protocol-spec.md`: the connected-service wire contract,
   including the versioned `SITECMD_CONNECTION` export, incomplete connection baselines, staged
   key rotation, App CI authority selection, explicit ordering seeds, the staged autofix workflow,

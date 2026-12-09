@@ -1,6 +1,7 @@
 use crate::constants::SQLITE_INSPECTION_MAX_BYTES;
 use crate::core::database_snapshot::drizzle::{DrizzleMigrations, DEFAULT_TABLE};
 use crate::core::database_snapshot::schema::{schema, Table};
+use crate::core::database_snapshot::sqlite_scratch::{create_copy, SnapshotDirectory};
 use crate::core::project_listing::ProjectListing;
 use crate::core::safe_fs::{open_project_file, open_project_parent};
 use cap_std::fs::{Dir, File, Metadata};
@@ -24,7 +25,7 @@ pub(in crate::core) fn inspect_local_sqlite_file(
     inspect_local_sqlite_file_with_hook(project, relative, drizzle, || {})
 }
 
-fn inspect_local_sqlite_file_with_hook(
+pub(in crate::core) fn inspect_local_sqlite_file_with_hook(
     project: &ProjectListing,
     relative: &Path,
     drizzle: &DrizzleMigrations,
@@ -202,7 +203,7 @@ fn copy_sqlite_snapshot(
     parent: &Dir,
     name: &Path,
     after_main_copy: &mut impl FnMut(),
-) -> io::Result<Option<(tempfile::TempDir, tempfile::TempPath)>> {
+) -> io::Result<Option<(SnapshotDirectory, tempfile::TempPath)>> {
     let database = open_project_file(parent, name)?;
     let wal_name = wal_path(name);
     let live_wal = match open_live_wal(parent, &wal_name)? {
@@ -216,15 +217,7 @@ fn copy_sqlite_snapshot(
         None => None,
     };
 
-    let builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    let builder = {
-        use std::os::unix::fs::PermissionsExt;
-        let mut builder = builder;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-        builder
-    };
-    let temporary = builder.tempdir()?;
+    let temporary = SnapshotDirectory::create()?;
     let mut remaining = SQLITE_INSPECTION_MAX_BYTES;
     let Some(copy) = copy_stable_sqlite_file(&database, |before| {
         let copy = copy_sqlite_file(&database, before, temporary.path(), &mut remaining)?;
@@ -310,7 +303,7 @@ fn copy_sqlite_file(
     if !metadata.is_file() || metadata.len() > *remaining {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let mut copy = tempfile::NamedTempFile::new_in(directory)?;
+    let mut copy = create_copy(directory)?;
     let copied = std::io::copy(&mut source.take(*remaining + 1), copy.as_file_mut())?;
     *remaining = remaining
         .checked_sub(copied)

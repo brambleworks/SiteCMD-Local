@@ -26,6 +26,8 @@ use autofix_dispatch::dispatch_autofix;
 use help::*;
 use validators::{parse_categories, parse_category, parse_fail_on, parse_positive_seconds};
 
+const EXTRA_ARGUMENT: &str = "An extra argument was given.";
+
 fn parse_init_args(mut args: impl Iterator<Item = String>) -> Result<InitArgs, String> {
     let mut url: Option<String> = None;
     let mut name: Option<String> = None;
@@ -50,7 +52,7 @@ fn parse_init_args(mut args: impl Iterator<Item = String>) -> Result<InitArgs, S
                 if url.is_none() {
                     url = Some(t.to_string());
                 } else {
-                    return Err(format!("Unexpected argument: {}", t));
+                    return Err(EXTRA_ARGUMENT.into());
                 }
             }
         }
@@ -116,12 +118,7 @@ fn parse_scan_args(mut args: impl Iterator<Item = String>) -> Result<ScanArgs, S
             t if t.starts_with('-') => {
                 return Err(format!("Unknown option: {}", t));
             }
-            t => {
-                return Err(format!(
-                    "Unexpected argument: {}. Did you mean --url {}?",
-                    t, t
-                ));
-            }
+            _ => return Err("An extra argument was given. Use --url to set the scan URL.".into()),
         }
     }
 
@@ -165,9 +162,7 @@ fn parse_fix_args(mut args: impl Iterator<Item = String>) -> Result<FixArgs, Str
             t if t.starts_with('-') => {
                 return Err(format!("Unknown option: {}", t));
             }
-            t => {
-                return Err(format!("Unexpected argument: {}", t));
-            }
+            _ => return Err(EXTRA_ARGUMENT.into()),
         }
     }
 
@@ -203,9 +198,7 @@ fn parse_watch_args(mut args: impl Iterator<Item = String>) -> Result<WatchArgs,
             t if t.starts_with('-') => {
                 return Err(format!("Unknown option: {}", t));
             }
-            t => {
-                return Err(format!("Unexpected argument: {}", t));
-            }
+            _ => return Err(EXTRA_ARGUMENT.into()),
         }
     }
 
@@ -239,9 +232,7 @@ fn parse_check_args(mut args: impl Iterator<Item = String>) -> Result<CheckArgs,
             t if t.starts_with('-') => {
                 return Err(format!("Unknown option: {}", t));
             }
-            t => {
-                return Err(format!("Unexpected argument: {}", t));
-            }
+            _ => return Err(EXTRA_ARGUMENT.into()),
         }
     }
 
@@ -333,7 +324,7 @@ fn parse_connected_args(mut args: impl Iterator<Item = String>) -> Result<Submit
                 project_path = Some(next_value(&mut args, "--path")?.into());
             }
             t if t.starts_with('-') => return Err(format!("Unknown option: {}", t)),
-            t => return Err(format!("Unexpected argument: {}", t)),
+            _ => return Err(EXTRA_ARGUMENT.into()),
         }
     }
     if !submit {
@@ -380,7 +371,7 @@ fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArg
                 validate_env_name(&token_env, "--token-env")?;
             }
             t if t.starts_with('-') => return Err(format!("Unknown option: {}", t)),
-            t => return Err(format!("Unexpected argument: {}", t)),
+            _ => return Err(EXTRA_ARGUMENT.into()),
         }
     }
     Ok(DeployArgs {
@@ -436,7 +427,7 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
                 outputs = Some(next_value(&mut args, "--outputs")?.into());
             }
             t if t.starts_with('-') => return Err(format!("Unknown option: {}", t)),
-            t => return Err(format!("Unexpected argument: {}", t)),
+            _ => return Err(EXTRA_ARGUMENT.into()),
         }
     }
     Ok(GateArgs {
@@ -663,11 +654,8 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
 
-        unknown => {
-            eprintln!(
-                "Error: Unknown command: {}\nRun `sitecmd --help` for available commands.",
-                unknown
-            );
+        _ => {
+            eprintln!("Error: Unknown command.\nRun `sitecmd --help` for available commands.");
             ExitCode::from(2)
         }
     }

@@ -79,7 +79,7 @@ pub(super) async fn run_with(
 fn write_undated_snapshot_notice(output: &mut impl Write, iteration: u64) -> io::Result<()> {
     writeln!(
         output,
-        "[#{iteration}] Connect didn't provide a usable time. Skipping the scans in the first snapshot."
+        "[#{iteration}] SiteCMD didn't provide a usable time. Skipping the scans in the first snapshot."
     )
 }
 

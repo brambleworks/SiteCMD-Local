@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  appendFileSync,
   copyFileSync,
   mkdirSync,
   mkdtempSync,
@@ -102,9 +103,10 @@ function repository() {
   const root = mkdtempSync(join(tmpdir(), "sitecmd-public-tree-"));
   roots.push(root);
   git(root, "init", "--quiet", "--initial-branch=main", "--object-format=sha1");
-  git(root, "config", "user.name", "SiteCMD");
-  git(root, "config", "user.email", "sitecmd@example.com");
-  git(root, "config", "commit.gpgSign", "false");
+  appendFileSync(
+    join(root, ".git", "config"),
+    "[user]\n\tname = SiteCMD\n\temail = sitecmd@example.com\n[commit]\n\tgpgSign = false\n",
+  );
   const bare = join(root, ".git", "public.git");
   git(root, "init", "--quiet", "--bare", "--initial-branch=main", bare);
   return root;
@@ -1062,6 +1064,7 @@ it("ignores_an_insteadof_mirror_when_pushinsteadof_reaches_the_push_server", () 
   expect(git(server, "rev-parse", branch)).toBe(clean);
 });
 
+// The fixture seeds a Git server before running the history guard and its Git subprocesses.
 it("distinguishes_a_rewritten_repository_path_with_trailing_whitespace", () => {
   // Trimming the resolved URL would conflate two distinct repository paths.
   const root = repository();
@@ -1070,8 +1073,9 @@ it("distinguishes_a_rewritten_repository_path_with_trailing_whitespace", () => {
   git(root, "config", `url.${publicUrl} .insteadOf`, publicUrl);
   expectRefusal(prePush(root, commit), commit, privatePath);
   expect(() => readFileSync(join(root, ".git", "local-ssh.log"))).toThrow(/ENOENT/);
-});
+}, 15_000);
 
+// The mirror case fetches from a local mirror and seeds a separate Git push server.
 it.each(["mirror", "hand-moved ref"])(
   "ignores_a_%s_when_the_push_server_lacks_the_commit",
   (kind) => {
@@ -1100,6 +1104,7 @@ it.each(["mirror", "hand-moved ref"])(
     seedBare(join(root, ".git", "public.git"), server, unknown);
     expectRefusal(prePush(root, commit), commit, privatePath);
   },
+  15_000,
 );
 
 it("names_the_push_url_when_the_server_cannot_list_refs", () => {

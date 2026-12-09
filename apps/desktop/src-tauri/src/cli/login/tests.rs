@@ -305,6 +305,6 @@ fn login_origin_precedence() {
     }
     assert_eq!(
         resolve_origin(None, None, None, false).err().unwrap(),
-        "No SiteCMD Connect is set. Pass --connect-origin or set SITECMD_CONNECT_ORIGIN."
+        "No SiteCMD service origin is set. Pass --connect-origin or set SITECMD_CONNECT_ORIGIN."
     );
 }

@@ -13,7 +13,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   issue titles and stack summaries.
 - `hosted/`: the account, request, polling, and report flow for public sites on the hosted scanner.
 - `audit.rs`, `audit_suppressions.rs`, `audit_interrupt.rs`: `sitecmd audit`, its report formats,
-  baselines, the suppressions in the project's .sitecmd/config.json, and SIGINT handling.
+  baselines, the suppressions in the project's .sitecmd/config.json, and cooperative handling of
+  SIGINT, SIGTERM, and SIGHUP for Unix audits.
 - `rules.rs`: `sitecmd rules`. `engine.rs`: `sitecmd engine info`.
 - `autofix/`: `sitecmd autofix apply` and the `prepare-job`, `build-job`, and `publish-job` stages
   used by GitHub Actions. `autofix/staged_build.rs`
@@ -179,6 +180,7 @@ Hosted and connected tests use loopback doubles; no account or external network 
 - `scan.rs`
 - `lane.rs`
 - `audit.rs`
+- `audit_interrupt.rs`
 - `connected.rs`
 - `connected_submit.rs`
 - `credential_store.rs`

@@ -657,7 +657,7 @@ async fn watch_seeds_history_when_the_first_response_has_no_usable_date() {
         );
         let output = String::from_utf8(output).unwrap();
         assert_eq!(output.lines().collect::<Vec<_>>(), [
-            "[#1] Connect didn't provide a usable time. Skipping the scans in the first snapshot.",
+            "[#1] SiteCMD didn't provide a usable time. Skipping the scans in the first snapshot.",
             "[#2] Hosted scan hs_new finished at 2026-11-21T16:02:00Z.",
         ]);
         assert_eq!(*clock.sleeps.borrow(), [7, 7, 7]);

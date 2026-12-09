@@ -77,7 +77,7 @@ impl CheckoutAudit {
         } else if notes.rule_note.is_some() {
             "Code Scan couldn't finish analyzing the rules. Run sitecmd audit --format json for details.".into()
         } else {
-            "SiteCMD couldn't encode the evidence for Connect. Run sitecmd audit --format json to review the findings locally.".into()
+            "SiteCMD couldn't encode the evidence for the SiteCMD service. Run sitecmd audit --format json to review the findings locally.".into()
         };
         writeln!(stderr, "{message}")
             .and_then(|()| stderr.flush())
@@ -382,7 +382,7 @@ mod tests {
             messages,
             [
                 "Code Scan couldn't finish analyzing the rules. Run sitecmd audit --format json for details.\n",
-                "SiteCMD couldn't encode the evidence for Connect. Run sitecmd audit --format json to review the findings locally.\n",
+                "SiteCMD couldn't encode the evidence for the SiteCMD service. Run sitecmd audit --format json to review the findings locally.\n",
             ]
         );
     }

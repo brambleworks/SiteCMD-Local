@@ -5,6 +5,36 @@ mod cli_binary;
 use cli_binary::cli_binary;
 
 #[test]
+fn extra_connection_argument_never_echoes_an_expanded_secret() {
+    let fragment = "fingerprint_key:synthetic-key-fixture";
+    for args in [
+        &["gate", "--connection-export", "schema_version:1"][..],
+        &["connected"],
+        &["deploy"],
+        &["scan", "--url", "https://example.com"],
+        &["init", "https://example.com"],
+        &["fix"],
+        &["watch"],
+        &["check"],
+        &["rules"],
+        &["audit", "."],
+    ] {
+        let output = Command::new(cli_binary())
+            .args(args)
+            .arg(fragment)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(!stderr.contains(fragment), "{stderr}");
+        assert!(
+            stderr.contains(&format!("sitecmd {} --help", args[0])),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn gate_runtime_error_exits_two() {
     let directory = tempfile::tempdir().unwrap();
     let result = Command::new(cli_binary())

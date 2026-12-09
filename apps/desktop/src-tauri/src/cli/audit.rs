@@ -117,7 +117,7 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<AuditArgs, S
             }
             value => {
                 if project_path.is_some() {
-                    return Err(format!("Unexpected extra path argument: {value}"));
+                    return Err("An extra path argument was given.".into());
                 }
                 project_path = Some(PathBuf::from(value));
             }

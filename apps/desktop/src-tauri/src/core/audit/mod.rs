@@ -193,3 +193,6 @@ mod budget_tests;
 mod metadata_offer_tests;
 #[cfg(test)]
 mod report_tests;
+
+#[cfg(all(test, unix))]
+mod sqlite_cleanup_tests;
