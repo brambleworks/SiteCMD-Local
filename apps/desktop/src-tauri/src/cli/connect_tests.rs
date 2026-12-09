@@ -304,7 +304,7 @@ async fn transient_secret_provisioning_failures_retry_each_step() {
 }
 
 #[tokio::test]
-async fn a_failed_rotation_secret_write_reports_the_old_key_is_still_active() {
+async fn a_failed_rotation_write_explains_why_ci_still_works_and_when_to_retry() {
     let mut replies = success(2);
     replies[5] = Reply::json(403, json!({}));
     replies[6] = Reply::json(204, json!(null));
@@ -312,7 +312,12 @@ async fn a_failed_rotation_secret_write_reports_the_old_key_is_still_active() {
     harness.args.rotate = true;
     let (result, _) = harness.run().await;
     let error = result.unwrap_err();
-    assert_eq!(error, "SiteCMD couldn't save the new key to GitHub. The old key is still active. Run sitecmd connect --rotate again.");
+    assert_eq!(
+        error,
+        "SiteCMD couldn't save the new key to GitHub. \
+         GitHub still has the old value and the old key is still active, so CI keeps working. \
+         Run sitecmd connect --rotate again after this attempt expires, which can take up to an hour."
+    );
     assert_eq!(super::failure_exit_code(&error), 2);
     assert_eq!(
         harness.routes().last().unwrap(),
@@ -321,13 +326,20 @@ async fn a_failed_rotation_secret_write_reports_the_old_key_is_still_active() {
 }
 
 #[tokio::test]
-async fn a_rotation_report_failure_confirms_the_secret_was_saved_and_explains_retry() {
+async fn an_unconfirmed_rotation_report_explains_ci_failure_and_when_to_retry() {
     let mut replies = success(2);
     replies[7] = Reply::json(401, json!({"code":"unauthorized"}));
     let mut harness = Harness::new(replies).await;
     harness.args.rotate = true;
     let error = harness.run().await.0.unwrap_err();
-    assert_eq!(error, "Saved SITECMD_CONNECTION to example-org/example-site's Actions secrets. SiteCMD could not confirm provisioning. The CI token or workflow setup may still be pending. Run sitecmd connect --rotate again.");
+    assert_eq!(
+        error,
+        "Saved SITECMD_CONNECTION to example-org/example-site's Actions secrets. \
+         SiteCMD couldn't confirm the new key. \
+         If the report didn't go through, SiteCMD still uses the old key and GitHub has the new value. \
+         In that case, CI submissions will fail until you run sitecmd connect --rotate again. \
+         Wait for this attempt to expire before retrying. It expires within an hour."
+    );
     assert_eq!(super::failure_exit_code(&error), 2);
     assert_eq!(
         harness.routes()[5],

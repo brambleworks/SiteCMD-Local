@@ -505,7 +505,8 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
             "A deployment identity or causal publish position already carries different facts. Keep one id per deploy and do not reuse a publish sequence or predecessor edge for two deployments."
         }
         "deployment_authority_mismatch" => {
-            "This CI token does not own the selected publishing workflow. Export or mint the token for the workflow selected in the SiteCMD dashboard, then replace the pipeline secret."
+            "This CI token's workflow doesn't govern this site's deploy ordering. \
+             Ordering follows the SiteCMD workflow selected when the repository was connected."
         }
         "provenance_rejected" => {
             match error

@@ -163,6 +163,25 @@ fn in_progress_issued_secret_and_media_type_refusals_name_a_next_action() {
 }
 
 #[test]
+fn an_authority_mismatch_explains_which_workflow_governs_deploy_ordering() {
+    let rendered = refusal(
+        &error(
+            "deployment_authority_mismatch",
+            "This authority isn't selected.",
+        ),
+        "submission",
+        "SITECMD_CI_TOKEN",
+    );
+    assert!(
+        rendered.contains(
+            "This CI token's workflow doesn't govern this site's deploy ordering. \
+             Ordering follows the SiteCMD workflow selected when the repository was connected."
+        ),
+        "{rendered}"
+    );
+}
+
+#[test]
 fn fingerprint_key_refusals_point_to_sitecmd_connect() {
     // Fingerprint-key recovery needs the site URL and writes the connection secret.
     for code in [

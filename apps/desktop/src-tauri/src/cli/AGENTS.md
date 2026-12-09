@@ -70,7 +70,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   CI commands read `SITECMD_CONNECTION` by default or use `--connection-env` or
   `--connection-export`.
   Submit and deploy reject a selected publish authority with neither a current deployment
-  nor a publish watermark.
+  nor a publish watermark. An authority mismatch points to the workflow selected at connection.
   The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard and the token is stored for that origin.
@@ -81,9 +81,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
   to stderr before provisioning the connection secret. Secrets token requests, GitHub public key
   reads, and secret writes retry transient failures. The old key stays active until the
-  provisioning report commits. A failed rotation distinguishes a failed secret write from an
-  unconfirmed report and preserves GitHub recovery messages. A pending CI token write leaves
-  setup successful and prints that SiteCMD will write `SITECMD_CI_TOKEN` automatically.
+  provisioning report commits. The failed-write and unconfirmed-report messages explain the CI
+  impact and ask users to retry once the staged attempt expires. GitHub refusals keep their
+  recovery messages. A pending CI token write leaves setup successful and prints that SiteCMD
+  will write `SITECMD_CI_TOKEN` automatically.
   If Connect refuses a baseline for incomplete coverage, `connect` reports the refusal reasons
   and up to 20 refused file paths to stderr.
 

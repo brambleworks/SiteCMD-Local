@@ -389,12 +389,12 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
   hosted observation must have applied before the first code baseline.
   A non-rotation request is refused after the connection secret was written;
   `--rotate` is refused while no key exists. A retry before its earlier
-  baseline aborts that earlier connect claim and burns its version. A
-  retry after its baseline, while the connection secret remains unwritten,
-  is treated as a rotation even without `--rotate`. A claim belonging to
-  another caller remains in progress. The first accepted complete project
-  baseline completes the first connection's claim. A rotation baseline is
-  staged until the provisioning report commits.
+  baseline aborts that earlier connect claim and burns its version. After
+  a first connection applies its baseline, a retry while its connection
+  secret remains unwritten is treated as a rotation even without `--rotate`.
+  A claim belonging to another caller remains in progress. The first accepted
+  complete project baseline completes the first connection's claim. A rotation
+  baseline is staged until the provisioning report commits.
 - **Distribution to CI:** the CLI writes the versioned connection export to
   `SITECMD_CONNECTION` alongside the separate App-written CI token. The
   export is JSON with `schema_version: 1`, `site_id`,
@@ -432,11 +432,14 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
      coverage** (`kind: "project"`, `complete: true`, no exceptions)
      under the new version and commitment. A partial snapshot
      (`rule_set` coverage, or any exceptions) advances nothing and can
-     never complete a rotation. For `sitecmd connect`, the baseline stages
-     the complete snapshot. `POST /v1/connect/secrets-provisioned` applies it,
-     switches the current version, and retires old-version occurrences and
-     correlation pairs in one transaction. Until completion, the previous
-     version remains current for enforcement.
+     never complete a rotation because retiring the previous version would
+     erase evidence the partial snapshot doesn't reestablish. A dashboard
+     claim completes when Connect applies a qualifying snapshot. For
+     `sitecmd connect`, the baseline stages the complete snapshot and the
+     provisioning report applies it. In either flow, completion atomically
+     switches the current version and retires previous-version occurrences
+     and correlation pairs. Until completion, the previous version remains
+     current for enforcement.
   4. The rotation response and `GET /v1/sites/{site}/state` report the
      migration status: current version, pending claim if any, the key
      version and commitment of the most recent CI submission, and which
@@ -1250,6 +1253,8 @@ producer `connect:<code_id>`, with submission sequence 1. On a site with no
 its bootstrap. For a rotation, it validates and stages the snapshot under
 the one-hour setup grant until the provisioning report commits.
 The response is `200 { status: "bootstrapped" | "applied", key_version, withheld_routes }`.
+A staged rotation answers `status: "applied"` before the provisioning report
+applies the snapshot and activates the new key.
 `withheld_routes` counts distinct paths omitted by the route storage policy.
 It records `baseline_at` atomically with the bootstrap or staging and writes
 no finding alert intent. Activity records `code_connected` on bootstrap and
@@ -1593,8 +1598,9 @@ site_url, key_version, repository }`. The `sitecmd_cnx_` token is stored
   key version. It reaches only the connection doors, never account or CI
   operations. An accepted provisioning report closes the baseline and
   secrets-token doors. An unknown, expired, erased, disconnected, or no
-  longer linked connection answers the uniform `401 unauthorized`. A later
-  key claim also ends an unfinished connection.
+  longer linked connection answers the uniform `401 unauthorized`. A new
+  key claim can end an unfinished connection before a rotation baseline
+  is staged.
 - **Secrets token.** After its baseline, a connection token calls
   `POST /v1/connect/secrets-token` once for `{ token, expires_at, repository }`.
   Connect rechecks repository admin access with the approving person's own
@@ -1633,10 +1639,12 @@ site_url, key_version, repository }`. The `sitecmd_cnx_` token is stored
   failures. For a replacement, it revokes the predecessor only after GitHub
   accepts the write. Setup already in progress answers `503 unavailable` and
   leaves the report retryable. A recorded setup refusal answers its specific 409.
-  A lost issuance answer or an unreported secrets write is recovered by
-  running the same command again, including `--rotate` for an explicit
-  rotation. The next approved key claim ends the old run, and an unfinished
-  first connection is rotated automatically.
+  For a lost issuance answer or an unreported secrets write during first
+  connection, run the same command again. The approved claim rotates the key
+  for the unfinished connection automatically. While a rotation is staged,
+  another approval answers `409 rotation_in_progress`. The staged rotation
+  expires no later than one hour after code redemption. After it expires,
+  run `sitecmd connect --rotate` again to recover an unfinished rotation.
 - **Minted bearer format.** Personal, CI, job, and connection tokens use
   `sitecmd_<kind>_` followed by 30 base62 body characters and a six-character
   base62 CRC32 checksum. The kinds are `pat`, `ci`, `job`, and `cnx`.
@@ -3016,10 +3024,14 @@ CI token:
   constraint. When the App replaces a credential with the same repository ID
   and workflow path, it carries over the previous stored ordering authority
   if both credentials omit the ref constraint or the new ref verifies against
-  the previous pin. Connect stores the replacement pin under the active key.
-  When the constraints differ or equivalence cannot be verified, Connect
-  derives the authority for the new pins. Provisioning uses a workflow-pinned
-  CI credential.
+  the previous pin. Re-provisioning after the linked token ID is cleared
+  searches this site's CI credentials for the same repository ID and workflow
+  path, including retained revoked credentials. Connect checks credentials
+  with the site's selected authority first. The first credential whose ref
+  pin verifies against the new ref, or whose ref constraint and the new one
+  are both absent, supplies its stored authority. The replacement pin is
+  computed under the active key. When no candidate matches, Connect derives
+  the authority for the new pins. Provisioning uses a workflow-pinned CI credential.
 - **Generic CI is `unattested`, permanently non-governing and
   non-causal.** Not `compatible`: that kind carries the RFC's
   known-ancestor-with-unchanged-files predicate, which an unverified
@@ -3040,7 +3052,9 @@ CI token:
   itself: a compromised trusted workflow can lie about its own
   checkout, which is exactly the boundary every OIDC-based deploy
   trust model shares, and is stated here so nobody mistakes the
-  guarantee for more.
+  guarantee for more. A key rotation replaces the App's CI token in the
+  repository setup pass after the provisioning report commits. The pass
+  revokes the predecessor after GitHub accepts the replacement.
 
 Manifest publication verifies the allowlisted workflow and exact ref. Stored
 publisher provenance contains the repository identity, commit SHA, and the
@@ -3681,13 +3695,18 @@ to switch authorities.
 
 Facts are evaluated against the authority under which they arrive: facts
 from a non-authoritative namespace or from an earlier epoch are recorded
-as history and never move the head. A transition carries the standing
-current deployment across and freezes the previous authority's watermarks.
-On a site with no current deployment, selection starts the publish watermark
-at 0 and the authority is active at once. On a site with a current deployment,
-the authority activates on the first qualifying fact rooted at the carried head.
-That fact names the carried current deployment as its predecessor. Earlier facts
-stay historical, and watermarks do not translate between authorities.
+as history and never move the head. A transition freezes the previous
+authority's watermarks. The PUT can supply one explicit seed to set the new
+anchor. `seed_publish_sequence` sets a nonnegative publish watermark.
+`seed_deployment` identifies a recorded deployment on the site by `provider`
+and `provider_deployment_id`. Connect uses that record as the head and its
+publish sequence, if present, as the watermark.
+
+With no seed, the transition carries the current deployment across. On a site
+with no current deployment, selection starts the publish watermark at 0 and
+the authority is active at once. Otherwise, the authority activates on the
+first qualifying fact that names the carried deployment as its predecessor.
+Earlier facts stay historical, and watermarks do not translate between authorities.
 
 A record's ordering fact may be **enriched, never downgraded**: a
 deployment first seen with creation-time metadata (`creation_sequence`)
@@ -4961,18 +4980,21 @@ body and its actual revoke result are unchanged across retries.
 Provisioned-door refusals use the same six-code detail allowlist and suspension
 instruction as the secrets-token door. Everything else, including unauthorized
 and exhausted retries, uses the connection recovery sentence for initial setup.
-After a rotation saves `SITECMD_CONNECTION`, the fallback says SiteCMD could not
-confirm provisioning, the CI token or workflow setup may still be pending, and
-to run `sitecmd connect --rotate` again.
+After a rotation saves `SITECMD_CONNECTION`, the fallback confirms the saved
+secret and says "SiteCMD couldn't confirm the new key. If the report didn't go
+through, SiteCMD still uses the old key and GitHub has the new value. In that case,
+CI submissions will fail until you run sitecmd connect --rotate again. Wait for
+this attempt to expire before retrying. It expires within an hour."
 The final success line follows the report's `workflow_state`: `installed`
 confirms the workflow is in place, `setup_pr_closed` explains that fixes await
 its workflow, and `setup_pending`, `setup_pr_open` or an unknown state use the
 setup-pull-request instruction. An explicit rotation confirms that the old
 `SITECMD_CONNECTION` value no longer works.
 Setup code requests and polling are public doors; no personal token or
-repository-selected credential origin enters this flow. A retry after a
-baseline accepted before a secrets refusal requests a new code and key;
-Connect may approve the next key version without an explicit rotate flag.
+repository-selected credential origin enters this flow. A retry requests a
+new code and key. After the first connection's baseline, Connect may approve
+the next key version without an explicit rotate flag. For an unfinished staged
+rotation, retry after the attempt expires.
 
 `sitecmd connect` exits 0 after an accepted provisioning report, including incomplete
 App CI-token provisioning, 1 on code denial or expiry, and 2 on parsing,
@@ -4984,9 +5006,9 @@ after process termination.
 A single GitHub PUT replaces `SITECMD_CONNECTION`. The rotation baseline
 leaves the old key active until the provisioning report commits. After the
 baseline, a failure before the secret is saved during `connect --rotate`
-exits 2 with "SiteCMD couldn't save the new key to GitHub. The old key is
-still active. Run sitecmd connect --rotate again." If the report fails after
-the write, the CLI confirms the saved secret and describes what remains pending.
+exits 2 with "SiteCMD couldn't save the new key to GitHub. GitHub still has
+the old value and the old key is still active, so CI keeps working. Run sitecmd
+connect --rotate again after this attempt expires, which can take up to an hour."
 Suspension and GitHub disconnection keep their recovery instructions at either
 secrets door.
 
@@ -5137,11 +5159,12 @@ The implementation contract rests on these decisions:
     `{ kind, authority_id, epoch }`, stored as environment state
     independent of the head. The setup pass selects the first authority
     when minting the App credential if the site has no selection. A signed-in
-    person can switch it through the epoch-guarded endpoint. A selection
-    without a current deployment starts active with a publish watermark of 0.
-    A selection with a current deployment activates on the first qualifying
-    fact that names the carried head as predecessor. Non-authoritative and
-    pre-activation facts are recorded as history. A
+    person can switch it through the epoch-guarded endpoint and supply a
+    watermark or deployment as the new anchor. For an unseeded selection,
+    the authority starts active with a watermark of 0 when the site has no
+    current deployment. When the site has a current deployment, the authority
+    activates on the first qualifying fact that names the carried head as
+    predecessor. Non-authoritative and pre-activation facts are recorded as history. A
     failed compare-and-swap stores the predecessor edge for
     reevaluation when the chain heals rather than degrading
     permanently; canonical snapshots are per deployment and coverage
