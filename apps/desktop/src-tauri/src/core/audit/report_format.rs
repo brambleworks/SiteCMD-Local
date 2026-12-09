@@ -34,10 +34,15 @@ pub fn format_report(
         }
     }?;
     let notes = coverage_notes(report);
-    if notes.is_empty() {
+    let note = notes
+        .file_note()
+        .into_iter()
+        .chain(notes.rule_note)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if note.is_empty() {
         return Ok(output);
     }
-    let note = notes.join("\n");
     match format {
         CodeScanReportFormat::Json => Ok(output),
         CodeScanReportFormat::Sarif => {
@@ -58,47 +63,68 @@ pub fn format_report(
     }
 }
 
-fn coverage_notes(report: &CodeScanReport) -> Vec<String> {
-    let mut notes = Vec::new();
-    if !report.coverage.is_empty() {
-        let mut counts = BTreeMap::new();
-        for entry in &report.coverage {
-            let reason = match entry.reason {
-                Refusal::NotListed => "file is outside the audit listing",
-                Refusal::TooLarge => "file exceeds the size limit",
-                Refusal::NotText => "file is not text",
-                Refusal::BudgetSpent => "read budget exhausted",
-                Refusal::AlreadyAnswered => "input was already requested",
-                Refusal::Unavailable => "required input was unavailable",
-            };
-            *counts.entry(reason).or_insert(0) += 1;
+pub(crate) struct CoverageNotes {
+    pub(crate) file_count: usize,
+    pub(crate) file_reasons: String,
+    pub(crate) rule_note: Option<String>,
+}
+
+impl CoverageNotes {
+    pub(crate) fn file_reason(reason: Refusal) -> &'static str {
+        match reason {
+            Refusal::NotListed => "file is outside the audit listing",
+            Refusal::TooLarge => "file exceeds the size limit",
+            Refusal::NotText => "file is not text",
+            Refusal::BudgetSpent => "read budget exhausted",
+            Refusal::AlreadyAnswered => "input was already requested",
+            Refusal::Unavailable => "required input was unavailable",
         }
-        let reasons = counts
-            .into_iter()
-            .map(|(reason, count)| format!("{reason} ({count})"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        notes.push(format!(
-            "Code Scan coverage incomplete. Affected inputs ({}): {reasons}.",
-            report.coverage.len()
-        ));
     }
-    if let Some(count) = report
+
+    pub(crate) fn file_note(&self) -> Option<String> {
+        (self.file_count > 0).then(|| {
+            format!(
+                "Code Scan coverage incomplete. Affected inputs ({}): {}.",
+                self.file_count, self.file_reasons
+            )
+        })
+    }
+}
+
+pub(crate) fn coverage_notes(report: &CodeScanReport) -> CoverageNotes {
+    let mut counts = BTreeMap::new();
+    for entry in &report.coverage {
+        *counts
+            .entry(CoverageNotes::file_reason(entry.reason))
+            .or_insert(0) += 1;
+    }
+    let rule_note = report
         .skipped_scopes
         .rule_blocks_skipped
         .filter(|&count| count > 0)
-    {
-        notes.push(format!(
-            "Rules analysis incomplete. Skipped rules constructs: {count}.\n{}",
-            report
-                .skipped_scopes
-                .rule_samples
-                .as_deref()
-                .unwrap_or_default()
-                .join("\n")
-        ));
+        .map(|count| {
+            format!(
+                "Rules analysis incomplete. Skipped rules constructs: {count}.\n{}",
+                report
+                    .skipped_scopes
+                    .rule_samples
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|sample| escape_terminal_text(sample))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        });
+    CoverageNotes {
+        file_count: report.coverage.len(),
+        file_reasons: counts
+            .into_iter()
+            .map(|(reason, count)| format!("{reason} ({count})"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        rule_note,
     }
-    notes
 }
 
 fn sarif_level(severity: Severity) -> &'static str {
@@ -185,8 +211,13 @@ fn scan_report_labels() -> (&'static str, &'static str, &'static str, &'static s
 }
 
 pub(crate) fn escape_terminal_text(text: &str) -> String {
+    use crate::terminal_text::is_bidi_control;
+
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
+        if is_bidi_control(character) {
+            continue;
+        }
         if character.is_control() {
             escaped.extend(character.escape_default());
         } else {

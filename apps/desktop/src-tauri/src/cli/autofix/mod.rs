@@ -1,5 +1,9 @@
 //! `sitecmd autofix`: local template fixes and the stages of a Connect fix job.
 
+use std::path::{Path, PathBuf};
+
+use super::arguments::{next_value, unknown_command_or_option};
+
 pub mod apply;
 pub mod artifact;
 pub mod brief;
@@ -17,7 +21,7 @@ pub(crate) mod template_plan;
 pub(crate) mod test_support;
 
 pub const HELP: &str = concat!(
-    "SiteCMD autofix - Apply template fixes, or run a Connect fix job\n\n",
+    "SiteCMD autofix - Apply template fixes, or run a SiteCMD fix job\n\n",
     "Usage:\n  sitecmd autofix <command> [options]\n\n",
     "Commands:\n",
     "  apply                  Apply every applicable template fix to this checkout\n",
@@ -35,12 +39,10 @@ pub const HELP: &str = concat!(
     "                         The SiteCMD origin that issued this job\n",
     "  --connection-export <PATH>\n",
     "                         The connection export this site was connected with\n",
-    "  --connection-export-env <NAME>\n",
-    "                         Environment variable holding that export instead\n",
+    "  --connection-env <NAME>\n",
+    "                         Environment variable holding the export (default: SITECMD_CONNECTION)\n",
     "  --artifact-dir <DIR>   Where to write the job artifacts\n",
     "  --outputs <FILE>       Where to write publish and the staged digest, if present\n",
-    "  --passphrase-env <NAME>\n",
-    "                         Variable holding its passphrase (default: SITECMD_CONNECTION_PASSPHRASE)\n",
     "  --path <PATH>          Checkout root (default: working directory)\n\n",
     "Options for build-job:\n",
     "  --artifact-dir <DIR>   Directory containing staged.json from prepare-job\n",
@@ -52,18 +54,16 @@ pub const HELP: &str = concat!(
     "                         The SiteCMD origin that issued this job\n",
     "  --artifact-dir <DIR>   Where the fix job left manifest.json and patch.diff\n",
     "  --build-result <STATUS> Build verdict for a staged template\n",
-    "  --connection-export-env <NAME>\n",
-    "                         Variable holding the export for issue briefs (default: SITECMD_CONNECTION_EXPORT)\n",
-    "  --passphrase-env <NAME>\n",
-    "                         Variable holding its passphrase (default: SITECMD_CONNECTION_PASSPHRASE)\n",
+    "  --connection-export <PATH>\n",
+    "                         The connection export this site was connected with\n",
+    "  --connection-env <NAME>\n",
+    "                         Variable holding the connection export (default: SITECMD_CONNECTION)\n",
     "  --path <PATH>          Checkout root (default: working directory)\n\n",
     "Options for locate:\n",
     "  --connection-export <PATH>\n",
     "                         The connection export this site was connected with\n",
-    "  --connection-export-env <NAME>\n",
-    "                         Environment variable holding that export instead\n",
-    "  --passphrase-env <NAME>\n",
-    "                         Variable holding its passphrase (default: SITECMD_CONNECTION_PASSPHRASE)\n",
+    "  --connection-env <NAME>\n",
+    "                         Environment variable holding the export (default: SITECMD_CONNECTION)\n",
     "  --check <SLUG>         Only findings for this rule, such as open-redirect\n",
     "  --path <PATH>          Checkout root (default: working directory)\n\n",
     "Exit codes:\n",
@@ -74,7 +74,7 @@ pub const HELP: &str = concat!(
     "  sitecmd autofix apply --dry-run\n",
     "  sitecmd autofix apply --only security.headers.x_content_type_options\n",
     "  sitecmd autofix locate --connection-export ./connection.json --check open-redirect\n",
-    "  sitecmd autofix prepare-job job_0123456789abcdef --connect-origin https://connect.sitecmd.com --connection-export-env SITECMD_CONNECTION_EXPORT --artifact-dir \"$RUNNER_TEMP/sitecmd-job\"\n",
+    "  sitecmd autofix prepare-job job_0123456789abcdef --connect-origin https://connect.sitecmd.com --connection-env SITECMD_CONNECTION --artifact-dir \"$RUNNER_TEMP/sitecmd-job\"\n",
     "  sitecmd autofix publish-job job_0123456789abcdef --connect-origin https://connect.sitecmd.com --artifact-dir \"$RUNNER_TEMP/sitecmd-job\"\n",
 );
 
@@ -100,13 +100,9 @@ pub(crate) fn is_job_id(value: &str) -> bool {
     })
 }
 
-pub(crate) fn next_value(
-    args: &mut impl Iterator<Item = String>,
-    flag: &str,
-) -> Result<String, String> {
-    args.next()
-        .filter(|value| !value.starts_with("--"))
-        .ok_or_else(|| format!("{flag} requires a value"))
+fn resolve_checkout(path: &Path) -> Result<PathBuf, String> {
+    path.canonicalize()
+        .map_err(|error| format!("Could not resolve --path as a checkout directory: {error}"))
 }
 
 pub fn parse_args(args: Vec<String>) -> Result<AutofixCommand, String> {
@@ -117,7 +113,7 @@ pub fn parse_args(args: Vec<String>) -> Result<AutofixCommand, String> {
         Some("prepare-job") => prepare_job::parse(args).map(AutofixCommand::PrepareJob),
         Some("build-job") => staged_build::parse(args).map(AutofixCommand::BuildJob),
         Some("publish-job") => publish_job::parse(args).map(AutofixCommand::PublishJob),
-        Some(other) => Err(format!("Unknown autofix command: {other}")),
+        Some(token) => Err(unknown_command_or_option(token)),
         None => Err(
             "autofix needs a command: apply, locate, prepare-job, build-job, or publish-job".into(),
         ),
@@ -184,12 +180,33 @@ mod tests {
     }
 
     #[test]
+    fn autofix_connection_env_refuses_blank_variable_names() {
+        for command in ["locate", "prepare-job", "publish-job"] {
+            for name in ["", "  "] {
+                let mut args = vec![command];
+                if command != "locate" {
+                    args.extend([
+                        "job_0123456789abcdef",
+                        "--connect-origin",
+                        "https://connect.sitecmd.com",
+                        "--artifact-dir",
+                        "/tmp/artifact",
+                    ]);
+                }
+                args.extend(["--connection-env", name]);
+                let error = parse_args(args.into_iter().map(str::to_owned).collect()).unwrap_err();
+                assert_eq!(error, "--connection-env cannot be empty", "{command}");
+            }
+        }
+    }
+
+    #[test]
     fn parses_locate() {
         let parsed = parse_args(
             [
                 "locate",
-                "--connection-export-env",
-                "SITECMD_CONNECTION_EXPORT",
+                "--connection-env",
+                "SITECMD_CONNECTION",
                 "--check",
                 "open-redirect",
             ]
@@ -201,9 +218,7 @@ mod tests {
             AutofixCommand::Locate(args) => {
                 assert_eq!(
                     args.export,
-                    crate::cli::autofix::secrets::ExportSource::Env(
-                        "SITECMD_CONNECTION_EXPORT".into()
-                    )
+                    crate::connected_export::ExportSource::Env("SITECMD_CONNECTION".into())
                 );
                 assert_eq!(args.check.as_deref(), Some("open-redirect"));
             }
@@ -219,8 +234,8 @@ mod tests {
                 "job_0123456789abcdef",
                 "--connect-origin",
                 "https://connect.sitecmd.com",
-                "--connection-export-env",
-                "SITECMD_CONNECTION_EXPORT",
+                "--connection-env",
+                "SITECMD_CONNECTION",
                 "--artifact-dir",
                 "/tmp/a",
                 "--outputs",
@@ -307,7 +322,7 @@ mod tests {
     fn rejects_an_unknown_subcommand_and_a_missing_value() {
         assert!(parse_args(vec!["rewrite".into()])
             .unwrap_err()
-            .contains("Unknown autofix command"));
+            .contains("Unknown command."));
         assert!(parse_args(vec!["apply".into(), "--only".into()])
             .unwrap_err()
             .contains("--only"));

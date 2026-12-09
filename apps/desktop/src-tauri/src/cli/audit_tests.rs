@@ -13,7 +13,9 @@ fn audit_output_refuses_a_linked_destination() {
 
     let error = write_report(&output, "report").unwrap_err();
     assert!(
-        error.contains("symbolic link") && error.contains("results.sarif"),
+        error.contains("symbolic link")
+            && error.contains("--output")
+            && !error.contains("results.sarif"),
         "{error}"
     );
     assert_eq!(std::fs::read_to_string(target).unwrap(), "original");
@@ -153,7 +155,7 @@ fn audit_baseline_refuses_a_linked_json_report() {
 
     let error = read_baseline_fingerprints(&baseline).unwrap_err();
     assert!(
-        error.contains("symbolic link") && error.contains("baseline.json"),
+        error.contains("symbolic link") && error.contains("--baseline"),
         "{error}"
     );
 }
@@ -246,7 +248,7 @@ fn rejects_missing_paths_and_unknown_formats() {
         .contains("Missing project path"));
     assert!(parse_args([".".into(), "--format".into(), "xml".into()])
         .expect_err("format is bounded")
-        .contains("Unknown format"));
+        .contains("--format must be one of"));
 }
 
 #[test]

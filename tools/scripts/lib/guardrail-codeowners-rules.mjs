@@ -10,16 +10,18 @@ const REQUIRED_PATTERNS = [
   "/THIRD_PARTY_LICENSES.txt",
   "/SECURITY.md",
   "/install.sh",
+  "/engine.lock",
   "/tools/scripts/",
   "/apps/desktop/src-tauri/Cargo.toml",
   "/apps/desktop/src-tauri/Cargo.lock",
+  "/apps/desktop/src-tauri/deny.toml",
+  "/apps/desktop/src-tauri/rust-toolchain.toml",
   "/apps/desktop/src-tauri/build_config.rs",
   "/apps/desktop/src-tauri/crates/runtime/",
   "/apps/desktop/src-tauri/src/runtime.rs",
   "/apps/desktop/src-tauri/src/network_policy.rs",
   "/apps/desktop/src-tauri/crates/protocol/src/network_class.rs",
   "/apps/desktop/src-tauri/crates/protocol/src/database_env.rs",
-  "/apps/desktop/src-tauri/src/updates/",
 ];
 
 export function codeOwnerSafetyFailures(read) {

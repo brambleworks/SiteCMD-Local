@@ -20,12 +20,10 @@ pub(crate) fn parse_connect_args(
             }
             "--path" if path.is_none() => path = Some(value(&mut args, "--path")?.into()),
             arg if !arg.starts_with('-') && url.is_none() => url = Some(arg.to_string()),
-            _ => {
-                return Err(
-                    "expected a site URL and only --repo, --rotate, --connect-origin or --path"
-                        .into(),
-                )
+            flag @ ("--repo" | "--rotate" | "--connect-origin" | "--path") => {
+                return Err(format!("{flag} can only be given once."));
             }
+            token => return Err(super::unexpected_argument(token)),
         }
     }
     Ok(ConnectArgs {
@@ -55,7 +53,7 @@ pub(crate) fn dispatch_connect(args: impl Iterator<Item = String>) -> ExitCode {
     let parsed = match parse_connect_args(args.into_iter()) {
         Ok(parsed) => parsed,
         Err(error) => {
-            eprintln!("{error}");
+            eprintln!("Error: {error}\nRun `sitecmd connect --help` for usage.");
             return ExitCode::from(2);
         }
     };

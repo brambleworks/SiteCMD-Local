@@ -9,7 +9,8 @@ the settings contracts that tooling checks against the live repository.
 - `workflows/ci.yml`: the `CI` workflow. Its final `CI` job is the one required check; it passes
   only when every other job passed or was allowed to skip.
 - `workflows/cache.yml`: warms the Rust and pnpm caches, including those used by the engine pin
-  check, on `main` when dependency lockfiles or toolchains change.
+  check, on `main` when dependency lockfiles or toolchains change. The Linux engine pin caches
+  match the musl targets and prefixes in `workflows/module-pin.yml`.
 - `workflows/module-pin.yml`: builds the CLI with the public engine module, verifies its embedded
   pin, and reports the module load time on all four runner platforms. A new revision cancels its
   pull request's superseded builds.
@@ -54,38 +55,51 @@ the settings contracts that tooling checks against the live repository.
 
 Rust jobs build the stand-in with `node tools/scripts/build-standin.mjs` and set
 `SITECMD_ENGINE_WASM` and `SITECMD_ENGINE_UNPINNED`, so CI never needs the engine module. The
-Rust test job also compiles the runtime with `test-support` for downstream crates. The public tree
+Linux CLI smoke jobs and public engine pin workflow build the shipped musl targets before release.
+Both merge-queue Linux CLI jobs run the audit smoke in digest-pinned Alpine without network
+access. The Linux cache warmer builds the same x86_64 musl debug target as the merge queue.
+The Rust test job also compiles the runtime with `test-support` for downstream crates. The public tree
 job runs only for pull requests in brambleworks/SiteCMD-Local and uses the base commit's copy of the
 history guard to check the pull request's commits. The gate Action installs the
-CLI with `actions/setup-sitecmd/install.sh`, writes the connection export to an owner-only
-runner file, and runs `sitecmd gate` with the inputs as environment variables.
+CLI with `actions/setup-sitecmd/install.sh` and passes `SITECMD_CONNECTION` and the CI token
+to `sitecmd gate` as environment variables.
 Both composite Actions use `scripts/install-minisign.sh` when the verifier is missing. The script
-checks the pinned upstream archive's SHA-256 before extracting the verifier for the runner.
+checks the pinned upstream archive's SHA-256 before extracting the verifier for the runner. Its
+download uses the same timeout and retry limits as the CLI installers.
 When the version input is omitted, the installer uses the version in the CLI crate's manifest.
 The gate builds its scan candidate in memory.
 
 Release preflight and platform builds fetch the module pinned by `/engine.lock` with
 `pnpm engine:fetch`. Preflight runs nextest's `release-real` profile with the pinned module,
 excluding `standin_` tests. It then runs the full workspace with the stand-in and the `ci`
-profile. The build checks `--version` without signing credentials. The separate
-platform signing job verifies the artifact digest and signs and packages the binaries without
+profile. The Linux legs install `musl-tools` and build static musl binaries on their native
+Ubuntu runners. The build checks `--version` without signing credentials. The separate platform
+signing job verifies the artifact digest and signs and packages the binaries without
 executing them. One workflow concurrency group serializes releases across all tags. The tag
 verification environment runs without review, and the four signing and publishing environments
 require approval. Downstream release artifacts are retained for seven days. Each platform verifier
-checks the signed archive and embedded pin before publication. The Windows verifier also matches
-the embedded Authenticode signer's subject and durable Azure profile EKU to the probe.
+checks the signed archive and embedded pin before publication. The Linux verifier checks the ELF
+headers for dynamic linking and smoke tests `--version`, `engine info`, and a fixture audit in
+digest-pinned Alpine without network access. It parses the audit JSON and checks for an issues
+array. The Windows verifier matches the embedded Authenticode signer's subject and durable Azure
+profile EKU to the probe.
 [Azure certificate profile EKU](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management#certificate-profile-eku)
 
 The checkout-free publisher creates R2 objects conditionally. On an AWS CLI `PreconditionFailed`
 or `412` error it downloads the existing object and verifies its digest. It advances the release
-manifest with GitHub OIDC and creates the GitHub Release. The `publish-npm` job uses npm trusted
-publishing.
+manifest with GitHub OIDC and creates the GitHub Release. On retry it verifies the digest of
+each existing GitHub checksum asset and attaches missing assets. The `publish-npm` job uses
+npm trusted publishing and skips an existing version only when its registry integrity matches
+the local pack.
 
 ## Invariants
 
 - Every third-party action is pinned to a commit SHA with an exact version comment (vX.Y.Z), and Rust is
   installed with rustup: `/tools/scripts/lib/ci-step-pins.mjs`.
 - Runner labels are literal and versioned, never `-latest`: `/tools/scripts/lib/guardrail-workflow-pins.mjs`.
+- Linux release targets use musl and the Alpine smoke image pins its tag and SHA-256 digest.
+  CI passes the x86_64 musl binary to the smoke script and runs the arm64 musl binary with
+  `--version`: `/tools/scripts/lib/guardrail-engine-pin-workflow-rules.mjs`.
 - Every CI check in `ci-inventory.json` names a real job, once:
   `/tools/scripts/lib/ci-inventory-rules.mjs`.
 - Workflow permissions, triggers, and step rules: `/tools/scripts/lib/guardrail-workflow-rules.mjs`
@@ -102,9 +116,10 @@ publishing.
   finds a signing identity only there: `/tools/scripts/release-workflow-scripts.test.mjs`.
 - The release preflight test steps use the pinned-module filter and the full stand-in replay:
   `/tools/scripts/lib/guardrail-nextest-profile-rules.mjs`.
-- `CODEOWNERS` covers every release, dependency, network, and privacy boundary:
+- `CODEOWNERS` covers release, dependency, network, and privacy boundaries, including the engine
+  lock, cargo-deny policy, and Rust toolchain pin:
   `/tools/scripts/lib/guardrail-codeowners-rules.mjs`.
-- The installers stay valid shell and pass their tests: `pnpm installer:check`.
+- The installers bound stalled downloads and pass `pnpm installer:check`.
 - The live protection and labels match the contracts: `pnpm protection:check:live` and
   `pnpm labels:check:live`, which a maintainer runs by hand; CI runs only the offline
   `pnpm protection:check` and `pnpm labels:check`.
@@ -118,6 +133,7 @@ pnpm workflows:check
 pnpm guardrails:repo
 pnpm installer:check
 pnpm exec vitest run tools/scripts/actions-inputs.test.mjs tools/scripts/release-payload-scripts.test.mjs
+pnpm exec vitest run tools/scripts/release-workflow-scripts.test.mjs
 ```
 
 `pnpm workflows:check` needs actionlint; see `/README.md` for the pinned version.
@@ -126,8 +142,9 @@ pnpm exec vitest run tools/scripts/actions-inputs.test.mjs tools/scripts/release
 
 - The Actions install releases from releases.sitecmd.com, signed with the updater key in
   `actions/setup-sitecmd/updater-public-key.pub`, the same key `/install.sh` uses.
-- The gate Action calls the connected service through `sitecmd gate`, using the connection
-  export and CI token that `sitecmd connect` writes to the user's repository secrets.
+- The gate Action calls the connected service through `sitecmd gate`, using the site ID,
+  fingerprint key, and key version in the export that `sitecmd connect` writes. SiteCMD
+  writes the separate CI token.
 - The release workflow calls `scripts/release/` and publishes
   `/packaging/npm/` through npm trusted publishing.
 - `/tools/scripts/` holds every script these workflows run.

@@ -21,10 +21,10 @@ editing that crate.
   synthetic module used in tests. Guide: `crates/engine-host/AGENTS.md`.
 - `crates/protocol/`: wire types shared by the CLI, the engine module, and the connected service.
   Guide: `crates/protocol/AGENTS.md`.
-- `src/`: the runtime source, with guides in `src/cli/AGENTS.md`, `src/core/AGENTS.md`, and
-  `src/db/AGENTS.md`.
+- `src/`: the runtime source, with guides in `src/cli/AGENTS.md` and `src/core/AGENTS.md`.
 - `tests/fixtures/`: shared fixtures, including Connect code-flow responses pinned by commit and
-  SHA-256 in `tests/fixtures/connect/code-flow/provenance.json`, fix-template checkouts, the shared
+  SHA-256 in `tests/fixtures/connect/code-flow/provenance.json` (including the approved `rotation`
+  decision), fix-template checkouts, the shared
   route storage corpus in `tests/fixtures/sync/route-cases.json`, and the wire identifier corpus
   in `tests/fixtures/parity/wire_identifiers.json`. Add each new live manifest digest to that
   file's valid manifest digests as the first example, where the engine's regenerate test writes it,
@@ -45,8 +45,8 @@ editing that crate.
    the build target, or for Wasmtime's Pulley interpreter on macOS, and embeds both the original
    and the compiled bytes.
 2. `crates/cli` parses arguments and calls command functions in `sitecmd_runtime::cli`. Those use
-   `src/core/` for Code Scan, `src/db/` for the local store, and `src/connected_service.rs` for the
-   connected service.
+   `src/core/` for Code Scan, `src/connected_snapshot.rs` for in-memory Code Scan snapshots,
+   and `src/connected_service.rs` for the connected service.
 3. The engine module owns check verdicts, coverage, and severity. Callers supply evaluation time
    and typed facts. The module has no clock, filesystem, network, or environment access; it sees
    only what the host hands it.
@@ -54,6 +54,9 @@ editing that crate.
 Code Scan runs per-file analysis on up to eight module instances, defaulting to the available
 parallelism clamped to 1 through 8. Set `SITECMD_ENGINE_WORKERS` to an unsigned decimal integer
 for benchmarking or CI. The host clamps valid values to 1 through 8 and refuses invalid values.
+The audit deadline defaults to 30 minutes. Set `SITECMD_CODE_SCAN_TIMEOUT_SECS` to a positive
+decimal integer in seconds to override it. The host refuses any other value or a value beyond
+the timer's supported range.
 
 ## Invariants
 
@@ -74,7 +77,8 @@ for benchmarking or CI. The host clamps valid values to 1 through 8 and refuses 
 - The CLI and runtime versions match each other and `Cargo.lock`, and every member declares
   `rust-version = "1.95.0"`: `/tools/scripts/lib/guardrail-version-sync-rules.mjs`. Bump versions
   with `pnpm release <version>`.
-- The toolchain pin stays explicit: `/tools/scripts/audit/check-rust-toolchain.mjs`.
+- The toolchain pin stays explicit, and the toolchain and cargo-deny graph cover every shipped
+  CLI target: `/tools/scripts/audit/check-rust-toolchain.mjs`.
 - Rust files stay within line budgets (`/tools/scripts/lib/guardrail-rust-loc-rules.mjs`), and
   bare `.expect()` and inline `Duration::from_*` stay within their ratchets
   (`/tools/scripts/lib/guardrail-rust-ratchets.mjs`). Split code instead of raising a budget.
@@ -114,8 +118,10 @@ workspace with the stand-in in preflight, and the required CI workflow uses the 
 - The ABI between this workspace and the module is `crates/protocol/src/engine_abi/`.
 - The connected service implements the other side of the wire types in `crates/protocol/src/sync/`,
   specified in `/docs/engineering/connected-service/connected-protocol-spec.md`.
-- `/.github/workflows/release.yml` builds `sitecmd-cli` for macOS universal, Linux x86_64,
-  Linux arm64, and Windows x86_64. `/packaging/npm/` and `/install.sh` distribute the result.
+- Connected-service and GitHub requests use Hyper's system proxy matcher through `hyper-util`,
+  the same dependency reqwest uses for proxy selection.
+- `/.github/workflows/release.yml` builds `sitecmd-cli` for macOS universal, static musl Linux
+  x86_64 and arm64, and Windows x86_64. `/packaging/npm/` and `/install.sh` distribute the result.
 
 ## Guide triggers
 

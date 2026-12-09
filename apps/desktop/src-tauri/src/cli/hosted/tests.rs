@@ -66,6 +66,37 @@ fn page(items: impl Into<Value>, cursor: Option<&str>) -> Reply {
     ok(json!({"items": items.into(), "next_cursor": cursor}))
 }
 
+#[tokio::test]
+async fn pagination_stops_at_the_page_budget() {
+    use crate::connected_service::test_double::respond_during_with_headers;
+    use crate::constants::HOSTED_REPORT_MAX_PAGES;
+
+    let site = "site_a".parse().unwrap();
+    let target = Url::parse(TARGET).unwrap();
+    for endpoint in ["groups", "scans", "sites"] {
+        let responses = (0..=HOSTED_REPORT_MAX_PAGES)
+            .map(|index| {
+                let cursor = match endpoint {
+                    "scans" => format!("{FINISHED} hs_{index}"),
+                    _ => format!("test.cursor-{index}"),
+                };
+                page(json!([]), Some(&cursor))
+            })
+            .collect();
+        let (result, requests) = respond_during_with_headers(responses, async |origin| {
+            let client = client(&origin);
+            match endpoint {
+                "groups" => client::groups(&client, &site).await.map(|_| ()),
+                "scans" => client::scans(&client, &site, None).await.map(|_| ()),
+                _ => client::find_site(&client, &target).await.map(|_| ()),
+            }
+        })
+        .await;
+        assert_eq!(requests.len(), HOSTED_REPORT_MAX_PAGES, "{endpoint}");
+        assert_eq!(result, Err(HostedError::RequestFailed), "{endpoint}");
+    }
+}
+
 fn site_page() -> Reply {
     site_page_at(None)
 }
@@ -367,8 +398,33 @@ async fn scan_in_progress_waits_on_the_named_scan() {
 }
 
 #[tokio::test]
-async fn poll_honors_retry_after() {
-    // Bug: Polling ignores either form of Retry-After or polls sooner than five seconds.
+async fn hosted_wait_keeps_polling_through_a_transport_error() {
+    let (origin, requests) = respond_in_sequence_with_headers(vec![
+        reply(Value::Null, "bad"),
+        ("{}".into(), "502 Bad Gateway", &["Retry-After: 7"]),
+        ok(applied()),
+    ])
+    .await;
+    let clock = FakeClock::default();
+    let result = wait(
+        &client(&origin),
+        &"site_a".parse().unwrap(),
+        &"hs_a".parse().unwrap(),
+        &clock,
+        clock.now() + HOSTED_SCAN_WAIT_LIMIT,
+    )
+    .await;
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(*clock.sleeps.borrow(), [5, 5, 7]);
+    let requests = requests.await.unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests
+        .iter()
+        .all(|request| request_line(request) == "GET /v1/sites/site_a/scans/hs_a HTTP/1.1"));
+}
+
+#[tokio::test]
+async fn hosted_wait_honors_and_caps_retry_after() {
     let dir = tempfile::tempdir().unwrap();
     let mut answers = vec![
         site_page(),
@@ -388,6 +444,11 @@ async fn poll_honors_retry_after() {
             "503 Service Unavailable",
             &["Retry-After: 1"][..],
         ),
+        (
+            json!({"code": "rate_limited"}).to_string(),
+            "429 Too Many Requests",
+            &["Retry-After: 600"][..],
+        ),
         ok(applied()),
     ];
     answers.extend(report_pages(FINISHED, json!([])));
@@ -397,23 +458,21 @@ async fn poll_honors_retry_after() {
         run_test(&client(&origin), &args(), Some(dir.path()), &clock).await,
         Ok(0)
     );
-    assert_eq!(*clock.sleeps.borrow(), [5, 20, 13, 5]);
-    assert_eq!(requests.await.unwrap().len(), 9);
+    assert_eq!(*clock.sleeps.borrow(), [5, 20, 13, 5, 30]);
+    assert_eq!(requests.await.unwrap().len(), 10);
 }
 
 #[tokio::test]
 async fn gives_up_after_twenty_minutes_without_an_unknown_dashboard_link() {
     // Bug: Retry-After extends the wait past 20 minutes or loses the scan link.
-    let (origin, requests) = respond_in_sequence_with_headers(vec![
-        site_page(),
-        started(),
-        (
-            json!({"code": "rate_limited"}).to_string(),
-            "429 Too Many Requests",
-            &["Retry-After: 7200"][..],
-        ),
-    ])
-    .await;
+    let mut answers = vec![site_page(), started()];
+    let rate_limited = (
+        json!({"code": "rate_limited"}).to_string(),
+        "429 Too Many Requests",
+        &["Retry-After: 7200"][..],
+    );
+    answers.extend(std::iter::repeat_n(rate_limited, 40));
+    let (origin, requests) = respond_in_sequence_with_headers(answers).await;
     let clock = FakeClock::default();
     let error = run_test(&client(&origin), &args(), None, &clock)
         .await
@@ -422,7 +481,7 @@ async fn gives_up_after_twenty_minutes_without_an_unknown_dashboard_link() {
     assert_eq!(HostedError::EXIT_CODE, 2);
     assert_eq!(error.to_string(), TIMEOUT);
     assert_eq!(clock.elapsed.get().as_secs(), 1200);
-    assert_eq!(requests.await.unwrap().len(), 3);
+    assert_eq!(requests.await.unwrap().len(), 42);
 }
 
 #[test]
@@ -703,6 +762,129 @@ async fn the_scanned_host_never_receives_authorization() {
 }
 
 #[tokio::test]
+async fn hosted_diff_fails_when_history_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let flags = ScanArgs {
+        diff: true,
+        json: false,
+        ..args()
+    };
+    let mut answers = vec![site_page(), page(json!([]), None), started(), ok(applied())];
+    answers.extend(report_pages(FINISHED, json!([])));
+    answers.push(reply(
+        json!({"code": "history_unavailable"}),
+        "403 Forbidden",
+    ));
+    let (origin, requests) = respond_in_sequence_with_headers(answers).await;
+
+    let error = run_test(
+        &client(&origin),
+        &flags,
+        Some(dir.path()),
+        &FakeClock::default(),
+    )
+    .await
+    .expect_err("a failed history read must stop the diff");
+    assert_eq!(HostedError::EXIT_CODE, 2);
+    assert_eq!(
+        error.to_string(),
+        "SiteCMD couldn't read this site's scan history, so it can't compare scans."
+    );
+    assert_eq!(
+        report::read_artifact(dir.path())
+            .expect("a paid scan's fresh report must be saved")
+            .hosted
+            .scan_id,
+        "hs_a"
+    );
+    requests.await.unwrap();
+}
+
+#[tokio::test]
+async fn hosted_diff_does_not_start_a_scan_when_initial_history_cannot_be_read() {
+    use crate::connected_service::test_double::respond_during_with_headers;
+
+    let flags = ScanArgs {
+        diff: true,
+        ..args()
+    };
+    let denied = reply(json!({"code": "history_unavailable"}), "403 Forbidden");
+    let (result, requests) =
+        respond_during_with_headers(vec![site_page(), denied.clone(), denied], async |origin| {
+            run_test(&client(&origin), &flags, None, &FakeClock::default()).await
+        })
+        .await;
+
+    assert_eq!(
+        requests.len(),
+        2,
+        "a failed history read must precede any scan request"
+    );
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "SiteCMD couldn't read this site's scan history, so it can't compare scans."
+    );
+}
+
+#[tokio::test]
+async fn hosted_diff_does_not_spend_a_scan_when_the_baseline_report_read_fails() {
+    use crate::connected_service::test_double::respond_during_with_headers;
+
+    let flags = ScanArgs {
+        diff: true,
+        ..args()
+    };
+    let unavailable = reply(json!({"code": "unavailable"}), "503 Service Unavailable");
+    let unexpected_start = reply(json!({"code": "unexpected_start"}), "403 Forbidden");
+    let (result, requests) = respond_during_with_headers(
+        vec![
+            site_page(),
+            page(json!([scan("hs_old", "applied", Some(PREVIOUS))]), None),
+            unavailable,
+            unexpected_start,
+        ],
+        async |origin| run_test(&client(&origin), &flags, None, &FakeClock::default()).await,
+    )
+    .await;
+
+    assert!(
+        requests
+            .iter()
+            .all(|request| request_line(request).starts_with("GET ")),
+        "reading the baseline report must precede any POST"
+    );
+    assert_eq!(result, Err(HostedError::ServiceUnavailable));
+}
+
+#[tokio::test]
+async fn hosted_diff_preserves_sign_in_and_rate_limit_guidance_on_history_errors() {
+    for (status, code) in [
+        ("401 Unauthorized", "signed_out"),
+        ("429 Too Many Requests", "rate_limited"),
+    ] {
+        for (latest, spent) in [(true, false), (false, false), (false, true)] {
+            let flags = ScanArgs {
+                diff: true,
+                latest,
+                ..args()
+            };
+            let mut answers = vec![site_page()];
+            if spent {
+                answers.extend([page(json!([]), None), started(), ok(applied())]);
+                answers.extend(report_pages(FINISHED, json!([])));
+            }
+            answers.push(reply(json!({"code": "refused"}), status));
+            let (origin, requests) = respond_in_sequence_with_headers(answers).await;
+            let error = run_test(&client(&origin), &flags, None, &FakeClock::default())
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), code, "latest={latest}, spent={spent}");
+            requests.await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
 async fn fresh_diff_compares_two_distinct_finished_scans() {
     // Bug: Diff uses the live findings for both sides and misses a new critical issue.
     let dir = tempfile::tempdir().unwrap();
@@ -790,7 +972,7 @@ fn environment_token_is_used_for_the_selected_connect_origin() {
 }
 
 #[tokio::test]
-async fn latest_diff_uses_only_the_cached_immediate_predecessor() {
+async fn latest_diff_explains_when_the_exact_predecessor_is_missing_from_the_cache() {
     // Bug: A read-only diff silently uses a cached report from the wrong hosted scan.
     let dir = tempfile::tempdir().unwrap();
     let mut answers = vec![
@@ -829,20 +1011,112 @@ async fn latest_diff_uses_only_the_cached_immediate_predecessor() {
         run_test(&client, &args, Some(dir.path()), &clock).await,
         Ok(0)
     );
+    let before = std::fs::read(dir.path().join("last-scan.json")).unwrap();
+    let error = run_test(&client, &args, Some(dir.path()), &clock)
+        .await
+        .expect_err("the known predecessor has no available report");
     assert_eq!(
-        run_test(&client, &args, Some(dir.path()), &clock).await,
-        Ok(0)
+        error.to_string(),
+        "SiteCMD doesn't have this site's previous scan report on this machine, so it can't compare scans. Run sitecmd scan --diff to scan now and compare against the latest report."
+    );
+    assert_eq!(
+        error.json(),
+        r#"{"error":{"code":"previous_report_unavailable"}}"#
     );
     let artifact = report::read_artifact(dir.path()).unwrap();
     assert_eq!(artifact.hosted.scan_id.as_str(), "hs_a");
     assert!(artifact
         .baseline_for(&artifact.hosted, &Identifier::try_from("hs_old").unwrap())
-        .is_none());
+        .is_some());
+    assert_eq!(
+        std::fs::read(dir.path().join("last-scan.json")).unwrap(),
+        before
+    );
     assert!(requests
         .await
         .unwrap()
         .iter()
         .all(|request| request_line(request).starts_with("GET ")));
+}
+
+#[test]
+fn a_spent_scan_keeps_its_report_when_the_predecessor_is_missing() {
+    const CHILD: &str = "SITECMD_HOSTED_SPENT_SCAN_CHILD";
+    if let Ok(format) = std::env::var(CHILD) {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let dir = tempfile::tempdir().unwrap();
+                let flags = ScanArgs {
+                    diff: true,
+                    json: format == "json",
+                    ..args()
+                };
+                let old = scan("hs_old", "applied", Some(PREVIOUS));
+                let mut answers = vec![site_page(), page(json!([old]), None)];
+                answers.extend(report_pages(PREVIOUS, json!([])));
+                answers.extend([started(), ok(applied())]);
+                answers.extend(report_pages(
+                    FINISHED,
+                    json!([group("seo.title", "seo", "low")]),
+                ));
+                answers.push(page(
+                    json!([applied(), scan("hs_other", "applied", Some(PREVIOUS))]),
+                    None,
+                ));
+                let (origin, requests) = respond_in_sequence_with_headers(answers).await;
+                let error = run_test(
+                    &client(&origin),
+                    &flags,
+                    Some(dir.path()),
+                    &FakeClock::default(),
+                )
+                .await
+                .expect_err("the confirmed predecessor report was unavailable");
+                let artifact = report::read_artifact(dir.path()).expect("fresh hosted report");
+                assert_eq!(artifact.hosted.scan_id, "hs_a");
+                assert_eq!(artifact.hosted.issues[0].check_id, "seo.title");
+                assert!(artifact.previous.is_none());
+                assert_eq!(error.code(), "previous_report_unavailable");
+                assert!(requests
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|request| request_line(request).starts_with("POST ")));
+            });
+        return;
+    }
+    for format in ["text", "json"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "cli::hosted::tests::a_spent_scan_keeps_its_report_when_the_predecessor_is_missing",
+                "--nocapture",
+            ])
+            .env(CHILD, format)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        assert!(
+            !stderr.contains(crate::cli::scan::NO_EARLIER_SCAN),
+            "{stderr}"
+        );
+        if format == "json" {
+            let start = stdout.find('{').unwrap();
+            let end = stdout.rfind('}').unwrap();
+            let report: Value = serde_json::from_str(&stdout[start..=end]).unwrap();
+            assert_eq!(report["issues"][0]["checkId"], "seo.title");
+            assert_eq!(report["error"]["code"], "previous_report_unavailable");
+            assert!(report.get("diff").is_none());
+        } else {
+            assert!(stdout.contains("seo.title"), "{stdout}");
+        }
+    }
 }
 
 #[test]

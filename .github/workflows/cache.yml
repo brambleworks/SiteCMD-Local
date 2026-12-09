@@ -68,6 +68,17 @@ jobs:
       - name: Compile release-profile dependencies
         working-directory: apps/desktop/src-tauri
         run: cargo build --locked --workspace --release
+      - name: Install musl build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - name: Compile musl debug CLI dependencies
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop/src-tauri
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: cargo build --locked --manifest-path crates/cli/Cargo.toml --target x86_64-unknown-linux-musl
 
   warm-engine-pin:
     name: Warm engine pin dependencies (${{ matrix.os }})
@@ -79,14 +90,17 @@ jobs:
           - os: macos-26
             prefix: engine-pin-macos-26
           - os: ubuntu-22.04
-            prefix: engine-pin-ubuntu-22.04
+            prefix: engine-pin-ubuntu-22.04-musl
+            rust_target: x86_64-unknown-linux-musl
           - os: ubuntu-22.04-arm
-            prefix: engine-pin-ubuntu-22.04-arm
+            prefix: engine-pin-ubuntu-22.04-arm-musl
+            rust_target: aarch64-unknown-linux-musl
           - os: windows-2025-vs2026
             prefix: engine-pin-windows-2025-vs2026
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
+      RUST_TARGET: ${{ matrix.rust_target }}
       SITECMD_ENGINE_WASM: ${{ github.workspace }}/apps/desktop/src-tauri/target/standin/sitecmd_engine_standin.wasm
       SITECMD_ENGINE_UNPINNED: "1"
     steps:
@@ -111,6 +125,16 @@ jobs:
         run: echo "CARGO_BUILD_JOBS=$(node -p 'require("node:os").availableParallelism()')" >> "$GITHUB_ENV"
       - name: Build the stand-in engine
         run: node tools/scripts/build-standin.mjs
+      - name: Install musl build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
       - name: Compile release dependencies for the headless CLI
         working-directory: apps/desktop/src-tauri
-        run: cargo build --release --locked --manifest-path crates/cli/Cargo.toml
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            export "CC_${RUST_TARGET//-/_}=musl-gcc"
+            set -- --target "$RUST_TARGET"
+          fi
+          cargo build --release --locked --manifest-path crates/cli/Cargo.toml "$@"

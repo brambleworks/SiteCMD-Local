@@ -74,8 +74,10 @@ so a pull request cannot weaken the guard that judges it.
   a tracked issue or pull request (`check-budget-ratchet.mjs`).
 - ESLint covers every `.mjs` script here with js.configs.recommended and Node globals:
   `check-repo-guardrails.mjs` checks `/eslint.config.js`.
-- The repository guardrail checks that init, the autofix build check, and host detection use
-  bounded project metadata reads: `lib/guardrail-project-metadata-rules.mjs`.
+- `lib/guardrail-code-scan-host-boundary.mjs` rejects `fs::read`, `fs::read_to_string`, their direct and grouped imports,
+  and `File::open` in init, fix-template metadata readers, and Code Scan host readers. Rust tests cover
+  reader behavior and scoped SQLite inspection. See `/apps/desktop/src-tauri/src/core/AGENTS.md`.
+- `lib/guardrail-public-face-rules.mjs` checks site wording in docs and npm package copy.
 - The public tree guard's files must exist together in the base and head commits:
   `run-public-tree-check.mjs`.
 - `AGENTS.md` files cite only existing paths and pnpm scripts: `audit/check-agents-md.mjs`.
@@ -96,12 +98,18 @@ Some suites need `cargo`, `git` history, or `minisign`. CI installs the pinned m
 Local runs skip that fixture when PowerShell is unavailable. `pnpm guardrails:publication:history`
 needs the Gitleaks CLI.
 
+Use the individual rule for planted mutations and keep full-runner cases for integration coverage.
+Give subprocess-heavy tests a scoped timeout with a one-line reason. The CLI notarization suite
+builds its unsigned input once and stages a separate copy for each signing case.
+
 ## Boundaries
 
 - These checks read the whole tree: the Rust workspace, `/docs/`, `/.github/`, `/packaging/npm/`,
   and the root files.
 - `fetch-engine.mjs` downloads the module that `/engine.lock` pins from releases.sitecmd.com, with
-  a GitHub release fallback, and verifies its SHA-256; `--bump` also verifies its signature.
+  a GitHub release fallback, and verifies its SHA-256. A digest mismatch preserves any cached
+  module that matches the lock and reports any cache check error as secondary. The `--bump`
+  command also verifies the download's signature.
 - CI runs these scripts from `/.github/workflows/ci.yml`; `/.github/ci-inventory.json` records which
   job runs each check.
 - `/.github/workflows/release.yml` runs the repository guardrails in preflight and runs

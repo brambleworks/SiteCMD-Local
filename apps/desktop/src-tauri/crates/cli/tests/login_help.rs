@@ -41,7 +41,7 @@ fn login_help_prints_aligned_command_and_option_descriptions() {
             .find(|line| line.contains("--help, -h"))
             .unwrap();
         assert_eq!(
-            origin.find("The SiteCMD Connect to use"),
+            origin.find("The SiteCMD service origin to use"),
             help.find("Show this help")
         );
     }

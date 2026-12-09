@@ -44,7 +44,7 @@ test("brief validation describes exact lines", () => {
 
 const rustCanaryCalls = [
   "fixture-evidence.txt",
-  "audit_project(root.path())",
+  "audit_project(root.path(), Default::default())",
   "format_report(report,",
   "run_with_output(",
   "args.output = Some(",
@@ -64,7 +64,7 @@ const rustCanaryCalls = [
   "publish_job::manifest_matches_claim(",
   "publish_job::finding_reports(",
   "issue_fingerprint(",
-  "connected::scan_this_checkout(",
+  "connected::audit_checkout(",
   "connected::build_candidate_snapshot(",
   "serde_json::to_string(&snapshot)",
   "ci_submission_body(",

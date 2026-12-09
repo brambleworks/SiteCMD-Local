@@ -54,7 +54,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<BuildJobAr
             "--staged-sha256" => staged_sha256 = Some(super::next_value(&mut args, &flag)?),
             "--result-dir" => result_dir = Some(super::next_value(&mut args, &flag)?.into()),
             "--path" => path = super::next_value(&mut args, &flag)?.into(),
-            _ => return Err(format!("Unknown option: {flag}")),
+            token => return Err(crate::cli::arguments::unexpected_argument(token)),
         }
     }
     let staged_sha256 = staged_sha256
@@ -125,15 +125,14 @@ pub(super) fn write_prepared(args: &PrepareJobArgs, prepared: &PreparedFix) -> R
     }
     if let Some(path) = &args.outputs {
         std::fs::write(path, outputs)
-            .map_err(|error| format!("{} could not be written: {error}", path.display()))?;
+            .map_err(|error| format!("Could not write the file named by --outputs: {error}"))?;
     }
     Ok(())
 }
 
 pub(super) fn refuse_credentials() -> Result<(), String> {
     for name in [
-        "SITECMD_CONNECTION_EXPORT",
-        "SITECMD_CONNECTION_PASSPHRASE",
+        "SITECMD_CONNECTION",
         "SITECMD_TOKEN",
         "SITECMD_CI_TOKEN",
         "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
@@ -157,10 +156,7 @@ pub(super) fn run(args: &BuildJobArgs, out: &mut dyn Write) -> Result<(), String
     if input.job_id != args.job_id {
         return Err("staged input names another job".into());
     }
-    let root = args
-        .path
-        .canonicalize()
-        .map_err(|error| format!("cannot resolve {}: {error}", args.path.display()))?;
+    let root = super::resolve_checkout(&args.path)?;
     if require_clean_checkout(&root)? != input.base_sha {
         return Err("checkout does not match the staged base commit".into());
     }

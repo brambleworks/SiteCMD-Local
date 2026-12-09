@@ -203,11 +203,11 @@ fn read_baseline_failing_ids(
     let baseline: CachedScan<ScanResult> = serde_json::from_str(&contents).map_err(|e| {
         format!("Cannot read last-scan.json baseline: {e}. Run `sitecmd scan` to refresh it.")
     })?;
-    if !baseline.matches_url(requested_url) {
+    let Some(scan) = baseline.into_scan_for_url(requested_url) else {
         return Ok(None);
-    }
+    };
     Ok(Some(
-        actionable(&baseline.scan.issues)
+        actionable(&scan.issues)
             .map(|issue| issue.check_id.clone())
             .collect(),
     ))

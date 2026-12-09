@@ -1,4 +1,4 @@
-//! Persistence, network transport, and command runtime for the CLI.
+//! Command runtime, scan host, and network transport for the CLI.
 
 #[cfg(any(test, feature = "test-support"))]
 mod test_home;
@@ -10,16 +10,15 @@ pub mod connected_ci;
 pub mod connected_codes;
 pub mod connected_export;
 pub mod connected_service;
-pub mod connected_workflow;
+pub(crate) mod connected_snapshot;
 pub mod constants;
 pub mod core;
-pub mod db;
 pub mod deployment_input;
-pub mod dns_cache;
+mod dns_resolver;
 pub mod http_client;
 pub mod network_policy;
+mod terminal_text;
 pub mod time;
-pub mod updates;
 
 #[cfg(feature = "test-support")]
 pub use core::test_support;

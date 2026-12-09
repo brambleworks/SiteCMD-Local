@@ -5,13 +5,16 @@ pub mod hosts;
 pub mod subprocess;
 pub mod writers;
 
-use std::io::{Seek, SeekFrom, Write};
+use std::ffi::{OsStr, OsString};
+use std::io;
 use std::path::{Path, PathBuf};
 
-use cap_std::fs::File;
+use cap_std::fs::{Dir, OpenOptions, Permissions};
 use sitecmd_protocol::engine_abi::{Patch, AUDIT_MAX_FILE_BYTES};
 
-use super::safe_fs;
+use super::{atomic_write, safe_fs};
+
+const SYMBOLIC_LINK_REFUSAL: &str = "contains a symbolic link";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostKind {
@@ -27,7 +30,9 @@ pub struct HostTarget {
 
 pub(crate) struct PreparedPatch {
     patch: Patch,
-    file: File,
+    parent: Dir,
+    name: OsString,
+    permissions: Permissions,
 }
 
 /// `security.headers.x_content_type_options` becomes `x-content-type-options`:
@@ -49,27 +54,46 @@ pub(crate) fn prepare(root: &Path, patch: Patch) -> Result<PreparedPatch, String
             root.display()
         )
     })?;
-    let mut file = open_patch_file(&directory, path)?;
+    let (parent, name) = open_patch_parent(&directory, path)?;
+    let permissions = verify_base(&parent, name, &patch)
+        .map_err(|error| format!("{} {error}", path.display()))?;
+    let name = name.to_owned();
+    Ok(PreparedPatch {
+        patch,
+        parent,
+        name,
+        permissions,
+    })
+}
+
+fn verify_base(parent: &Dir, name: &OsStr, patch: &Patch) -> io::Result<Permissions> {
+    let mut file = safe_fs::open_file_nofollow(parent, name, true).map_err(|error| {
+        if parent
+            .symlink_metadata(name)
+            .is_ok_and(|entry| entry.is_symlink())
+        {
+            io::Error::other(SYMBOLIC_LINK_REFUSAL)
+        } else {
+            io::Error::other(format!("could not be opened: {error}"))
+        }
+    })?;
     let bytes = safe_fs::read_file_limited(&mut file, AUDIT_MAX_FILE_BYTES)
-        .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
+        .map_err(|error| io::Error::other(format!("could not be read: {error}")))?;
     if bytes.len() as u64 > AUDIT_MAX_FILE_BYTES || Patch::hash_base(&bytes) != patch.base_sha256 {
-        return Err(format!(
-            "{} changed since the patch was planned",
-            path.display()
-        ));
+        return Err(io::Error::other("changed since the patch was planned"));
     }
     std::str::from_utf8(&bytes)
-        .map_err(|error| format!("{} is not UTF-8: {error}", path.display()))?;
-    Ok(PreparedPatch { patch, file })
+        .map_err(|error| io::Error::other(format!("is not UTF-8: {error}")))?;
+    Ok(file.metadata()?.permissions())
 }
 
 /// The refusal for a write path that passes through a symbolic link.
 pub(crate) fn symlink_refusal(path: impl std::fmt::Display) -> String {
-    format!("{path} contains a symbolic link")
+    format!("{path} {SYMBOLIC_LINK_REFUSAL}")
 }
 
-fn open_patch_file(directory: &cap_std::fs::Dir, path: &Path) -> Result<File, String> {
-    safe_fs::open_writable_project_file(directory, path).map_err(|error| {
+fn open_patch_parent<'a>(directory: &Dir, path: &'a Path) -> Result<(Dir, &'a OsStr), String> {
+    safe_fs::open_project_parent(directory, path).map_err(|error| {
         if safe_fs::project_path_is_symlink(directory, path) {
             symlink_refusal(path.display())
         } else {
@@ -79,12 +103,32 @@ fn open_patch_file(directory: &cap_std::fs::Dir, path: &Path) -> Result<File, St
 }
 
 pub(crate) fn apply(prepared: PreparedPatch) -> Result<Patch, String> {
-    let PreparedPatch { patch, mut file } = prepared;
-    let content = patch.content.as_bytes();
-    file.seek(SeekFrom::Start(0))
-        .and_then(|_| file.write_all(content))
-        .and_then(|_| file.set_len(content.len() as u64))
-        .map_err(|error| format!("{} could not be written: {error}", patch.path.as_str()))?;
+    let PreparedPatch {
+        patch,
+        parent,
+        name,
+        permissions,
+    } = prepared;
+    let options = OpenOptions::new();
+    #[cfg(unix)]
+    let options = {
+        use cap_std::fs::OpenOptionsExt;
+        let mut options = options;
+        options.mode(0o600);
+        options
+    };
+    atomic_write::replace_file(
+        &parent,
+        &name,
+        &patch.content,
+        options,
+        Some(permissions),
+        |file| {
+            file.sync_all()?;
+            verify_base(&parent, &name, &patch).map(|_| ())
+        },
+    )
+    .map_err(|error| format!("{} could not be written: {error}", patch.path.as_str()))?;
     Ok(patch)
 }
 
@@ -124,7 +168,7 @@ mod tests {
         );
         link(outside.path(), &root.path().join("config"));
         let directory = safe_fs::open_project_dir(root.path()).unwrap();
-        assert!(open_patch_file(&directory, Path::new("config/new.json")).is_err());
+        assert!(open_patch_parent(&directory, Path::new("config/new.json")).is_err());
     }
 
     #[cfg(unix)]
@@ -142,12 +186,9 @@ mod tests {
         std::fs::rename(&path, &original).unwrap();
         link(&target, &path);
 
-        apply(prepared).unwrap();
+        assert!(apply(prepared).is_err_and(|error| error.contains("symbolic link")));
 
-        assert_eq!(
-            std::fs::read_to_string(original).unwrap(),
-            "{\"headers\":[]}"
-        );
+        assert_eq!(std::fs::read_to_string(original).unwrap(), "{}");
         assert_eq!(std::fs::read_to_string(target).unwrap(), "{}");
     }
 
@@ -172,6 +213,21 @@ mod tests {
             std::fs::read_to_string(temp.path().join("vercel.json")).unwrap(),
             "{}"
         );
+    }
+
+    #[test]
+    fn autofix_refuses_an_edit_made_after_prepare() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("vercel.json");
+        std::fs::write(&path, "{}").unwrap();
+        let prepared = prepare(root.path(), patch("{}", "{\"a\":1}")).unwrap();
+        std::fs::write(&path, "{\"edited\":true}").unwrap();
+
+        let result = apply(prepared);
+
+        assert!(result.is_err_and(|error| error.contains("changed")));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "{\"edited\":true}");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
     }
 
     #[test]
@@ -200,7 +256,7 @@ mod tests {
         std::fs::write(&outside, "{}").unwrap();
         let directory = safe_fs::open_project_dir(&checkout).unwrap();
         assert!(RelPath::parse("../escape.json").is_err());
-        assert!(open_patch_file(&directory, Path::new("../escape.json")).is_err());
+        assert!(open_patch_parent(&directory, Path::new("../escape.json")).is_err());
         assert_eq!(std::fs::read_to_string(outside).unwrap(), "{}");
     }
 }

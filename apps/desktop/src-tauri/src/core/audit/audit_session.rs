@@ -1,45 +1,38 @@
 //! Drive the engine module with bounded host facts and reads.
 
-use super::session_host::{answer_observed_batch, SessionReport};
+use super::session_host::{answer_observed_batch, read_budget, SessionReport};
 #[cfg(feature = "test-support")]
-use super::CodeScanOptions;
-use super::{CodeScanAuditProgress, CodeScanError};
+use super::AuditOptions;
+use super::{AuditDeadline, CodeScanError};
 #[cfg(feature = "test-support")]
 use crate::core::engine_facts::session_request;
 use crate::core::engine_facts::SessionInputs;
 use crate::core::engine_io::ProjectIo;
 use crate::core::project_listing::ProjectListing;
-use sitecmd_engine_host::{wants::ReadBudget, EngineError, Interrupt};
+use sitecmd_engine_host::{EngineError, Interrupt};
 use sitecmd_protocol::engine_abi::{AuditFailure, Done, Step, Want, WantAnswer};
 
 #[cfg(feature = "test-support")]
 pub(in crate::core) fn drive_module_for_test(
     listing: &ProjectListing,
-    options: CodeScanOptions,
+    options: AuditOptions,
     now_ms: i64,
-    progress: &dyn Fn(CodeScanAuditProgress),
-    cancelled: impl Fn() -> bool + Send + 'static,
+    interrupt: &Interrupt,
     max_text_bytes: u64,
     observe: impl FnMut(&[Want]),
 ) -> Result<SessionReport, CodeScanError> {
+    let deadline = AuditDeadline::from_env()?;
     let inputs = session_request(
         listing,
         options.inspect_local_databases,
         now_ms,
-        &cancelled,
+        &|| interrupt.is_triggered() || deadline.is_elapsed(),
         listing.root(),
         max_text_bytes,
-    )
-    .map_err(scan_error)?;
-    drive_session(
-        listing,
-        inputs,
-        &Interrupt::new(),
-        progress,
-        cancelled,
-        observe,
-        &mut |_| {},
-    )
+    );
+    deadline.check()?;
+    let inputs = inputs.map_err(scan_error)?;
+    drive_session(listing, inputs, interrupt, deadline, observe, &mut |_| {})
 }
 
 pub(in crate::core) fn scan_error(error: AuditFailure) -> CodeScanError {
@@ -60,8 +53,7 @@ pub(super) fn drive_session(
     listing: &ProjectListing,
     inputs: SessionInputs<'_>,
     interrupt: &Interrupt,
-    progress: &dyn Fn(CodeScanAuditProgress),
-    cancelled: impl Fn() -> bool + Send + 'static,
+    deadline: AuditDeadline,
     mut observe: impl FnMut(&[Want]),
     handed_file: &mut dyn FnMut(&[u8]),
 ) -> Result<SessionReport, CodeScanError> {
@@ -73,22 +65,20 @@ pub(super) fn drive_session(
         databases,
         remaining_text_bytes,
     } = inputs;
-    let io = ProjectIo::with_offers(listing, &files, &databases);
-    let mut budget = ReadBudget::new(
-        remaining_text_bytes,
-        sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES,
-    );
+    let io = ProjectIo::with_offers(listing, &files, &databases, Some(deadline.at));
+    let mut budget = read_budget(remaining_text_bytes);
     budget.retain_analysis_reads();
+    let timed_engine_error = |error| deadline.engine_error(error);
     let mut session = engine
-        .session_with_cancellation(interrupt, cancelled)
-        .map_err(engine_error)?;
+        .session_with_deadline(interrupt, deadline.at)
+        .map_err(timed_engine_error)?;
     log::debug!("Running Code Scan in the engine module");
-    super::emit_progress(progress, "code-scan.analyze-source", "running", 48, 0);
-    let mut step = session.begin(&request).map_err(engine_error)?;
+    let mut step = session.begin(&request).map_err(timed_engine_error)?;
     loop {
         if session.is_interrupted() {
             return Err(CodeScanError::Cancelled);
         }
+        deadline.check()?;
         match step {
             Step::Wants { wants } => {
                 observe(&wants);
@@ -97,41 +87,33 @@ pub(super) fn drive_session(
                         let mut snapshots = budget.take_analysis_reads();
                         let files = session
                             .analyze_files(files, context, |location| snapshots.remove(location))
-                            .map_err(engine_error)?;
+                            .map_err(timed_engine_error)?;
                         (vec![WantAnswer::AnalyzeFiles { files }], Vec::new())
                     }
-                    _ => answer_observed_batch(
-                        &request,
-                        &mut budget,
-                        &io,
-                        wants,
-                        &|| session.is_interrupted(),
-                        handed_file,
-                    )
-                    .map_err(scan_error)?,
+                    _ => {
+                        let answers = answer_observed_batch(
+                            &request,
+                            &mut budget,
+                            &io,
+                            wants,
+                            &|| session.is_interrupted() || deadline.is_elapsed(),
+                            handed_file,
+                        );
+                        deadline.check()?;
+                        answers.map_err(scan_error)?
+                    }
                 };
-                step = session.resume(answers, &region).map_err(engine_error)?;
+                step = session
+                    .resume(answers, &region)
+                    .map_err(timed_engine_error)?;
             }
             Step::Done {
                 done: Done::Audit(report),
             } => {
-                super::emit_progress(
-                    progress,
-                    "code-scan.analyze-source",
-                    "complete",
-                    80,
-                    report.issues.len(),
-                );
                 if session.is_interrupted() {
                     return Err(CodeScanError::Cancelled);
                 }
-                super::emit_progress(
-                    progress,
-                    "code-scan.finalize",
-                    "complete",
-                    86,
-                    report.issues.len(),
-                );
+                deadline.check()?;
                 return Ok(SessionReport {
                     report,
                     files: request.host.files,

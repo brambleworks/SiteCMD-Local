@@ -1,7 +1,7 @@
-use postgres::config::Host as PostgresHost;
-use postgres::Config as PostgresConfig;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use tokio_postgres::config::Host as PostgresHost;
+use tokio_postgres::Config as PostgresConfig;
 use url::Url;
 
 mod discovery;
@@ -158,6 +158,15 @@ pub fn resolve_local_sqlite_path(
     project_root: &Path,
     env_file_path: Option<&Path>,
 ) -> Option<PathBuf> {
+    let candidate = sqlite_candidate_path(raw, project_root, env_file_path)?;
+    bound_local_sqlite_path(&candidate, project_root)
+}
+
+fn sqlite_candidate_path(
+    raw: &str,
+    project_root: &Path,
+    env_file_path: Option<&Path>,
+) -> Option<PathBuf> {
     let target = validate_local_database_target(raw).ok()?;
     if target.kind != LocalDatabaseKind::Sqlite {
         return None;
@@ -206,18 +215,27 @@ pub fn resolve_local_sqlite_path(
         project_root.join(candidate)
     };
 
-    bound_local_sqlite_path(&candidate, project_root)
+    Some(candidate)
 }
 
 fn bound_local_sqlite_path(candidate: &Path, project_root: &Path) -> Option<PathBuf> {
     let root = project_root.canonicalize().ok()?;
+    let dir = crate::core::safe_fs::open_project_dir(&root).ok()?;
+    scoped_sqlite_path(candidate, project_root, &root, &dir).map(|relative| root.join(relative))
+}
+
+fn scoped_sqlite_path(
+    candidate: &Path,
+    project_root: &Path,
+    root: &Path,
+    directory: &cap_std::fs::Dir,
+) -> Option<PathBuf> {
     let relative = candidate
         .strip_prefix(project_root)
-        .or_else(|_| candidate.strip_prefix(&root))
+        .or_else(|_| candidate.strip_prefix(root))
         .ok()?;
-    let dir = crate::core::safe_fs::open_project_dir(&root).ok()?;
-    let resolved = dir.canonicalize(relative).ok()?;
-    (!resolved.as_os_str().is_empty() && resolved != Path::new(".")).then(|| root.join(resolved))
+    let resolved = directory.canonicalize(relative).ok()?;
+    (!resolved.as_os_str().is_empty() && resolved != Path::new(".")).then_some(resolved)
 }
 
 fn strip_wrapping_quotes(value: &str) -> &str {

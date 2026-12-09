@@ -1,8 +1,6 @@
 import { sitecmdArtifactFailures } from "./guardrail-sitecmd-artifact-rules.mjs";
-import { codeScanSecurityFailures } from "./guardrail-code-scan-security-rules.mjs";
 import { releaseWorkflowSafetyFailures } from "./guardrail-release-workflow-rules.mjs";
 import { tracingInstrumentAttributes } from "./guardrail-text-utils.mjs";
-import { functionBodyContains } from "./guardrail-rust-function.mjs";
 
 export function runtimeBoundaryFailures(
   read,
@@ -73,22 +71,7 @@ export function runtimeBoundaryFailures(
     releaseWorkflowFailures.length === 0,
     `Release workflow guardrails failed: ${releaseWorkflowFailures.join("; ")}`,
   );
-  failures.push(...codeScanSecurityFailures(read), ...sitecmdArtifactFailures(read, listFiles));
-
-  const transactionalDbWrites = [
-    ["apps/desktop/src-tauri/src/db/scan_runs.rs", "persist_run_batch"],
-    ["apps/desktop/src-tauri/src/db/scan_executions.rs", "admit_scan_execution"],
-    ["apps/desktop/src-tauri/src/db/scan_executions.rs", "finish_scan_execution_component"],
-  ];
-  const nonTransactionalWrites = transactionalDbWrites
-    .filter(
-      ([file, functionName]) => !functionBodyContains(read(file), functionName, ".transaction("),
-    )
-    .map(([file, functionName]) => `${file}::${functionName}`);
-  check(
-    nonTransactionalWrites.length === 0,
-    `Multi-step DB writes must run inside a transaction: ${nonTransactionalWrites.join(", ")}`,
-  );
+  failures.push(...sitecmdArtifactFailures(read, listFiles));
 
   const packageJson = JSON.parse(read("package.json"));
   const guardrailTestSweep = packageJson.scripts?.["guardrails:repo:test"] ?? "";

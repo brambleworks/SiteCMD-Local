@@ -13,8 +13,10 @@ access, and the Web Scan vocabulary.
   holds the source-free projections for output that leaves the terminal; `audit/report_format.rs`
   and `audit/report_views.rs` render the formats.
 - `project_listing.rs` and `project_listing/`: the bounded inventory of a project tree.
+  Root and directory-read errors describe the operation and OS error without the path.
 - `scan_scope.rs`: ignore and scope decisions for the walker.
-- `safe_fs.rs`, `filesystem.rs`: bounded reads from untrusted project trees and the read cap.
+- `safe_fs.rs`, `filesystem.rs`: scoped file access and bounded reads.
+- `atomic_write.rs`: atomic replacement for scan artifacts and autofix.
 - `engine_facts/`: host facts offered to the session: file inventory, npm manifests and
   lockfiles, Git hook activation, path presence, and local database offers. A remote database
   target is described only by a fixed host class, never its host, name or credentials.
@@ -22,29 +24,31 @@ access, and the Web Scan vocabulary.
 - `database_targets.rs` and `database_targets/`: local database discovery from dotenv files,
   used only with `--inspect-local-databases`.
 - `database_snapshot/`: read-only SQLite and PostgreSQL schema snapshots for offered targets.
+  SQLite inspects tables with a root b-tree page so virtual modules aren't required.
 - `fix_templates/`: host support for template fixes: host detection, file writers, the fix
   job's build check, and its deny-by-default subprocess environment. `fixes.rs` adapts fix
   text and template requests to the module.
 - `git.rs`: hardened Git commands for tracked-file checks and checkout provenance.
-- `code_provenance.rs`, `engine_release.rs`: checkout identity and module release provenance for
-  Code Scan evidence.
+- `code_provenance.rs`: checkout identity at the audit boundary.
 - `scan_types.rs`: Web Scan results; it re-exports the protocol vocabulary.
-- `normalized_scan.rs`, `scan_execution.rs`: shared persistence shapes and scan intent.
+- `normalized_scan/code.rs`: builds the Code Scan coverage manifest from the rule inventory and the audit's coverage gaps.
 - `localhost.rs`: local environment helpers.
 - `test_support.rs`, `postgres_test_support.rs`: fixtures behind the `test-support` feature.
 
 ## Entry points
 
-- `audit/mod.rs`: `audit_project` and its variants. `../cli/audit.rs` calls
-  `audit_with_interrupt_at`, `../cli/connected.rs` calls `connected_audit_at`, and autofix calls
-  `audit_observing_files`.
+- `audit/mod.rs`: `audit_project(root, options)` runs a Code Scan. The CLI supplies its
+  interrupt and evaluation time through `audit_with_interrupt_at`. Connected snapshots also
+  receive the wire report through `connected_audit_at`, and autofix can observe engine file reads.
 - `project_listing::list_project`: the validated project walk.
 - `engine_io::ProjectIo`: passed to `sitecmd_engine_host::wants::answer`.
 
 ## How it works
 
 1. `list_project` walks the root, skipping the directories in the engine host's
-   `walker_pruning`, and charges every visited entry against the traversal budget before applying scope, byte, and depth limits.
+   `walker_pruning`, and charges every visited entry against the traversal budget before applying
+   scope, byte, and depth limits. It records unlisted file indices once for inventory and dependency
+   discovery.
 2. `engine_facts::session_request` builds the `SessionBegin` request and the file offers. With
    `--inspect-local-databases` it charges dotenv bytes and 64 bytes per retained key against the
    shared text budget and offers local database targets. The engine reads example env files
@@ -64,19 +68,45 @@ access, and the Web Scan vocabulary.
 - Host reads go through the shared bounded readers, fact imports follow an explicit allowlist,
   and autofix uses only public engine host and protocol APIs:
   `/tools/scripts/lib/guardrail-code-scan-host-boundary.mjs`.
-- File collection keeps directory-entry, total-byte, and depth budgets. SQLite inspection allows
-  files beneath the canonical project root, including files in ignored directories. Outputs omit
-  source excerpts and code lines:
-  `/tools/scripts/lib/guardrail-code-scan-security-rules.mjs`.
-- Project detection uses shared bounded reads: `/tools/scripts/lib/guardrail-project-metadata-rules.mjs`.
-- Dependency manifests and lockfiles stay under the dependency byte limit, and
-  `engine_facts/npm.rs` never calls `read_to_string`: `/tools/scripts/lib/guardrail-update-rules.mjs`.
+- File collection caps directory entries, bytes, and depth. See
+  `traversal_budget_counts_directories_and_skipped_entries` and
+  `list_project_passes_the_configured_file_and_depth_limits_to_the_walker` in
+  `project_listing_tests.rs`. The tests in `audit/budget_tests.rs` check the configured
+  text budget across local, connected, and file-observing audits, and the remaining allowance
+  after preflight.
+- Project detection uses scoped, bounded metadata reads. The host boundary lint covers the
+  fix-template readers and Code Scan inventory. See
+  `metadata_offers_do_not_read_past_the_byte_limit` in `audit/metadata_offer_tests.rs`,
+  `package_json_refuses_linked_and_oversized_manifests` in `fix_templates/build_check.rs`,
+  and `host_detection_refuses_linked_and_oversized_vercel_configs` in `fix_templates/hosts.rs`.
+- Dependency manifests and lockfiles share a byte allowance. See
+  `npm_lockfile_offers_obey_the_dependency_byte_limit` in `engine_io_tests.rs` and
+  `listed_and_offered_dependencies_share_a_cumulative_read_budget` in
+  `../../crates/engine-host/src/wants_tests.rs`.
+- Code Scan wire issues and reports omit source excerpts. See
+  `code_issue_wire_output_omits_source_excerpts` and
+  `code_scan_report_wire_output_omits_source_excerpts` in `../../crates/protocol/src/code_scan.rs`.
 - `core` never references `crate::commands`: `/tools/scripts/lib/guardrail-core-layering-rules.mjs`.
 - No reqwest client is constructed here: `/tools/scripts/audit/forbid-adhoc-rust-patterns.sh`.
 - PostgreSQL inspection reaches only loopback hosts or local sockets, and remote targets are
   refused: the tests in `database_targets.rs` and `engine_io_tests.rs`.
+- PostgreSQL startup and schema queries share `POSTGRES_INSPECTION_TIMEOUT` (30 seconds) or the
+  remaining audit time, whichever is shorter. `a_silent_postgres_server_times_out` in
+  `database_snapshot/postgres.rs` checks that expiry closes the socket under either deadline.
 - SQLite resolves scoped paths through the opened project directory after refusing network and
-  device prefixes. Regression tests live in `database_targets.rs`.
+  device prefixes. Discovery includes ignored databases beneath the project root and refuses
+  oversized databases. Inspection opens the database and any adjacent WAL without following links,
+  copies both into a private directory under one byte limit, and inspects the copy read-only.
+  It checks the size and modification time of the opened database around the copy and compares
+  the WAL generation before copying and after staging. It retries once when either input
+  changes and skips inspection if the retry is unstable. It removes the copies when inspection
+  ends. Snapshot directories start with `sitecmd-sqlite-v1-`. The next SQLite inspection uses the
+  owner marker and exclusive lease to reclaim abandoned copies. Unix audits print one notice when
+  other users can write to the temporary directory and the sticky bit is unset. See
+  `sqlite_discovery_does_not_offer_an_oversized_database` in `engine_io_tests.rs`.
+  Tests in `database_snapshot/sqlite.rs` cover the combined WAL budget, growth compared
+  with pre-copy metadata, and refusal of writes through the inspection connection. Path scope
+  tests live in `database_targets.rs`.
 - Path-kind probes resolve links through the opened project directory. The
   `path_classification_refuses_absolute_symlink_targets` test in `project_listing_tests.rs`
   pins this boundary.
@@ -84,8 +114,10 @@ access, and the Web Scan vocabulary.
   See `git_index_read_failure_does_not_answer_untracked` in `engine_io_tests.rs`.
 - Checkout identity reads only HEAD. Provenance skips `git status` for a checkout that configures a
   Git filter locally, so such a checkout reads as not clean, including LFS checkouts with a
-  locally installed filter, nbstripout, and git-crypt. For other checkouts it ignores submodule
-  worktree changes and still reads a moved submodule commit as dirty. See `checkout_with_a_configured_filter_never_requests_status` and
+  locally installed filter, nbstripout, and git-crypt. For other checkouts it includes untracked
+  files even when local Git config hides them. It ignores submodule worktree changes and still
+  reads a moved submodule commit as dirty. See `checkout_with_a_configured_filter_never_requests_status`,
+  `untracked_source_is_dirty_when_status_hides_untracked`, and
   `a_clean_checkout_with_a_submodule_stays_clean` in `git_tests.rs`.
 - Fix-job subprocesses receive only `PATH`, `HOME`, and `CI` in their own environment.
   Staged workflows run install and build in a dedicated contents-read job without secrets or OIDC
@@ -110,7 +142,7 @@ localhost maintenance database and run
 - The engine module, through `sitecmd-engine-host`: the module decides findings, and this module
   decides what the module may read. `/docs/engineering/engine-boundary.md` walks through it.
 - The want and fact types come from `../../crates/protocol/src/engine_abi/`.
-- `../cli/` calls the audit entry points; `../db/` stores the resulting runs.
+- `../cli/` calls the audit entry points and builds connected snapshots from the findings.
 
 ## Guide triggers
 
@@ -124,5 +156,7 @@ localhost maintenance database and run
 - `safe_fs.rs`
 - `scan_scope.rs`
 - `database_targets.rs`
+- `database_snapshot/sqlite.rs`
+- `database_snapshot/sqlite_scratch.rs`
 - `git.rs`
 - `fix_templates/subprocess.rs`

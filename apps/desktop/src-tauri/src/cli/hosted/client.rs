@@ -10,6 +10,7 @@ use url::Url;
 
 use super::{HostedError, HostedError::RequestFailed};
 use crate::connected_service::{ConnectedServiceClient, ConnectedServiceError, NO_BODY};
+use crate::constants::HOSTED_REPORT_MAX_PAGES;
 use crate::core::scan_types::Severity;
 
 const UNFINISHED_WATCH_HORIZON: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
@@ -169,7 +170,7 @@ async fn find_site_entry(
 ) -> Result<Site, ReadError> {
     let mut cursor = None;
     let mut seen = HashSet::new();
-    loop {
+    for _ in 0..HOSTED_REPORT_MAX_PAGES {
         let mut url = client.url(&["v1", "sites"])?;
         if let Some(cursor) = &cursor {
             url = url.with_cursor(cursor);
@@ -182,6 +183,7 @@ async fn find_site_entry(
             return Err(HostedError::SiteNotInAccount.into());
         }
     }
+    Err(RequestFailed.into())
 }
 
 fn same_host(left: &Url, right: &Url) -> bool {
@@ -291,7 +293,7 @@ async fn scan_pages<T>(
 ) -> Result<Option<T>, ReadError> {
     let mut cursor: Option<String> = None;
     let mut seen = HashSet::new();
-    loop {
+    for _ in 0..HOSTED_REPORT_MAX_PAGES {
         let mut url = client.url(&["v1", "sites", site, "scans"])?;
         if let Some(cursor) = &cursor {
             let (timestamp, id) = cursor.split_once(' ').ok_or(RequestFailed)?;
@@ -317,6 +319,7 @@ async fn scan_pages<T>(
             return Ok(None);
         }
     }
+    Err(RequestFailed.into())
 }
 
 pub(super) async fn request_scan(
@@ -379,7 +382,7 @@ pub(super) async fn groups(
     let mut groups = Vec::new();
     let mut cursor = None;
     let mut seen = HashSet::new();
-    loop {
+    for _ in 0..HOSTED_REPORT_MAX_PAGES {
         let mut url = client.url(&["v1", "sites", site, "groups"])?;
         if let Some(cursor) = &cursor {
             url = url.with_group_cursor(cursor);
@@ -390,6 +393,7 @@ pub(super) async fn groups(
             return Ok(groups);
         }
     }
+    Err(RequestFailed)
 }
 
 #[derive(Deserialize)]

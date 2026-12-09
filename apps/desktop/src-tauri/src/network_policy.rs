@@ -18,17 +18,11 @@ pub enum UrlPolicy {
     Scan,
     /// External callbacks/webhooks must never target local or private networks.
     ExternalCallback,
-    /// Redirects inherit the local-dev allowance of the originating client.
-    Redirect { allow_local_dev: bool },
 }
 
 impl UrlPolicy {
     fn allow_local_dev(self) -> bool {
-        match self {
-            Self::ScanTarget | Self::Scan => true,
-            Self::ExternalCallback => false,
-            Self::Redirect { allow_local_dev } => allow_local_dev,
-        }
+        matches!(self, Self::ScanTarget | Self::Scan)
     }
 
     /// Whether this policy may reach the private networks this machine is
@@ -42,7 +36,6 @@ impl UrlPolicy {
         match self {
             Self::ScanTarget | Self::Scan => "URL",
             Self::ExternalCallback => "External callback URL",
-            Self::Redirect { .. } => "Redirect target",
         }
     }
 }
@@ -147,6 +140,18 @@ pub async fn validate_url(url: &str, policy: UrlPolicy) -> Result<(), String> {
     validate_url_target(&parsed, policy).await
 }
 
+pub(crate) async fn validate_credentialed_url(
+    url: &url::Url,
+    policy: UrlPolicy,
+    via_proxy: bool,
+) -> Result<(), String> {
+    if via_proxy {
+        validate_url_without_dns(url, policy)
+    } else {
+        validate_url_target(url, policy).await
+    }
+}
+
 pub(crate) async fn validate_url_target(url: &url::Url, policy: UrlPolicy) -> Result<(), String> {
     match url.scheme() {
         "http" | "https" => {}
@@ -165,17 +170,22 @@ pub(crate) async fn validate_url_target(url: &url::Url, policy: UrlPolicy) -> Re
     match host {
         url::Host::Ipv4(ip) => validate_ip_target(IpAddr::V4(ip), policy),
         url::Host::Ipv6(ip) => validate_ip_target(IpAddr::V6(ip), policy),
-        url::Host::Domain(domain) => validate_domain_target_async(domain, url, policy).await,
+        url::Host::Domain(domain) => {
+            validate_domain_target_async(domain, url, policy, crate::dns_resolver::lookup_host)
+                .await
+        }
     }
 }
 
-/// Validate redirect targets without blocking DNS on the async runtime.
-/// IP literals are checked here; domain addresses are checked by
-/// `CachedDnsResolver` at connection time to prevent DNS rebinding.
+/// Validate a local redirect's target before the loopback lane checks its origin.
 pub fn validate_redirect_target_nonblocking(
     url: &url::Url,
     policy: UrlPolicy,
 ) -> Result<(), String> {
+    validate_url_without_dns(url, policy)
+}
+
+fn validate_url_without_dns(url: &url::Url, policy: UrlPolicy) -> Result<(), String> {
     match url.scheme() {
         "http" | "https" => {}
         scheme => {
@@ -210,6 +220,7 @@ async fn validate_domain_target_async(
     domain: &str,
     url: &url::Url,
     policy: UrlPolicy,
+    lookup: impl AsyncFnOnce(&str, u16) -> std::io::Result<Vec<std::net::SocketAddr>>,
 ) -> Result<(), String> {
     let normalized = domain.trim_end_matches('.').to_ascii_lowercase();
     if normalized == "metadata.google.internal" {
@@ -223,9 +234,13 @@ async fn validate_domain_target_async(
     }
 
     let port = url.port_or_known_default().unwrap_or(80);
-    let resolved = crate::dns_cache::lookup_host(&normalized, port)
-        .await
-        .map_err(|e| format!("Could not resolve URL host '{}': {}", domain, e))?;
+    let resolved = tokio::time::timeout(
+        crate::constants::API_TIMEOUT_SHORT,
+        lookup(&normalized, port),
+    )
+    .await
+    .map_err(|_| format!("DNS lookup timed out for URL host '{domain}'."))?
+    .map_err(|e| format!("Could not resolve URL host '{}': {}", domain, e))?;
 
     let mut saw_addr = false;
     for addr in resolved {

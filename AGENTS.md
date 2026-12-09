@@ -58,7 +58,6 @@ file that a guide lists under Guide triggers, review that guide in the same chan
 | Runtime                          | `apps/desktop/src-tauri/src/AGENTS.md`                |
 | Runtime commands                 | `apps/desktop/src-tauri/src/cli/AGENTS.md`            |
 | Code Scan host and scan core     | `apps/desktop/src-tauri/src/core/AGENTS.md`           |
-| Local database                   | `apps/desktop/src-tauri/src/db/AGENTS.md`             |
 | Repository tooling               | `tools/scripts/AGENTS.md`                             |
 | Documentation                    | `docs/AGENTS.md`                                      |
 | CI, Actions, and release scripts | `.github/AGENTS.md`                                   |
@@ -94,27 +93,29 @@ hook or guardrail without explicit permission.
 
 ### Data
 
-- SQLite runs on its dedicated worker thread (convention, not checked), and database closures
-  must be `Send + 'static`, which the compiler enforces. No mutex guard is held across `.await`:
-  Clippy's default `await_holding_lock`, under CI's `-D warnings`.
-- SQL values use `rusqlite::params!` or named parameters, never interpolation (convention, not
-  checked).
-- Session queries must not filter `session_id IS NULL` (convention, not checked).
-- Validate outbound targets through `network_policy::validate_url` (convention, not checked).
+- Code Scan opens project SQLite databases only for explicitly requested, read-only schema
+  inspection. No mutex guard is held across `.await` (Clippy's `await_holding_lock`).
+- SQL values use `rusqlite::params!` or named parameters (convention, not checked).
+- Validate outbound targets through `network_policy::validate_url` or the selected credentialed
+  transport's `validate_url` (convention, not checked).
 
 ### Shared sources
 
 Use the existing authority instead of copying logic:
 
-- HTTP clients: `http_client::for_local_scan`, `http_client::credentialed_service_client`, and `http_client::client`;
-- outbound URL policy: `network_policy::validate_url`;
+- local and credentialed HTTP clients: `http_client::for_local_scan` for loopback scans and
+  `http_client::credentialed_transport_for_url` for the connected service, GitHub API, and
+  GitHub Actions OIDC, using reqwest's system proxy matcher for credentialed requests;
+- outbound URL policy: `network_policy::validate_url` and
+  `http_client::CredentialedTransport::validate_url` for credentialed requests;
 - sensitive-operation logging: `audit_log::record`;
-- Code Scan path validation: `core::project_listing::list_project`;
+- project path validation for Code Scan: `core::project_listing::list_project`;
 - backend timeouts and tuning: `apps/desktop/src-tauri/src/constants.rs`;
 - severity and category vocabulary: `apps/desktop/src-tauri/crates/protocol/src/vocab.rs`.
 
-Guardrails reject common copies, including ad-hoc HTTP clients and inline duration literals,
-and pin the canonical severity and category helpers. Split code before raising a line budget. A
+Guardrails reject common copies, including ad-hoc HTTP clients and inline duration literals.
+Rust tests in `apps/desktop/src-tauri/crates/protocol/src/vocab.rs` pin the canonical severity
+and category vocabulary. Split code before raising a line budget. A
 legitimate budget increase requires a `[budget-raised: <reason> (#123)]` line in the commit
 message that names a tracked issue or pull request; `tools/scripts/check-budget-ratchet.mjs`
 enforces it.

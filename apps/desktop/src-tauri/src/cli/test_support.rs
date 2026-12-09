@@ -4,11 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::connected_export::{encode_site_connection, ExportSource, ImportedSiteConnection};
 use crate::connected_service::ConnectedServiceClient;
 
-pub(crate) const ENVIRONMENT_URL: &str = "https://example.com";
 pub(crate) const CI_TOKEN: &str = "sitecmd_ci_0123456789abcdef0123456789abcdef";
-const PASSPHRASE: &str = "correct horse battery staple";
 
 /// Build every client against the local double instead of the endpoint this
 /// build was configured with.
@@ -18,29 +17,23 @@ pub(crate) fn through(
     move |token| ConnectedServiceClient::for_test_endpoint(origin, token)
 }
 
-/// `site_id`'s connection export as the desktop app writes one, with its
-/// passphrase and the CI token set under variables only the calling test
-/// reads, so parallel tests never see each other's values.
+/// An export file and a CI token set under a test-specific variable.
 pub(crate) fn exported_site(
     directory: &Path,
     site_id: &str,
     variable_prefix: &str,
-) -> (PathBuf, String, String) {
+) -> (ExportSource, String) {
     let export = directory.join("connection.json");
-    let rendered = crate::connected_export::encrypt_site_connection(
-        site_id,
-        ENVIRONMENT_URL,
-        1,
-        [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
-        PASSPHRASE,
-    )
+    let rendered = encode_site_connection(&ImportedSiteConnection {
+        site_id: site_id.into(),
+        fingerprint_key_version: 1,
+        fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
+    })
     .expect("export");
-    std::fs::write(&export, rendered).expect("write export");
-    let passphrase_env = format!("{variable_prefix}_PASSPHRASE");
+    std::fs::write(&export, rendered.as_slice()).expect("write export");
     let token_env = format!("{variable_prefix}_TOKEN");
-    std::env::set_var(&passphrase_env, PASSPHRASE);
     std::env::set_var(&token_env, CI_TOKEN);
-    (export, passphrase_env, token_env)
+    (ExportSource::File(export), token_env)
 }
 
 /// A one-commit git checkout with a finding for the audit to report, clean so

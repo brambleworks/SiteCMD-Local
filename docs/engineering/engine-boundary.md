@@ -27,6 +27,15 @@ the [audit session](../../apps/desktop/src-tauri/src/core/audit/audit_session.rs
 
 The module returns findings to the host, which formats the report.
 
+Opt-in SQLite inspection copies the database and any WAL into a temporary
+directory whose name starts with `sitecmd-sqlite-v1-`. Normal exit and
+cooperative cancellation remove the copies. On Unix, a first SIGINT,
+SIGTERM, or SIGHUP cancels the audit cooperatively when the process inherits
+a non-ignored disposition. The next SQLite inspection checks the same
+temporary location and removes recognized snapshots with unheld leases.
+If other users can write to the temporary directory and the sticky bit is
+unset, Unix audits print a notice and skip SQLite inspection.
+
 ## 2. Inspect the shipped module
 
 The CLI runs the precompiled `local-engine.cwasm`. On macOS it is
@@ -62,14 +71,14 @@ Every request comes from open code:
   request autofix publication. The job sends pull requests and issues to your
   own GitHub repository.
 - `sitecmd connect` uses `api.github.com` to fetch the repository's public key
-  and write encrypted repository secrets for the connection export and
-  passphrase. The requests use a GitHub token.
+  and write the sealed `SITECMD_CONNECTION` value. It uses the installation token
+  for those calls and then revokes it with `DELETE /installation/token`.
 - Attested CI submissions and autofix jobs such as `prepare-job` request an OIDC
   token from `actions.githubusercontent.com` or
   `*.actions.githubusercontent.com`. The request carries GitHub Actions'
   request token and audience.
 
-Neither GitHub request carries source code.
+The connection setup and OIDC requests carry no source code.
 
 [sitecmd.com/trust](https://sitecmd.com/trust) lists the hosts.
 
@@ -83,9 +92,11 @@ sees. The host gets the producer rule ID from the public
 A check ID must appear in the `engine_info` inventory. Severity and confidence
 use closed enums.
 
-`sitecmd connected --dry-run` prints the exact serialized bytes for the
-snapshot it builds without sending them. `CodeOccurrence` contains a check ID,
-a location hash, a count, a severity, a confidence, and a provenance.
+`sitecmd connect`, `sitecmd connected --submit`, and `sitecmd gate` build
+Code Scan snapshots in memory. `sitecmd connected --submit --dry-run` prints
+the CI submission JSON without contacting SiteCMD. It includes the ordering
+members when the caller supplies them explicitly. Each CI occurrence contains
+a check ID, a location hash, a count, a severity, and a confidence.
 
 For an autofix publish job, the host builds the GitHub requests. It checks
 that patches apply to files in the listing, redacts and sanitizes the issue

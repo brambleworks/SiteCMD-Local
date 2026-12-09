@@ -85,6 +85,7 @@ pub enum PollAnswer {
         site_id: String,
         site_url: String,
         key_version: i64,
+        rotation: bool,
         repository: String,
     },
     AuthorizationPending,
@@ -126,6 +127,7 @@ enum WireToken {
         site_id: String,
         site_url: String,
         key_version: i64,
+        rotation: bool,
         repository: String,
     },
 }
@@ -147,12 +149,14 @@ impl<'de> Deserialize<'de> for PollAnswer {
                 site_id,
                 site_url,
                 key_version,
+                rotation,
                 repository,
             } => Self::Connect {
                 connection_token,
                 site_id,
                 site_url,
                 key_version,
+                rotation,
                 repository,
             },
         })
@@ -170,7 +174,6 @@ pub enum BaselineStatus {
 pub struct BaselineReceipt {
     pub status: BaselineStatus,
     pub key_version: i64,
-    #[serde(default)]
     pub withheld_routes: u64,
 }
 

@@ -36,7 +36,7 @@ function countBareUnwrapsExcludingTests(source) {
   return count;
 }
 
-const RUST_PROD_DIRS = ["apps/desktop/src-tauri/src/core", "apps/desktop/src-tauri/src/db"];
+const RUST_PROD_DIRS = ["apps/desktop/src-tauri/src/core"];
 
 // Collect production sources for the Rust count ratchets.
 export function collectProdRustFiles(_exists, listFiles, directories = RUST_PROD_DIRS) {

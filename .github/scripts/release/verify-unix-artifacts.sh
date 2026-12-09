@@ -15,5 +15,11 @@ if [ "$TARGET" = "darwin-universal" ]; then
     awk -F= '/^TeamIdentifier=/{print $2}')
   test -n "$cli_team"
   test "$cli_team" = "$expected_team"
+elif [[ "$TARGET" == linux-* ]]; then
+  elf_headers=$(LC_ALL=C readelf -l -d cli-check/sitecmd)
+  if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<<"$elf_headers"; then
+    echo "::error::The $TARGET release binary must be statically linked." >&2
+    exit 1
+  fi
 fi
 test "$(cli-check/sitecmd --version)" = "sitecmd $EXPECTED_VERSION"

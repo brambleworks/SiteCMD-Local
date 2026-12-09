@@ -3,9 +3,37 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 
-use super::{CredentialStore, Record, StoreLocation, Zeroizing};
+use super::{CredentialStore, Record, Removal, StoreLocation, StoredToken, Zeroizing};
 
 impl CredentialStore {
+    pub(super) fn lock_file(&self) -> Result<Option<std::fs::File>, String> {
+        let Some(path) = &self.file_path else {
+            return Ok(None);
+        };
+        let lock = path.with_file_name("credentials.lock");
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true);
+        let file = crate::app_identity::open_private_file(&lock, options)
+            .map_err(|_| "could not open the private credential lock file")?;
+        file.lock()
+            .map_err(|_| "could not lock the private credential file")?;
+        Ok(Some(file))
+    }
+
+    /// Persist a replacement while the caller holds the credential lock.
+    pub(super) fn save_file_record(
+        &self,
+        token: &StoredToken,
+        on_commit: &dyn Fn(&StoreLocation),
+    ) -> Result<StoreLocation, String> {
+        let mut records = self.read_file()?;
+        records.insert(self.origin.clone(), Record::new(token));
+        let location = self.write_file(&records)?;
+        on_commit(&location);
+        let _ = self.sync_parent_directory();
+        Ok(location)
+    }
+
     pub(super) fn read_file(&self) -> Result<BTreeMap<String, Record>, String> {
         let Some(path) = &self.file_path else {
             return Ok(BTreeMap::new());
@@ -22,8 +50,7 @@ impl CredentialStore {
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
-            // FILE_FLAG_OPEN_REPARSE_POINT prevents following a replacement link between validation and open.
-            options.custom_flags(0x00200000);
+            options.custom_flags(crate::app_identity::FILE_FLAG_OPEN_REPARSE_POINT);
         }
         let mut file = match options.open(path) {
             Ok(file) => file,
@@ -41,7 +68,7 @@ impl CredentialStore {
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
-            if metadata.file_attributes() & 0x400 != 0 {
+            if metadata.file_attributes() & crate::app_identity::FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                 return Err("credential storage must not be a reparse point".into());
             }
         }
@@ -56,10 +83,7 @@ impl CredentialStore {
         Ok(records)
     }
 
-    pub(super) fn write_file(
-        &self,
-        records: &BTreeMap<String, Record>,
-    ) -> Result<StoreLocation, String> {
+    fn write_file(&self, records: &BTreeMap<String, Record>) -> Result<StoreLocation, String> {
         let path = self
             .file_path
             .as_ref()
@@ -90,7 +114,7 @@ impl CredentialStore {
         Ok(StoreLocation::File(path.clone()))
     }
 
-    pub(super) fn sync_parent_directory(&self) -> Result<(), String> {
+    fn sync_parent_directory(&self) -> Result<(), String> {
         let _parent = self
             .file_path
             .as_ref()
@@ -111,7 +135,11 @@ impl CredentialStore {
         Ok(())
     }
 
-    pub(super) fn remove_file_record(&self) -> Result<bool, String> {
+    /// Remove a matching record while the caller holds the credential lock.
+    pub(super) fn remove_file_record(
+        &self,
+        expected: Option<&StoredToken>,
+    ) -> Result<Removal, String> {
         #[cfg(test)]
         if self
             .test_faults
@@ -121,9 +149,13 @@ impl CredentialStore {
             return Err("could not remove the credential file".into());
         }
         let mut records = self.read_file()?;
-        if records.remove(&self.origin).is_none() {
-            return Ok(false);
+        let Some(record) = records.get(&self.origin) else {
+            return Ok(Removal::Missing);
+        };
+        if expected.is_some_and(|token| token.token != record.credential.token) {
+            return Ok(Removal::Changed);
         }
+        records.remove(&self.origin);
         if records.is_empty() {
             let path = self
                 .file_path
@@ -134,6 +166,6 @@ impl CredentialStore {
             self.write_file(&records)?;
             let _ = self.sync_parent_directory();
         }
-        Ok(true)
+        Ok(Removal::Removed)
     }
 }

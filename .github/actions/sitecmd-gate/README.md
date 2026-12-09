@@ -19,8 +19,7 @@ jobs:
       - uses: brambleworks/SiteCMD-Local/.github/actions/sitecmd-gate@<full-release-commit-sha>
         with:
           version: <version>
-          connection-export: ${{ secrets.SITECMD_CONNECTION_EXPORT }}
-          passphrase: ${{ secrets.SITECMD_CONNECTION_PASSPHRASE }}
+          connection: ${{ secrets.SITECMD_CONNECTION }}
           ci-token: ${{ secrets.SITECMD_CI_TOKEN }}
           fail-on: high
 ```
@@ -29,28 +28,24 @@ Use the full commit behind the signed SiteCMD release tag, not `main` or a
 moving major tag. The action installs that exact CLI version and verifies the
 archive with SiteCMD's updater signing key before it runs any product code.
 
-## The three secrets, and why they are three
+## Repository secrets
 
 Run `sitecmd connect <url>` from the repository checkout with the site's URL,
 then approve the connection in the SiteCMD dashboard.
 
-| Action input        | Where the GitHub Actions secret comes from                                    | What it is                                             |
-| ------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `connection-export` | The CLI writes `SITECMD_CONNECTION_EXPORT` during setup                       | The site id and the project fingerprint key, encrypted |
-| `passphrase`        | The CLI generates the passphrase and writes `SITECMD_CONNECTION_PASSPHRASE`   | The passphrase that decrypts the export                |
-| `ci-token`          | SiteCMD Connect provisions `SITECMD_CI_TOKEN` for the repository during setup | The bearer that may ask for a verdict on this site     |
+| Action input | GitHub Actions secret                    | Contents                                              |
+| ------------ | ---------------------------------------- | ----------------------------------------------------- |
+| `connection` | `SITECMD_CONNECTION`, written by the CLI | The site identifier, fingerprint key, and key version |
+| `ci-token`   | `SITECMD_CI_TOKEN`, written by SiteCMD   | The bearer that may ask for a verdict on this site    |
 
-They are separate because they fail separately. The export carries the
-fingerprint key, which is what makes a code location's identity mean anything
-to the service without the service ever learning a path; it is encrypted at
-rest and useless without the passphrase. The CI token carries no key and can
-read nothing, so a leak of it costs you a revoke and a remint rather than a
-re-identification of every finding you have.
+The Action passes the versioned connection export in its environment. The
+fingerprint key gives code locations a stable identity without sending their
+paths to the service. The CI token authorizes the request.
 
 ## One command, not a pipeline
 
 The action installs the CLI and runs `sitecmd gate`. There is no separate scan
-step, because the connection export already names the environment being graded
+step, because the connection export already names the site being graded
 and a second step would be a second chance to grade the wrong one. The gate
 audits the checkout in front of it, every time.
 

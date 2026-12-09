@@ -1,6 +1,6 @@
 [package]
 name = "sitecmd-runtime"
-version = "2.2.1"
+version = "2.3.0"
 description = "Shared network transport, persistence, and CLI runtime"
 license = "Apache-2.0"
 publish = false
@@ -13,7 +13,7 @@ path = "../../src/runtime.rs"
 
 [features]
 default = []
-test-support = ["tokio/test-util"]
+test-support = ["dep:postgres", "tokio/test-util"]
 
 [dependencies]
 cap-fs-ext = "4.0.3"
@@ -30,40 +30,32 @@ tracing = { version = "0.1", features = ["log"] }
 # compressed response may expand into. `deflate` and `zstd` stay off: origins
 # implement deflate inconsistently, and zstd would add a C library to the build.
 reqwest = { version = "0.13", default-features = false, features = [
-    "json",
     "rustls-no-provider",
-    "cookies",
-    "form",
-    "query",
-    "charset",
     "http2",
     "system-proxy",
     "gzip",
     "brotli",
 ] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-proxy", "client-proxy-system"] }
 tokio = { version = "1", features = ["full"] }
 url = { version = "2", features = ["serde"] }
 futures-util = "0.3"
 getrandom = "0.4"
-moka = { version = "0.12", features = ["sync"] }
 regex = "1"
 # Gitignore matching only; Code Scan retains its bounded filesystem walker.
 ignore = "0.4"
 jiff = { version = "0.2.35", default-features = false, features = ["std"] }
-# Parse OSV CVSS v3 and v4 vectors into the canonical severity vocabulary.
-cvss = "2.2"
 thiserror = "2"
 # TLS validation for the shared HTTP clients.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rustls-platform-verifier = "0.7"
-rusqlite = { version = "0.41", features = ["backup", "bundled"] }
-postgres = "0.19"
+rusqlite = { version = "0.41", features = ["bundled"] }
+tokio-postgres = "0.7"
+postgres = { version = "0.19", optional = true }
 tempfile = "3"
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 sha2 = "0.11"
 hex = "0.4.3"
-# Direct dependency because connection-export encryption is a security boundary.
-ring = "0.17"
 zeroize = "1"
 libc = "0.2"
 # Keeps the CLI's Connect token in the OS keychain; each platform's store is its own crate.
@@ -88,6 +80,9 @@ windows-native-keyring-store = "1.1.0"
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
 
 [dev-dependencies]
+postgres = "0.19"
+sitecmd-engine-host = { path = "../engine-host", features = ["compile"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
 flate2 = "1"
 tokio = { version = "1", features = ["test-util"] }
+wat = "1.248"

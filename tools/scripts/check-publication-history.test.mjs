@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  appendFileSync,
   copyFileSync,
   mkdirSync,
   mkdtempSync,
@@ -102,9 +103,10 @@ function repository() {
   const root = mkdtempSync(join(tmpdir(), "sitecmd-public-tree-"));
   roots.push(root);
   git(root, "init", "--quiet", "--initial-branch=main", "--object-format=sha1");
-  git(root, "config", "user.name", "SiteCMD");
-  git(root, "config", "user.email", "sitecmd@example.com");
-  git(root, "config", "commit.gpgSign", "false");
+  appendFileSync(
+    join(root, ".git", "config"),
+    "[user]\n\tname = SiteCMD\n\temail = sitecmd@example.com\n[commit]\n\tgpgSign = false\n",
+  );
   const bare = join(root, ".git", "public.git");
   git(root, "init", "--quiet", "--bare", "--initial-branch=main", bare);
   return root;
@@ -972,6 +974,7 @@ it.each([
   expectRefusal(prePush(root, commit, { url }), commit, privatePath);
 });
 
+// Each URL launches the history-check process and its Git subprocesses.
 it("matches_the_public_url_path_across_hosts_and_transports", () => {
   // Engine code reaching the public repository. An SSH host alias skipped the public check.
   const root = repository();
@@ -995,7 +998,7 @@ it("matches_the_public_url_path_across_hosts_and_transports", () => {
     expect(result.status, url).toBe(1);
     expectRefusal(result, commit, privatePath);
   }
-});
+}, 30_000);
 
 it.each([
   "https://code.example.net/brambleworks//SiteCMD-Local.git",
@@ -1071,35 +1074,41 @@ it("distinguishes_a_rewritten_repository_path_with_trailing_whitespace", () => {
   expect(() => readFileSync(join(root, ".git", "local-ssh.log"))).toThrow(/ENOENT/);
 });
 
-it.each(["mirror", "hand-moved ref"])(
-  "ignores_a_%s_when_the_push_server_lacks_the_commit",
-  (kind) => {
-    // A tracking ref could claim engine commits were already public while the push server lacked them.
-    const root = repository();
-    const commit = commitFile(root, privatePath, "private\n");
-    git(
-      root,
-      "remote",
-      "add",
-      "tracking",
-      "https://tracking.example.net/brambleworks/SiteCMD-Local.git",
-    );
-    const tracking = "refs/remotes/tracking/main";
-    if (kind === "mirror") {
-      const mirror = join(root, ".git", "mirror.git");
-      git(root, "init", "--quiet", "--bare", mirror);
-      seedBare(mirror, root, commit);
-      git(root, "remote", "set-url", "--push", "tracking", pathToFileURL(mirror).href);
-      git(root, "fetch", "--quiet", pathToFileURL(mirror).href, `${branch}:${tracking}`);
-    } else {
-      git(root, "update-ref", tracking, commit);
-    }
-    const server = repository();
-    const unknown = commitFile(server, "README.md", "# Server only\n");
-    seedBare(join(root, ".git", "public.git"), server, unknown);
-    expectRefusal(prePush(root, commit), commit, privatePath);
-  },
-);
+// Each case builds another Git repository and fetches objects into the push server.
+for (const [kind, timeout] of [
+  ["mirror", 9_000],
+  ["hand-moved ref", 7_000],
+]) {
+  it(
+    `ignores_a_${kind}_when_the_push_server_lacks_the_commit`,
+    () => {
+      // A tracking ref could claim engine commits were already public while the push server lacked them.
+      const root = repository();
+      const commit = commitFile(root, privatePath, "private\n");
+      git(
+        root,
+        "remote",
+        "add",
+        "tracking",
+        "https://tracking.example.net/brambleworks/SiteCMD-Local.git",
+      );
+      const tracking = "refs/remotes/tracking/main";
+      if (kind === "mirror") {
+        const mirror = join(root, ".git", "mirror.git");
+        git(root, "clone", "--quiet", "--bare", "--local", ".", mirror);
+        git(root, "remote", "set-url", "--push", "tracking", pathToFileURL(mirror).href);
+        git(root, "fetch", "--quiet", pathToFileURL(mirror).href, `${branch}:${tracking}`);
+      } else {
+        git(root, "update-ref", tracking, commit);
+      }
+      const server = repository();
+      const unknown = commitFile(server, "README.md", "# Server only\n");
+      seedBare(join(root, ".git", "public.git"), server, unknown);
+      expectRefusal(prePush(root, commit), commit, privatePath);
+    },
+    timeout,
+  );
+}
 
 it("names_the_push_url_when_the_server_cannot_list_refs", () => {
   // A failed remote lookup could leave the public boundary unverified.

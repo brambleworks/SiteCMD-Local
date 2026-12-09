@@ -4,6 +4,7 @@ const CONTRIBUTING = "CONTRIBUTING.md";
 const CONNECTED_SPECS = "docs/engineering/connected-service";
 const LOCALHOST_FIXTURES = "apps/desktop/src-tauri/src/core/localhost.rs";
 const README = "README.md";
+const SITE_COPY = /\blive\s+(?:sites?|pages?|urls?|websites?|download\s+pages?)\b/i;
 // Product-intent phrasing belongs in docs/qa, where reviewers read it.
 const INTENT_PHRASES =
   /SiteCMD should|treat that as product feedback|should make (?:that|the) [a-z-]+ (?:step )?obvious/i;
@@ -54,6 +55,14 @@ export function publicFaceFailures(read, exists, listFiles) {
       failures.push(
         `${file} reads as product intent ("${hit[0]}"); a walkthrough describes what the app does, and intent lines belong in docs/qa/manual-testing-runbook.md.`,
       );
+    }
+  }
+
+  for (const dir of ["docs", "packaging/npm"]) {
+    for (const file of listFiles(dir, (path) => path.endsWith(".md"))) {
+      const hit = SITE_COPY.exec(read(file));
+      if (hit)
+        failures.push(`${file} uses "${hit[0]}"; refer to a public site, page, URL, or website.`);
     }
   }
 

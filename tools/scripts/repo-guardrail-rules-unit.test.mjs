@@ -6,7 +6,6 @@ const {
   deployWorkflowHardeningFailures,
   orderedBefore,
 
-  unifiedScanArchitectureFailures,
   workflowSafetyFailures,
 } = rules;
 
@@ -26,65 +25,17 @@ describe("codeOwnerSafetyFailures", () => {
     expect(failures).toContain("/install.sh");
     expect(failures).toContain("/tools/scripts/");
   });
-});
 
-describe("unifiedScanArchitectureFailures", () => {
-  const base = {
-    "apps/desktop/src-tauri/src/commands/scan/execution.rs":
-      "admission_request(&plan, fingerprint, ScanAdmissionClass::GeneralScan, now)",
-    "apps/desktop/src-tauri/src/commands/scan/verification.rs": [
-      "required_web_verification_ids(&check_ids)",
-      "if coverage.is_empty()",
-      "admission_class: ScanAdmissionClass::BoundedVerification",
-    ].join("\n"),
-    "apps/desktop/src-tauri/src/db/issue_states.rs":
-      "reconcile_reobserved_lifecycle(tx, project_id, env_url, observed_at, check_ids);",
-    "apps/desktop/src/pages/IssuesPage.tsx": "rankIssueGroups(visibleIssueGroups)",
-    "apps/desktop/src/pages/issues/useInactiveIssueKeys.ts":
-      "getWorkItems({ projectId, envUrl: normalizedUrl })",
-    "apps/desktop/src/lib/project-issue-summary.ts": "buildIssueGroupSummary",
-    "apps/desktop/src-tauri/build.rs": '"run_scan_execution"',
-    "apps/desktop/src-tauri/src/lib.rs": "run_scan_execution",
-    "apps/desktop/src/lib/commands/scan.ts": '"run_scan_execution"',
-    "apps/desktop/src/lib/tauri-invoke.ts": "",
-  };
-  const run = (overrides = {}) => {
-    const fixture = { ...base, ...overrides };
-    const read = (file) => fixture[file] ?? "";
-    const exists = (file) => Object.hasOwn(fixture, file);
-    const listFiles = (dir, predicate) =>
-      Object.keys(fixture).filter((file) => file.startsWith(`${dir}/`) && predicate(file));
-    return unifiedScanArchitectureFailures(read, exists, listFiles);
-  };
-
-  it("accepts the canonical execution, identity, lifecycle, and Issues paths", () => {
-    expect(run()).toEqual([]);
-  });
-
-  it("rejects legacy SQL, path-bearing IDs, and delimiter parsers", () => {
-    expect(
-      run({
-        "apps/desktop/src-tauri/src/db/bad.rs":
-          "SELECT * FROM code_scans; const checkId = value; checkId.split(':'); const bad = 'code_scan.rule:src/a.ts';",
-      }).join("\n"),
-    ).toContain("legacy scan tables");
-    expect(
-      run({ "apps/desktop/src-tauri/src/db/bad.rs": "const id = 'code_scan.rule:src/a.ts';" }).join(
-        "\n",
-      ),
-    ).toContain("rule-level");
-    expect(
-      run({ "apps/desktop/src-tauri/src/db/bad.rs": "checkId.split(':')" }).join("\n"),
-    ).toContain("must not parse");
-  });
-
-  it("rejects lifecycle fan-out", () => {
-    expect(
-      run({
-        "apps/desktop/src-tauri/src/db/issue_states.rs":
-          "reconcile_reobserved_lifecycle(tx, project_id, env_url, observed_at, check_ids);\nLIKE 'code_scan.%:%'",
-      }).join("\n"),
-    ).toContain("without location fan-out");
+  it.each([
+    "/engine.lock",
+    "/apps/desktop/src-tauri/deny.toml",
+    "/apps/desktop/src-tauri/rust-toolchain.toml",
+  ])("rejects missing ownership for %s", (pattern) => {
+    const regressed = source
+      .split("\n")
+      .filter((line) => line.split(/\s+/)[0] !== pattern)
+      .join("\n");
+    expect(codeOwnerSafetyFailures(() => regressed).join("\n")).toContain(pattern);
   });
 });
 

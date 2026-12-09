@@ -1244,48 +1244,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "cookie_store",
-      "version": "0.22.1",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/pfernie/cookie_store",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "b35d026cc7aca9d5859a02eb87ddf7a386a24c986838651bd1f283f94e003327"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "cookie",
-      "version": "0.18.3",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/SergioBenitez/cookie-rs",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "2773e20df8f4c52a026b5b578c7f2457341f5aa3fb6612fd87e1d2e1bd8f48ad"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "f28420c1906af38be726cd7842798f0194b27c41d6051c0d1e9ee348b8a4a0ea"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "core-foundation-sys",
       "version": "0.8.7",
       "license": "MIT OR Apache-2.0",
@@ -1629,31 +1587,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "crossbeam-channel",
-      "version": "0.5.16",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/crossbeam-rs/crossbeam",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "5734ed989dfca1f625b40281ee9f4530f91b2411ec01cb748223e7eb87e201ab"
-        },
-        {
-          "name": "LICENSE-THIRD-PARTY",
-          "sha256": "b16db96b93b1d7cf7bea533f572091ec6bca3234fbe0a83038be772ff391a44c"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "crossbeam-deque",
       "version": "0.8.7",
       "license": "MIT OR Apache-2.0",
@@ -1860,48 +1793,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "cvss",
-      "version": "2.2.0",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/rustsec/rustsec",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "ac46aaf361024c0ea8752b646048476078545d83cc1a728d83e755d22887a137"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "deranged",
-      "version": "0.5.8",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/jhpratt/deranged",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-Apache",
-          "sha256": "edd65bdd88957a205c47d53fa499eed8865a70320f0f03f6391668cb304ea376"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "231c837c45eb53f108fb48929e488965bc4fcc14e9ea21d35f50e6b99d98685b"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "digest",
       "version": "0.10.7",
       "license": "MIT OR Apache-2.0",
@@ -1965,27 +1856,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "document-features",
-      "version": "0.2.12",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/slint-ui/document-features",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "aa893340d14b9844625be6a50ac644169a01b52f0211cbf81b09e1874c8cd81d"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "either",
       "version": "1.17.0",
       "license": "MIT OR Apache-2.0",
@@ -2002,31 +1872,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "encoding_rs",
-      "version": "0.8.35",
-      "license": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
-      "repository": "https://github.com/hsivonen/encoding_rs",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c"
-        },
-        {
-          "name": "LICENSE-WHATWG",
-          "sha256": "838118388fe5c2e7f1dbbaeed13e1c7f3ebf88be91319c7c1d77c18e987d1a50"
         }
       ]
     },
@@ -3788,27 +3633,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "litrs",
-      "version": "1.0.0",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/LukasKalbertodt/litrs",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "7dc1552e88f49132cb358b1b962fc5e79fa42d70bcbb88c526d33e45b8e98036"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "lock_api",
       "version": "0.4.14",
       "license": "MIT OR Apache-2.0",
@@ -3977,27 +3801,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "mime",
-      "version": "0.3.17",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/hyperium/mime",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "8b87502eddb2d7fa23d54ed2caf5681ab5fbbdc8eb553e8ade710240842f9097"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "miniz_oxide",
       "version": "0.8.9",
       "license": "MIT OR Zlib OR Apache-2.0",
@@ -4044,31 +3847,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "moka",
-      "version": "0.12.16",
-      "license": "(MIT OR Apache-2.0) AND Apache-2.0",
-      "repository": "https://github.com/moka-rs/moka",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "021f4a01e58372b826203064fac216e15d51e07f7739b8ca33d4b746ec8abb3b"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "7fe7e5e13e445074314ba0aa12ec2e71132931632876ba27b98a1020cf24eb57"
-        },
-        {
-          "name": "NOTICE",
-          "sha256": "f6d3f84b39d597c19748c6b50a04abe1634edb3c0b15392daa217ec44119f652"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "num-bigint",
       "version": "0.4.8",
       "license": "MIT OR Apache-2.0",
@@ -4106,27 +3884,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "num-conv",
-      "version": "0.2.2",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/jhpratt/num-conv",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-Apache",
-          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "e2e245f2b566d0bfafb0f6a04c16b82d710c4e6e7d799e39bb4ef6e541b85b98"
         }
       ]
     },
@@ -4774,27 +4531,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "postgres",
-      "version": "0.19.14",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/rust-postgres/rust-postgres",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "ae3ead0b640a2ee59f9789a9af84e65e631cfa3b13254f3f99a9ed73e0472239"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "potential_utf",
       "version": "0.1.6",
       "license": "Unicode-3.0",
@@ -4807,27 +4543,6 @@
         {
           "name": "LICENSE",
           "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "powerfmt",
-      "version": "0.2.0",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/jhpratt/powerfmt",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-Apache",
-          "sha256": "155420c6403d4e0fca34105e3c03fdd6939b64c393c7ec6f95f5b72c5474eab0"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "070dbc7dda03a29296f2d58bdb9b7331af90f2abc9f31df22875d1eabaf29852"
         }
       ]
     },
@@ -4870,48 +4585,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "psl-types",
-      "version": "2.0.11",
-      "license": "MIT/Apache-2.0",
-      "repository": "https://github.com/addr-rs/psl-types",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE",
-          "sha256": "7b25e06666d3797292dbb4b1c3f5ba509ebe02fce102e1dca7ca81dd3cbfbeb7"
-        },
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "publicsuffix",
-      "version": "2.3.0",
-      "license": "MIT/Apache-2.0",
-      "repository": "https://github.com/rushmorem/publicsuffix",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE",
-          "sha256": "f09adf500d35265ee63ef552f8e61487e09ee549da66eaf0ec7924e3ad7cf14b"
-        },
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
         }
       ]
     },
@@ -5447,27 +5120,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "ryu",
-      "version": "1.0.23",
-      "license": "Apache-2.0 OR BSL-1.0",
-      "repository": "https://github.com/dtolnay/ryu",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
-        },
-        {
-          "name": "LICENSE-BOOST",
-          "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "salsa20",
       "version": "0.10.2",
       "license": "MIT OR Apache-2.0",
@@ -5633,7 +5285,7 @@
     {
       "ecosystem": "cargo",
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/serde-rs/serde",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -5654,7 +5306,7 @@
     {
       "ecosystem": "cargo",
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/serde-rs/serde",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -5716,29 +5368,8 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "serde_urlencoded",
-      "version": "0.7.1",
-      "license": "MIT/Apache-2.0",
-      "repository": "https://github.com/nox/serde_urlencoded",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "b9eb266294324f672cbe945fe8f2e32f85024f0d61a1a7d14382cdde0ac44769"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/serde-rs/serde",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6188,27 +5819,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "tagptr",
-      "version": "0.2.0",
-      "license": "MIT/Apache-2.0",
-      "repository": "https://github.com/oliver-giersch/tagptr.git",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a2b15e1e900414317d0e00d887dd2747d4abd00382c6addeb5daf746bed4b52b"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "175d33d2e88fc3944f1f54125e886e7232a85380b73dce505e9088fe4e91c576"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "target-lexicon",
       "version": "0.13.6",
       "license": "Apache-2.0 WITH LLVM-exception",
@@ -6305,69 +5915,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "time-core",
-      "version": "0.1.9",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/time-rs/time",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-Apache",
-          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "2537228d9a1b44a5dc595241349cae7090b326c8de165aaf89bfddef4a00d0fc"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "time-macros",
-      "version": "0.2.32",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/time-rs/time",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-Apache",
-          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "2537228d9a1b44a5dc595241349cae7090b326c8de165aaf89bfddef4a00d0fc"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "time",
-      "version": "0.3.55",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/time-rs/time",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-Apache",
-          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "2537228d9a1b44a5dc595241349cae7090b326c8de165aaf89bfddef4a00d0fc"
         }
       ]
     },

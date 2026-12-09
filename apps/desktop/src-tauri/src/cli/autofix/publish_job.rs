@@ -10,8 +10,8 @@ use super::artifact::{read_artifact, template_tree, Manifest};
 use super::exit_check::{check_publish_brief, HandedLines};
 use super::github_api::GitHubApi;
 use super::repo;
-use super::secrets::ExportSource;
 use crate::cli::{settle, ConnectStop};
+use crate::connected_export::ExportSource;
 use crate::connected_service::deployment_ordering::CiSubmissionAttestation;
 use crate::connected_service::{
     ClaimedJob, ConnectedServiceClient, FindingOutcomeReport, PullRequestReport, ResultReport,
@@ -31,7 +31,6 @@ pub struct PublishJobArgs {
     pub build_result: Option<String>,
     pub path: PathBuf,
     pub export: ExportSource,
-    pub passphrase_env: String,
 }
 
 pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJobArgs, String> {
@@ -43,8 +42,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
     let mut artifact_dir = None;
     let mut build_result = None;
     let mut path = PathBuf::from(".");
-    let mut export = ExportSource::Env("SITECMD_CONNECTION_EXPORT".into());
-    let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".into();
+    let mut export = ExportSource::default();
     while let Some(token) = args.next() {
         match token.as_str() {
             "--connect-origin" => {
@@ -56,17 +54,19 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
                     "--artifact-dir",
                 )?))
             }
-            "--connection-export-env" => {
-                export = ExportSource::Env(super::next_value(&mut args, "--connection-export-env")?)
+            "--connection-export" => {
+                export = ExportSource::for_file(
+                    super::next_value(&mut args, "--connection-export")?.into(),
+                )?
+            }
+            "--connection-env" => {
+                export = ExportSource::for_env(super::next_value(&mut args, "--connection-env")?)?;
             }
             "--build-result" => {
-                build_result = Some(args.next().ok_or("--build-result requires a value")?)
-            }
-            "--passphrase-env" => {
-                passphrase_env = super::next_value(&mut args, "--passphrase-env")?
+                build_result = Some(super::next_value(&mut args, "--build-result")?)
             }
             "--path" => path = PathBuf::from(super::next_value(&mut args, "--path")?),
-            other => return Err(format!("Unknown option: {other}")),
+            token => return Err(crate::cli::arguments::unexpected_argument(token)),
         }
     }
     Ok(PublishJobArgs {
@@ -76,15 +76,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
         job_id,
         path,
         export,
-        passphrase_env,
     })
-}
-
-/// The checkout this job publishes from, resolved once so every path it
-/// redacts is absolute.
-fn checkout_root(args: &PublishJobArgs) -> Result<PathBuf, String> {
-    std::fs::canonicalize(&args.path)
-        .map_err(|error| format!("cannot resolve {}: {error}", args.path.display()))
 }
 
 /// The publish job audits its own checkout for anything the patch did not
@@ -525,7 +517,7 @@ async fn publish_artifact(
 pub async fn run(args: &PublishJobArgs) -> Result<(u8, String), String> {
     // A checkout that cannot be resolved must not cost the job an attempt,
     // so the path is proved before the claim.
-    checkout_root(args)?;
+    super::resolve_checkout(&args.path)?;
     let claim_client = ConnectedServiceClient::for_origin(&args.connect_origin, None)?;
     let witness = claim_client
         .github_actions_oidc_token(CiSubmissionAttestation::GithubOidc)
@@ -553,7 +545,7 @@ async fn publish(
     witness: &str,
     allow_http_loopback: bool,
 ) -> Result<(u8, String), ConnectStop> {
-    let root = checkout_root(args)?;
+    let root = super::resolve_checkout(&args.path)?;
     refuse_an_artifact_inside_the_checkout(&root, &args.artifact_dir)?;
     let claim_client =
         ConnectedServiceClient::for_endpoint(&args.connect_origin, None, allow_http_loopback)?;

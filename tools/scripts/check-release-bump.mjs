@@ -6,20 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-const MIGRATIONS_DIR = "apps/desktop/src-tauri/src/db/migrations/";
 const PLACEHOLDER_REASON_RE = /^(?:<[^>]*>|todo|tbd|reason(?: here)?|n\/?a|because|\.+)$/i;
-
-const TRIPWIRES = [
-  {
-    id: "new-persisted-data",
-    label: "new persisted data",
-    why: "a new migration means the app stores something it did not before",
-    match: ({ changes }) =>
-      changes
-        .filter((c) => c.status.startsWith("A") && c.file.startsWith(MIGRATIONS_DIR))
-        .map((c) => c.file),
-  },
-];
 
 export function git(args, { cwd = ROOT, allowFailure = false } = {}) {
   try {
@@ -45,21 +32,6 @@ export function lastReleaseTag(rev = "HEAD", { cwd = ROOT } = {}) {
   );
 }
 
-/** Everything the tripwires need, gathered from real git state. */
-export function collectReleaseSignals({ from, to = "HEAD", cwd = ROOT } = {}) {
-  const raw = git(["diff", "--name-status", `${from}..${to}`], { cwd });
-  const changes = raw
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [status, ...rest] = line.split("\t");
-      // Use the destination path for renames.
-      return { status, file: rest[rest.length - 1] };
-    });
-
-  return { changes };
-}
-
 /** True when `next` only advances the patch component of `current`. */
 export function isPatchLevel(current, next) {
   const a = current.match(/^(\d+)\.(\d+)\.(\d+)/);
@@ -68,24 +40,16 @@ export function isPatchLevel(current, next) {
   return a[1] === b[1] && a[2] === b[2] && a[3] !== b[3];
 }
 
-/** Pure evaluation, so the rules are testable without a repo. */
-export function evaluateReleaseBump(signals, rules = TRIPWIRES) {
-  return rules
-    .map((rule) => ({ rule, evidence: rule.match(signals) }))
-    .filter((hit) => hit.evidence.length > 0);
-}
-
 function releaseHits(from, to, cwd) {
-  const hits = evaluateReleaseBump(collectReleaseSignals({ from, to, cwd }));
   const manifest = path.join(cwd, "package.json");
-  if (!existsSync(manifest)) return hits;
+  if (!existsSync(manifest)) return [];
   const command = "private:release-signals";
-  if (!JSON.parse(readFileSync(manifest, "utf8")).scripts?.[command]) return hits;
+  if (!JSON.parse(readFileSync(manifest, "utf8")).scripts?.[command]) return [];
   const privateHits = execFileSync("pnpm", ["--silent", "run", command, from, to], {
     cwd,
     encoding: "utf8",
   });
-  return [...hits, ...JSON.parse(privateHits)];
+  return JSON.parse(privateHits);
 }
 
 function formatRefusal(hits, { from, to }) {

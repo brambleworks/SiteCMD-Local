@@ -9,6 +9,7 @@
     "site_id": "site-repo",
     "site_url": "https://site-repo.example.com",
     "key_version": 1,
+    "rotation": false,
     "repository": "example-org/example-site"
   }
 }

@@ -103,14 +103,15 @@ export function releaseCliFixture(overrides = {}) {
     run(script, extraEnv = {}) {
       return run(script, { ...env, ...extraEnv });
     },
-    buildAndSign(signingEnv = {}) {
+    build() {
       const buildEnv = Object.fromEntries(
         Object.entries(env).filter(([key]) => !/^(APPLE_|AZURE_|KEYCHAIN_)/.test(key)),
       );
       const built = run("build-cli.sh", buildEnv);
-      if (built.status !== 0) return built;
-      fs.renameSync(path.join(src, "target/cli-dist"), path.join(runnerTemp, "cli-dist"));
-      return run("sign-cli.sh", { ...env, ...signingEnv });
+      if (built.status === 0) {
+        fs.renameSync(path.join(src, "target/cli-dist"), path.join(runnerTemp, "cli-dist"));
+      }
+      return built;
     },
     calls() {
       return fs

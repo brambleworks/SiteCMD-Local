@@ -22,6 +22,8 @@ describe("sitecmd-gate action inputs", () => {
     const inputs = children(workflowFields(action).get("inputs"));
     expect(scalar(children(inputs.get("fail-on")).get("default"))).toBe("high");
     expect(inputs.has("threshold")).toBe(false);
+    expect(inputs.has("connection")).toBe(true);
+    expect(action).toContain("SITECMD_CONNECTION: ${{ inputs.connection }}");
     expect(action).toContain("SITECMD_FAIL_ON: ${{ inputs.fail-on }}");
     expect(action).toMatch(/--fail-on "\$SITECMD_FAIL_ON"/);
   });
@@ -104,8 +106,7 @@ describe("sitecmd-gate action verdict", () => {
           GITHUB_OUTPUT: githubOutput,
           GITHUB_STEP_SUMMARY: stepSummary,
           SITECMD_CI_TOKEN: "sitecmd_ci_test",
-          SITECMD_CONNECTION_PASSPHRASE: "correct horse battery staple",
-          SITECMD_CONNECTION_EXPORT: "{}",
+          SITECMD_CONNECTION: "{}",
           SITECMD_STRICT: strict,
           SITECMD_FAIL_ON: "high",
           STUB_OUTCOME: outcome,

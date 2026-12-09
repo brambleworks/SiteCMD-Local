@@ -10,6 +10,7 @@ use sitecmd_protocol::sync::wire::{DeviceCode, Identifier};
 use crate::connected_service::{
     local_error, ConnectedServiceClient, ConnectedServiceError, EmptyRequest, WireRequest,
 };
+use crate::constants::CONNECTED_RETRY_MAX_DELAY;
 
 mod errors;
 mod types;
@@ -185,6 +186,7 @@ async fn wait_for_approval_until(
     let lifetime = Duration::from_secs(authorization.expires_in);
     // allow-inline-duration: Connect specifies polling intervals in whole seconds.
     let mut interval = Duration::from_secs(authorization.interval.max(1));
+    let mut backoff = interval;
     let mut elapsed = Duration::ZERO;
     loop {
         if interrupted() {
@@ -199,27 +201,33 @@ async fn wait_for_approval_until(
         let answer =
             tokio::time::timeout(remaining, client.poll_token(&authorization.device_code)).await;
         elapsed = elapsed.saturating_add(clock().saturating_sub(polled));
-        let answer = match answer {
-            Ok(answer) => {
-                answer.map_err(|error| format!("code approval failed ({})", error.code))?
+        let delay = match answer {
+            Ok(Ok(answer)) => {
+                match answer {
+                    PollAnswer::AuthorizationPending => {}
+                    PollAnswer::SlowDown {
+                        interval: requested,
+                    } => {
+                        // allow-inline-duration: the device-flow slow_down contract adds five seconds.
+                        interval = interval.saturating_add(Duration::from_secs(5));
+                        // allow-inline-duration: honor the minimum interval in Connect's slow_down answer.
+                        interval = interval.max(Duration::from_secs(requested));
+                    }
+                    answer => return Ok(answer),
+                }
+                backoff = interval;
+                interval
             }
+            Ok(Err(error)) if error.is_transient() => {
+                backoff = backoff.saturating_mul(2).min(CONNECTED_RETRY_MAX_DELAY);
+                error.retry_delay(backoff).max(interval)
+            }
+            Ok(Err(error)) => return Err(format!("code approval failed ({})", error.code)),
             Err(_) => return Ok(PollAnswer::ExpiredToken),
         };
-        match answer {
-            PollAnswer::AuthorizationPending => {}
-            PollAnswer::SlowDown {
-                interval: requested,
-            } => {
-                // allow-inline-duration: the device-flow slow_down contract adds five seconds.
-                interval = interval.saturating_add(Duration::from_secs(5));
-                // allow-inline-duration: honor the minimum interval in Connect's slow_down answer.
-                interval = interval.max(Duration::from_secs(requested));
-            }
-            answer => return Ok(answer),
-        }
         elapsed = elapsed.max(clock());
         let remaining = lifetime.saturating_sub(elapsed);
-        let delay = interval.min(remaining);
+        let delay = delay.min(remaining);
         let sleeping = clock();
         sleep(delay).await;
         elapsed = elapsed.saturating_add(delay.max(clock().saturating_sub(sleeping)));

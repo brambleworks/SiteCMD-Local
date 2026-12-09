@@ -35,7 +35,7 @@ pub fn locate_findings(
     key: &ProjectFingerprintKey,
     wanted: &[(String, String)],
 ) -> Result<Vec<MatchedLocation>, String> {
-    let report = audit_project(root)?;
+    let report = audit_project(root, Default::default())?;
     let mut matches = Vec::new();
     for issue in report.issues {
         let identity = key.location_hash(code_producer_rule_id(&issue.id), &issue.relative_path);
@@ -61,7 +61,7 @@ pub fn identities(
     root: &Path,
     key: &ProjectFingerprintKey,
 ) -> Result<Vec<(String, String, String, Option<u32>)>, String> {
-    let report = audit_project(root)?;
+    let report = audit_project(root, Default::default())?;
     Ok(report
         .issues
         .into_iter()

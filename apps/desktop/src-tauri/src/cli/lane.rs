@@ -175,9 +175,11 @@ async fn resolve(url: &Url) -> Result<Vec<SocketAddr>, String> {
     match host {
         Host::Ipv4(ip) => Ok(vec![SocketAddr::new(ip.into(), port)]),
         Host::Ipv6(ip) => Ok(vec![SocketAddr::new(ip.into(), port)]),
-        Host::Domain(domain) => crate::dns_cache::lookup_host(domain, port)
+        Host::Domain(domain) => crate::dns_resolver::lookup_host(domain, port)
             .await
-            .map_err(|error| format!("Could not resolve URL host '{domain}': {error}")),
+            .map_err(|_| {
+                "Could not resolve the site's host. Check the URL and DNS settings.".into()
+            }),
     }
 }
 

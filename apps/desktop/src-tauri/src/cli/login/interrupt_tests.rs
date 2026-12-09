@@ -10,6 +10,7 @@ struct InterruptedSave {
     interrupt: Interrupt,
     commits: bool,
     deletion_fails: bool,
+    concurrent_sign_in: Option<StoredToken>,
 }
 
 impl LoginStore for InterruptedSave {
@@ -23,16 +24,24 @@ impl LoginStore for InterruptedSave {
     ) -> Result<StoreLocation, String> {
         self.interrupt.trigger();
         if self.commits {
-            self.store.save(token, &|_| {})
+            let location = self.store.save(token, &|_| {})?;
+            if let Some(newer) = &self.concurrent_sign_in {
+                self.store.reopen_for_test().save(newer, &|_| {})?;
+            }
+            Ok(location)
         } else {
             Err("could not save to the system credential store".into())
         }
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        location: &StoreLocation,
+        expected: &StoredToken,
+    ) -> Result<Removal, String> {
         if self.deletion_fails {
             Err("could not remove stored SiteCMD credentials".into())
         } else {
-            self.store.delete()
+            self.store.remove_stored_location(location, expected)
         }
     }
 }
@@ -55,7 +64,7 @@ async fn login_interrupt_before_save_finishes_retires_the_minted_token() {
                 (String::new(), "204 No Content"),
             ]
         };
-        let double = ConnectDouble::serve(responses, None, &["old-bearer"]).await;
+        let mut double = ConnectDouble::serve(responses, None, &["old-bearer"]).await;
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(CredentialStore::for_test(
             &double.origin,
@@ -70,6 +79,7 @@ async fn login_interrupt_before_save_finishes_retires_the_minted_token() {
             interrupt: interrupt.clone(),
             commits,
             deletion_fails,
+            concurrent_sign_in: None,
         };
         let error = login_with_interrupt(
             &double.origin,
@@ -81,7 +91,7 @@ async fn login_interrupt_before_save_finishes_retires_the_minted_token() {
         .await
         .unwrap_err();
         assert_eq!(failure_exit_code(&error), 130);
-        let requests = double.captured.await.unwrap();
+        let requests = double.stop().await;
         assert!(
             requests[2].contains("Bearer sitecmd_pat_FIXTURE"),
             "interrupted save did not retire N"
@@ -103,6 +113,53 @@ async fn login_interrupt_before_save_finishes_retires_the_minted_token() {
 }
 
 #[tokio::test]
+async fn login_interrupt_cleanup_keeps_a_concurrently_saved_bearer() {
+    let mut double = ConnectDouble::serve(
+        vec![
+            fixture("issued"),
+            fixture("login"),
+            (String::new(), "204 No Content"),
+        ],
+        None,
+        &["new-bearer"],
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(CredentialStore::for_test(
+        &double.origin,
+        OriginSource::Command,
+        None,
+        Some(dir.path().join("credentials.json")),
+    ));
+    let interrupt = Interrupt::new();
+    let wrapped = InterruptedSave {
+        store: store.clone(),
+        interrupt: interrupt.clone(),
+        commits: true,
+        deletion_fails: false,
+        concurrent_sign_in: Some(stored("new-bearer")),
+    };
+
+    let error = login_with_interrupt(
+        &double.origin,
+        &wrapped,
+        &mut Vec::new(),
+        |_| Box::pin(async {}),
+        &interrupt,
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(failure_exit_code(&error), 130);
+    let bearer = store.read_stored().unwrap().map(|token| token.token);
+    assert_eq!(bearer.as_deref().map(String::as_str), Some("new-bearer"));
+    let requests = double.stop().await;
+    assert_eq!(requests.len(), 3);
+    assert!(requests[2].contains("Bearer sitecmd_pat_FIXTURE"));
+    assert_eq!(*double.live.lock().unwrap(), ["new-bearer".into()].into());
+}
+
+#[tokio::test]
 async fn login_interrupt_after_save_finishes_old_revoke_and_warns_on_failure() {
     // Bug: Ctrl-C after persistence can hide the saved sign-in or forget its earlier-token revocation.
     for failed_revoke in [false, true] {
@@ -113,7 +170,7 @@ async fn login_interrupt_after_save_finishes_old_revoke_and_warns_on_failure() {
         } else {
             (String::new(), "204 No Content")
         };
-        let double = ConnectDouble::serve_with_delete_hook(
+        let mut double = ConnectDouble::serve_with_delete_hook(
             vec![fixture("issued"), fixture("login"), response],
             Arc::new(move || event.trigger()),
         )
@@ -155,7 +212,7 @@ async fn login_interrupt_after_save_finishes_old_revoke_and_warns_on_failure() {
             store.read_stored().unwrap().unwrap().token.as_str() == "sitecmd_pat_FIXTURE",
             "post-save interruption removed the committed token"
         );
-        let requests = double.captured.await.unwrap();
+        let requests = double.stop().await;
         assert_eq!(requests.len(), 3);
         assert!(
             requests[2].contains("Bearer old-bearer"),
@@ -193,7 +250,11 @@ impl LoginStore for BlockedSave {
             .store(*released, std::sync::atomic::Ordering::SeqCst);
         Err("could not save to the system credential store".into())
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        _: &StoreLocation,
+        _: &StoredToken,
+    ) -> Result<Removal, String> {
         panic!("save never committed")
     }
 }
@@ -203,7 +264,7 @@ async fn login_interrupt_revokes_while_a_blocking_save_is_unresolved() {
     // Bug: Ctrl-C can leave N live for as long as a keychain prompt remains blocked.
     let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     let complete = release.clone();
-    let double = ConnectDouble::serve_with_delete_hook(
+    let mut double = ConnectDouble::serve_with_delete_hook(
         vec![
             fixture("issued"),
             fixture("login"),
@@ -237,7 +298,7 @@ async fn login_interrupt_revokes_while_a_blocking_save_is_unresolved() {
         observed.load(std::sync::atomic::Ordering::SeqCst),
         "cleanup waited for the blocked save to finish"
     );
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert_eq!(requests.len(), 3);
     assert!(
         requests[2].contains("Bearer sitecmd_pat_FIXTURE"),

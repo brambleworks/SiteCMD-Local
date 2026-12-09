@@ -42,3 +42,27 @@ impl PageContext {
 pub fn origin_with_port(url: &url::Url) -> String {
     url.origin().ascii_serialization()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_lower_preserves_offsets_after_non_ascii_text() {
+        let page = PageContext {
+            url: url::Url::parse("https://example.test/").unwrap(),
+            response_headers: http::HeaderMap::new(),
+            status_code: 200,
+            body: "Kİ<HEAD>".into(),
+            is_localhost: false,
+            is_strict_localhost: false,
+            http_version: None,
+            body_lower_cache: std::sync::OnceLock::new(),
+            evaluation_time: UtcTimestamp::from_timestamp_millis(0).unwrap(),
+        };
+
+        let offset = page.body_lower().find("<head>").unwrap();
+        assert_eq!(Some(offset), page.body.find("<HEAD>"));
+        assert_eq!(&page.body[offset..], "<HEAD>");
+    }
+}

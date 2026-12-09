@@ -213,31 +213,18 @@ Ask one question: **would you write a release note about it?**
   on broke. Any line reads "now does Z" or "Z changed."
 - **major** - something they depended on is gone or works incompatibly.
 
-Two tiebreakers override the judgment call: **new database migrations** (the app
-persists something it did not before) and **a user-facing number changing** (they
-will notice and will not know why).
+A change to a user-facing number warrants at least a minor release.
 
-`pnpm release patch` enforces the floor automatically via
-`tools/scripts/check-release-bump.mjs`. It diffs the range since the last `v*`
-tag and refuses a patch when any of these fire:
+`pnpm release patch` runs `tools/scripts/check-release-bump.mjs`, which passes the
+range since the last `v*` tag to any configured private release checks for
+changes to the module's severity and product contracts.
 
-| Tripwire           | Detects                                                       |
-| ------------------ | ------------------------------------------------------------- |
-| new persisted data | an **added** `apps/desktop/src-tauri/src/db/migrations/*.sql` |
-
-Private release checks also cover changes to the module's severity and product contracts.
-
-The check is deliberately one-directional. These diffs prove a release is _at
-least_ a minor; nothing can prove the inverse, since a one-line change inside an
-analyzer can alter every user's results while touching none of these paths. So
-it is a veto on `patch`, never an automatic bump picker: it removes the
-unrecoverable mistake (shipping a behavior change as a patch, which the
-never-retag rule means you cannot walk back) and leaves "is this really only
-fixes?" to you.
-
-The emphasised words above are load-bearing. Matching every edit under `pages/`
-or any touch of an existing page would fire on nearly every release,
-and a guardrail that always fires is one you learn to ignore.
+The check is deliberately one-directional. A release signal proves a release is
+_at least_ a minor. A one-line change inside an analyzer can alter every user's
+results without triggering a signal. So it is a veto on `patch`, never an
+automatic bump picker: it removes the unrecoverable mistake (shipping a behavior
+change as a patch, which the never-retag rule means you cannot walk back) and
+leaves "is this really only fixes?" to you.
 
 If the veto is genuinely wrong, override it on the record:
 
@@ -297,7 +284,9 @@ later tags until the run finishes. [GitHub Actions concurrency](https://docs.git
    notes, and publication date into an immutable manifest.
 4. **Platform builds** fetch the pinned module, build the CLI for macOS
    universal, Linux x86_64, Linux arm64, and Windows x86_64, and run the
-   binaries with `--version` on credential-free runners.
+   binaries with `--version` on credential-free runners. Both Linux runners
+   install `musl-tools` and build statically linked binaries for
+   `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, respectively.
 5. **Platform signing** pauses for approval in the `release-signing`
    environment. Check the candidate manifest hash, source commit, and engine
    pin before approval. Fresh runners verify the artifact digest, sign and
@@ -310,7 +299,9 @@ later tags until the run finishes. [GitHub Actions concurrency](https://docs.git
    the detached signature read by `minisign -V`.
 7. **Secretless verification** checks payload hashes, provenance, archive
    signatures, CLI versions, platform signatures, and the embedded engine pin
-   in every archive, including both macOS architectures.
+   in every archive, including both macOS architectures. The Linux jobs check
+   the ELF headers for dynamic linking, then run `--version`, `engine info`,
+   and `audit` against a small fixture in a digest-pinned Alpine container.
 8. **Publication** pauses for a second `release-publish` approval after every
    verifier passes. A checkout-free job hash-compares existing objects before
    uploading to R2, advances the release manifest with an OIDC token, and
@@ -320,7 +311,9 @@ later tags until the run finishes. [GitHub Actions concurrency](https://docs.git
    the advertised latest version.
 9. **npm publication** pauses for `npm-publish` approval. The job publishes the
    verified binaries as platform packages, then publishes `@sitecmd/cli` through
-   npm trusted publishing.
+   npm trusted publishing. On retry it skips an existing version only when
+   the registry's `dist.integrity` matches the locally packed integrity. A
+   mismatch fails the job and identifies the package and version.
 
 Each release artifact used downstream expires seven days after upload. The
 approval windows share those deadlines.
@@ -485,8 +478,10 @@ the new version is already offered to every client while the Release they are
 pointed at may not exist or may carry no checksums. Re-run `publish-release`
 while its inputs are available. It creates the Release when there is none and
 attaches a missing `SHA256SUMS` or `SHA256SUMS.minisig` to one that already
-exists. A Release left in draft fails the step instead of passing silently,
-because clients cannot read it; publish or delete it, then re-run.
+exists. It downloads both existing checksum assets and checks their SHA-256
+against the signed payload. A mismatch fails publication and identifies the
+asset for investigation. A draft Release also fails the step. Publish or
+delete the draft, then re-run.
 
 Download and active-install analytics are operated with the release service and
 documented privately beside that service. This repository's release procedure

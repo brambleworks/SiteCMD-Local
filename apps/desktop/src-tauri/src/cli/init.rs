@@ -2,7 +2,7 @@
 //!
 //! Initializes a `.sitecmd/` project in the current directory.
 
-use std::io::{BufRead, Write};
+use std::io::{self, BufRead, Write};
 
 use crate::cli::{write_config, CliConfig};
 
@@ -54,8 +54,7 @@ fn resolve_url(args: &InitArgs, manifest: Option<&serde_json::Value>) -> Result<
         }
     }
 
-    let url = prompt_url(suggestion.as_deref())?;
-    Ok(url)
+    prompt_url(suggestion.as_deref())
 }
 
 fn manifest_string<'a>(manifest: Option<&'a serde_json::Value>, field: &str) -> Option<&'a str> {
@@ -75,7 +74,13 @@ fn prompt_url(suggestion: Option<&str>) -> Result<String, String> {
             .flush()
             .map_err(|e| format!("flush error: {}", e))?;
 
-        let input = read_line()?;
+        let input = read_line().map_err(|error| match error.kind() {
+            io::ErrorKind::UnexpectedEof if suggestion.is_some() => {
+                "Input ended before the URL was confirmed. Run sitecmd init <url> --yes.".into()
+            }
+            io::ErrorKind::UnexpectedEof => "No URL given. Run sitecmd init <url> --yes.".into(),
+            _ => format!("failed to read input: {error}"),
+        })?;
 
         // Use suggestion if user pressed Enter without input
         let value = if input.is_empty() {
@@ -140,11 +145,9 @@ fn resolve_name(
     prompt_name(&detected).unwrap_or(detected)
 }
 
-fn prompt_name(suggestion: &str) -> Result<String, String> {
+fn prompt_name(suggestion: &str) -> io::Result<String> {
     eprint!("Project name [{}]: ", suggestion);
-    std::io::stdout()
-        .flush()
-        .map_err(|e| format!("flush error: {}", e))?;
+    io::stdout().flush()?;
 
     let input = read_line()?;
     if input.is_empty() {
@@ -233,13 +236,13 @@ fn print_summary(url: &str, name: &str, framework: Option<&str>, sitecmd_dir: &s
     println!("  sitecmd watch       Watch for changes to open issues");
 }
 
-fn read_line() -> Result<String, String> {
-    let stdin = std::io::stdin();
+fn read_line() -> io::Result<String> {
+    let stdin = io::stdin();
     let mut line = String::new();
-    stdin
-        .lock()
-        .read_line(&mut line)
-        .map_err(|e| format!("failed to read input: {}", e))?;
+    let bytes_read = stdin.lock().read_line(&mut line)?;
+    if bytes_read == 0 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
     Ok(line.trim().to_string())
 }
 

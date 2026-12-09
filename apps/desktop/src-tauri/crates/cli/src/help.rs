@@ -10,7 +10,7 @@ Commands:\n  \
   audit <path>            Run Code Scan against a source checkout\n  \
   rules                   List every Code Scan rule\n  \
   engine info             Inspect or save the embedded engine\n  \
-  autofix                 Apply template fixes, or run a Connect fix job\n  \
+  autofix                 Apply template fixes, or run a SiteCMD fix job\n  \
   scan                    Run a scan and export to .sitecmd/\n  \
   fix                     Output fix prompts from last scan\n  \
   watch                   Follow hosted scans or rescan a local site\n  \
@@ -46,7 +46,7 @@ fn scan_help() -> String {
             "  --categories <LIST>     Filter results: {},\n",
             "                          {}\n",
             "  --latest                Read the last finished hosted scan without starting one\n",
-            "  --connect-origin <URL>  Use this SiteCMD Connect origin for hosted scans\n",
+            "  --connect-origin <URL>  Use this SiteCMD service origin for hosted scans\n",
             "  --help, -h              Show this help\n\n",
             "Hosted scans create .sitecmd/ if needed.\n\n",
             "Exit codes:\n",
@@ -110,7 +110,7 @@ pub(crate) fn print_check_help() {
         "Options:\n",
         "  --install               Install as a git pre-push hook\n",
         "  --strict                Request a fresh scan and also fail on new issues\n",
-        "                          Use the latest applied scan if Connect limits scan starts\n",
+        "                          Use the latest applied scan if SiteCMD limits scan starts\n",
         "  --fail-on <SEV>         Exit 1 on open issues at or above SEV (critical, high, medium, low)\n",
         "                          Defaults to fail_on in .sitecmd/config.json\n",
         "  --help, -h              Show this help\n\n",
@@ -124,35 +124,32 @@ pub(crate) fn print_check_help() {
 pub(crate) fn print_connected_help() {
     eprintln!(
         "SiteCMD connected - Preview or submit a connected-service payload\n\n\
-Usage:\n  sitecmd connected --dry-run --connection-export <PATH> [options]\n  \
-  sitecmd connected --submit --connection-export <PATH> \\\n    \
+Usage:\n  sitecmd connected --submit \\\n    \
+                    --deployment-id <ID> --commit <SHA> [options]\n  \
+  sitecmd connected --submit --dry-run \\\n    \
                     --deployment-id <ID> --commit <SHA> [options]\n\n\
 Options:\n  \
-  --dry-run               Print the exact payload without sending it\n  \
-  --submit                Send this checkout's code evidence for a deployment\n  \
-  --connection-export <PATH>\n                          Encrypted, credential-free connection export\n  \
-  --passphrase-env <NAME> Read the export passphrase from this environment\n                          variable (default: SITECMD_CONNECTION_PASSPHRASE)\n  \
+  --submit                Audit this checkout for the named deployment\n  \
+  --dry-run               Print the CI payload without sending it\n  \
+  --connection-export <PATH>\n                          Read the connection export from this file\n  \
+  --connection-env <NAME> Read the connection export from this environment\n                          variable (default: SITECMD_CONNECTION)\n  \
   --token-env <NAME>      Read the CI token from this environment variable\n                          (default: SITECMD_CI_TOKEN)\n  \
   --deployment-id <ID>    The provider's own identity for this deployment\n  \
   --commit <SHA>          The commit this deployment carries\n  \
-  --ref <REF>             The ref it was deployed from\n  \
   --previous-sha <SHA>    The commit it replaced\n  \
-  --target <NAME>         The provider's deployment target\n  \
+  --target <NAME>         production, preview, staging, or development\n  \
   --deployed-at <TIME>    When the provider created the deployment\n  \
   --published             Explicitly assert this deployment reached production\n  \
-  --ordering-authority <ID>\n                          Override the automatically read publish namespace\n  \
+  --ordering-authority <ID>\n                          The site's github:<repository id>:<hash> publish authority\n  \
   --ordering-epoch <N>    Override the automatically read authority epoch\n  \
   --publish-sequence <N>  Ordinal allocated when publication succeeded\n  \
   --predecessor-deployment-id <ID>\n                          Exact deployment this publication replaced\n  \
-  --path <PATH>           Project root to audit (default: working directory)\n  \
-  --db <PATH>             Local SiteCMD SQLite database (sitecmd.db)\n                          (or SITECMD_DB_PATH/default path)\n  \
+  --path <PATH>           Git repository root (default: current checkout's root)\n  \
   --help, -h              Show this help\n\n\
-With no deployment named, --dry-run emits the stored-evidence submission payload\n\
-from the local database, contacting nothing and reserving no submission sequence.\n\
-With one named, it emits the CI submission before server-derived ordering. A\n\
-send reads the site's ordering cursor and attaches the next causal publish fact\n\
-unless explicit ordering flags were supplied; a dry run contacts nothing, so\n\
-preview exact ordering only by supplying those advanced flags.\n\n\
+A dry run builds the submission in memory and prints it before server-derived\n\
+ordering. A send reads the site's ordering cursor and attaches the next causal\n\
+publish fact unless explicit ordering flags were supplied; a dry run contacts\n\
+nothing, so preview exact ordering only by supplying those advanced flags.\n\n\
 A submission audits this checkout and sends its code findings bound to the\n\
 deployment. In GitHub Actions it requires `permissions: id-token: write` and\n\
 automatically presents GitHub's OIDC witness. A credential pinned to that\n\
@@ -169,20 +166,19 @@ payload."
 pub(crate) fn print_deploy_help() {
     eprintln!(
         "SiteCMD deploy - Tell the connected service a deployment happened\n\n\
-Usage:\n  sitecmd deploy --site <ID> --deployment-id <ID> --commit <SHA> [options]\n\n\
+Usage:\n  sitecmd deploy --deployment-id <ID> --commit <SHA> [options]\n\n\
 Options:\n  \
   --site <ID>             The connected site this deployment belongs to\n  \
   --connection-export <PATH>\n                          Name the site from a connection export instead\n  \
-  --passphrase-env <NAME> Read the export passphrase from this environment\n                          variable (default: SITECMD_CONNECTION_PASSPHRASE)\n  \
+  --connection-env <NAME> Read the connection export from this environment\n                          variable (default: SITECMD_CONNECTION)\n  \
   --token-env <NAME>      Read the CI token from this environment variable\n                          (default: SITECMD_CI_TOKEN)\n  \
   --deployment-id <ID>    The provider's own identity for this deployment\n  \
   --commit <SHA>          The commit this deployment carries\n  \
-  --ref <REF>             The ref it was deployed from\n  \
   --previous-sha <SHA>    The commit it replaced\n  \
-  --target <NAME>         The provider's deployment target\n  \
+  --target <NAME>         production, preview, staging, or development\n  \
   --deployed-at <TIME>    When the provider created the deployment\n  \
   --published             Explicitly assert this deployment reached production\n  \
-  --ordering-authority <ID>\n                          Override the automatically read publish namespace\n  \
+  --ordering-authority <ID>\n                          The site's github:<repository id>:<hash> publish authority\n  \
   --ordering-epoch <N>    Override the automatically read authority epoch\n  \
   --publish-sequence <N>  Ordinal allocated when publication succeeded\n  \
   --predecessor-deployment-id <ID>\n                          Exact deployment this publication replaced\n  \
@@ -201,14 +197,14 @@ move the site's current head. Other deployments remain history."
 pub(crate) fn print_gate_help() {
     eprintln!(
         "SiteCMD gate - Fail the build on findings new against the connected baseline\n\n\
-Usage:\n  sitecmd gate --connection-export <PATH> [options]\n\n\
+Usage:\n  sitecmd gate [options]\n\n\
 Options:\n  \
-  --connection-export <PATH>\n                          Encrypted, credential-free connection export\n  \
-  --passphrase-env <NAME> Read the export passphrase from this environment\n                          variable (default: SITECMD_CONNECTION_PASSPHRASE)\n  \
+  --connection-export <PATH>\n                          Read the connection export from this file\n  \
+  --connection-env <NAME> Read the connection export from this environment\n                          variable (default: SITECMD_CONNECTION)\n  \
   --token-env <NAME>      Read the CI token from this environment variable\n                          (default: SITECMD_CI_TOKEN)\n  \
   --fail-on <LEVEL>       Fail on new findings at or above this severity:\n                          critical, high (default), medium, low\n  \
   --strict                Also fail on findings the service cannot rule out\n                          as a detector or corpus change\n  \
-  --path <PATH>           Project root to audit (default: working directory)\n  \
+  --path <PATH>           Git repository root (default: current checkout's root)\n  \
   --outputs <FILE>        Write verdict=pass, fail or inactive and new=<N>\n                          for a workflow to read\n  \
   --help, -h              Show this help\n\n\
 Audits the checkout, then asks the service which findings are new against the\n\
@@ -226,7 +222,7 @@ pub(crate) fn print_login_help(logout: bool) {
     } else {
         ("login", "Sign in to SiteCMD on this computer")
     };
-    eprintln!("SiteCMD {command} - {description}\n\nUsage:\n  sitecmd {command} [options]\n\nOptions:\n  --connect-origin <url> The SiteCMD Connect to use\n  --help, -h             Show this help");
+    eprintln!("SiteCMD {command} - {description}\n\nUsage:\n  sitecmd {command} [options]\n\nOptions:\n  --connect-origin <url> The SiteCMD service origin to use\n  --help, -h             Show this help");
 }
 
 pub(crate) fn print_connect_help() {
@@ -236,7 +232,7 @@ Usage:\n  sitecmd connect <url> [options]\n\n\
 Options:\n  \
   --repo owner/name      The GitHub repository, when origin does not name it\n  \
   --rotate               Replace the site's connection keys\n  \
-  --connect-origin <url> The SiteCMD Connect to use\n  \
+  --connect-origin <url> The SiteCMD service origin to use\n  \
   --path <PATH>          Checkout to audit (default: working directory)\n  \
   --help, -h             Show this help"
     );

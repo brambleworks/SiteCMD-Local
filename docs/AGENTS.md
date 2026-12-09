@@ -9,10 +9,12 @@ and accepted decisions only.
 
 - `README.md`: the docs index, linked from the root `/README.md`.
 - `engineering/engine-boundary.md`: how a reader verifies the CLI's filesystem and network
-  boundary and the engine module's empty import list.
+  boundary, SQLite snapshot cleanup, and the engine module's empty import list.
 - `engineering/connected-service/connected-protocol-spec.md`: the connected-service wire contract,
-  including the staged autofix workflow, which fields older connection receipts may omit, the
-  one-check read that serves a hosted fix guide, and the site list's `last_scan_at` (the latest
+  including the versioned `SITECMD_CONNECTION` export, incomplete connection baselines, approved
+  rotation decisions, dormant groups after key rotation, App CI authority selection, explicit
+  ordering seeds, the staged autofix workflow,
+  the one-check read that serves a hosted fix guide, and the site list's `last_scan_at` (the latest
   applied scan). No surface carries a score.
 - `engineering/connected-service/alert-delivery-spec.md`: alert and report delivery.
 - `engineering/connected-service/maintained-surfaces.md`: the maintained-surface matrix, one row
@@ -25,7 +27,8 @@ and accepted decisions only.
 - `engineering/entitlement-threat-model.md`, `engineering/security-review-cadence.md`,
   `engineering/naming-conventions.md`: threat model, review cadence, and naming.
 - `operations/releasing.md` and `operations/launch-smoke.md`: release environment setup,
-  approval stops and artifact deadlines, isolated signing, and smoke runbooks.
+  approval stops and artifact deadlines, isolated signing, static Linux verification,
+  publication retries, and smoke runbooks.
   `operations/publication-checklist.md` is the historical record of the public cutover.
 - `product/code-scan.md`: the Code Scan reference: audit examples, incomplete coverage, how
   secrets are graded, the rule listing's fields, the embedded engine command, and suppressions

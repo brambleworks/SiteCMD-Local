@@ -2,7 +2,7 @@ use std::{
     fmt,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc,
     },
     time::{Duration, Instant},
 };
@@ -69,12 +69,9 @@ impl Interrupt {
     }
 }
 
-type Cancellation = Arc<Mutex<dyn Fn() -> bool + Send>>;
-
 #[derive(Clone)]
 struct RunControl {
     interrupt: Interrupt,
-    cancelled: Option<Cancellation>,
     abort: Option<Interrupt>,
 }
 
@@ -82,19 +79,12 @@ impl RunControl {
     fn new(interrupt: &Interrupt) -> Self {
         Self {
             interrupt: interrupt.clone(),
-            cancelled: None,
             abort: None,
         }
     }
 
     fn is_interrupted(&self) -> bool {
-        self.interrupt.is_triggered()
-            || self.abort.as_ref().is_some_and(Interrupt::is_triggered)
-            || self.cancelled.as_ref().is_some_and(|probe| {
-                probe
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)()
-            })
+        self.interrupt.is_triggered() || self.abort.as_ref().is_some_and(Interrupt::is_triggered)
     }
 }
 
@@ -203,10 +193,6 @@ impl Guest {
             instance,
             memory,
         })
-    }
-
-    pub(crate) fn set_cancellation(&mut self, cancelled: impl Fn() -> bool + Send + 'static) {
-        self.store.data_mut().control.cancelled = Some(Arc::new(Mutex::new(cancelled)));
     }
 
     pub(crate) fn info(&mut self) -> Result<EngineInfo, EngineError> {
@@ -514,11 +500,12 @@ impl ModuleSession {
             .store
             .data();
         let control = execution.control.clone();
+        let deadline = execution.deadline;
         let version = execution.version.clone();
         Ok(move |abort: &Interrupt| {
             let mut control = control.clone();
             control.abort = Some(abort.clone());
-            Guest::instantiate_with_control(&module, control, None, version.clone())
+            Guest::instantiate_with_control(&module, control, deadline, version.clone())
         })
     }
 
@@ -562,12 +549,6 @@ impl ModuleSession {
             &guest.store.data().control.interrupt,
             self.worker_factory()?,
         )
-    }
-
-    pub(crate) fn set_cancellation(&mut self, cancelled: impl Fn() -> bool + Send + 'static) {
-        if let Some(guest) = &mut self.guest {
-            guest.set_cancellation(cancelled);
-        }
     }
 
     pub fn is_interrupted(&self) -> bool {

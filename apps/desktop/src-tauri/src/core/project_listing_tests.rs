@@ -333,10 +333,7 @@ fn invalid_project_root_keeps_the_resolution_error() {
     };
     assert_eq!(
         error.to_string(),
-        format!(
-            "Could not resolve project root {}: {source}",
-            missing.display()
-        )
+        format!("Could not resolve the project root: {source}")
     );
 }
 
@@ -498,4 +495,41 @@ fn traversal_budget_counts_directories_and_skipped_entries() {
         list_project_with_limits(dir.path(), 1, 3),
         Err(ListingError::Files(1))
     ));
+}
+
+#[test]
+fn list_project_passes_the_configured_file_and_depth_limits_to_the_walker() {
+    let root = tempdir().unwrap();
+    let listing = list_project(root.path()).unwrap();
+    assert_eq!(
+        listing.traversal_limits,
+        (MAX_PROJECT_FILES, MAX_PROJECT_DEPTH)
+    );
+}
+
+#[test]
+fn project_listing_rejects_paths_beyond_its_depth_budget() {
+    let root = tempdir().unwrap();
+    let nested = root.path().join("one").join("two");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("app.rs"), "fn main() {}").unwrap();
+
+    assert!(list_project_with_limits(root.path(), 8, 2).is_ok());
+    assert!(matches!(
+        list_project_with_limits(root.path(), 8, 1),
+        Err(ListingError::Depth(1))
+    ));
+}
+
+#[test]
+fn an_unresolvable_root_error_omits_the_supplied_path() {
+    // Bug: the root error repeated the path, so a secret passed as a path reached the log.
+    let parent = tempdir().unwrap();
+    let missing = parent.path().join("synthetic-key-deadbeefcafe");
+    let error = list_project(&missing).unwrap_err().to_string();
+    assert!(
+        error.starts_with("Could not resolve the project root"),
+        "{error}"
+    );
+    assert!(!error.contains("deadbeefcafe"), "{error}");
 }

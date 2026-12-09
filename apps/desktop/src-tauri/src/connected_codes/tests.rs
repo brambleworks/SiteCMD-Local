@@ -89,6 +89,56 @@ pub(super) fn authorization() -> DeviceAuthorization {
     serde_json::from_value(fixture("issued")["body"].clone()).unwrap()
 }
 
+#[test]
+fn approved_connect_requires_rotation() {
+    let mut answer = fixture("connect")["body"].clone();
+    answer.as_object_mut().unwrap().remove("rotation");
+    assert!(serde_json::from_value::<PollAnswer>(answer).is_err());
+}
+
+#[tokio::test]
+async fn approval_wait_survives_a_failed_poll() {
+    let mut failure = fixture("pending");
+    failure["status"] = 503.into();
+    failure["body"] = serde_json::json!({});
+    let (client, captured) = server_wires(vec![
+        failure.clone(),
+        failure,
+        fixture("pending"),
+        fixture("login"),
+    ])
+    .await;
+    let sleeps = std::cell::RefCell::new(Vec::new());
+    let answer = wait_for_approval(&client, &authorization(), |delay| {
+        sleeps.borrow_mut().push(delay.as_secs());
+        Box::pin(async {})
+    })
+    .await
+    .unwrap();
+    assert!(matches!(answer, PollAnswer::Login { .. }));
+    assert_eq!(*sleeps.borrow(), [10, 20, 5]);
+    assert_eq!(captured.await.unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn local_refusals_are_not_retried() {
+    let mut malformed = fixture("slow-down");
+    malformed["body"]
+        .as_object_mut()
+        .unwrap()
+        .remove("interval");
+    let (client, captured) = server_wires(vec![malformed]).await;
+
+    let error = wait_for_approval(&client, &authorization(), |_| {
+        panic!("a malformed slow_down must not schedule another poll");
+    })
+    .await
+    .unwrap_err();
+
+    assert_eq!(error, "code approval failed (malformed_response)");
+    assert_eq!(captured.await.unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn polling_obeys_pending_and_slow_down_intervals() {
     // Bug: the CLI can poll faster than Connect permits after slow_down.
@@ -159,6 +209,49 @@ async fn polling_expires_without_a_further_request() {
 }
 
 #[tokio::test]
+async fn repeated_transient_poll_failures_do_not_extend_the_approval_deadline() {
+    use crate::connected_service::test_double::respond_during;
+    use std::cell::Cell;
+
+    let mut authorization = authorization();
+    authorization.interval = 5;
+    authorization.expires_in = 45;
+    let elapsed = Cell::new(Duration::ZERO);
+    let sleeps = std::cell::RefCell::new(Vec::new());
+    let unavailable = fixture("secrets-unavailable")["body"].to_string();
+    let responses = vec![(unavailable, "503 Service Unavailable"); 4];
+    let (answer, requests) = respond_during(responses, async |origin| {
+        let client =
+            ConnectedServiceClient::for_test_endpoint(&origin, "personal-fixture").unwrap();
+        wait_for_approval_with_clock(
+            &client,
+            &authorization,
+            |delay| {
+                sleeps.borrow_mut().push(delay.as_secs());
+                elapsed.set(elapsed.get() + delay);
+                Box::pin(async {})
+            },
+            || elapsed.get(),
+        )
+        .await
+    })
+    .await;
+    assert!(matches!(answer.unwrap(), PollAnswer::ExpiredToken));
+    assert_eq!(elapsed.get(), Duration::from_secs(authorization.expires_in));
+    assert_eq!(*sleeps.borrow(), [10, 20, 15]);
+    assert_eq!(requests.len(), 3);
+}
+
+#[test]
+fn missing_withheld_routes_is_a_malformed_baseline_receipt() {
+    for name in ["baseline-applied", "baseline-bootstrapped"] {
+        let mut body = fixture(name)["body"].clone();
+        body.as_object_mut().unwrap().remove("withheld_routes");
+        assert!(serde_json::from_value::<BaselineReceipt>(body).is_err());
+    }
+}
+
+#[tokio::test]
 async fn every_vendored_fixture_deserializes_as_its_wire_type() {
     // Bug: CLI response types can drift from Connect while both test suites pass.
     let provenance = fixture("provenance");
@@ -171,7 +264,7 @@ async fn every_vendored_fixture_deserializes_as_its_wire_type() {
             .strip_suffix(".json")
             .unwrap();
         let value = fixture(name);
-        let mut body = value["body"].clone();
+        let body = value["body"].clone();
         match name {
             "issued" => {
                 serde_json::from_value::<DeviceAuthorization>(body).unwrap();
@@ -199,9 +292,6 @@ async fn every_vendored_fixture_deserializes_as_its_wire_type() {
                 let receipt: BaselineReceipt = serde_json::from_value(body.clone()).unwrap();
                 assert_eq!(body["withheld_routes"].as_u64(), Some(0));
                 assert_eq!(receipt.withheld_routes, 0);
-                body.as_object_mut().unwrap().remove("withheld_routes");
-                let older_receipt: BaselineReceipt = serde_json::from_value(body).unwrap();
-                assert_eq!(older_receipt.withheld_routes, 0);
             }
             "secrets-token" => {
                 serde_json::from_value::<SecretsToken>(body).unwrap();

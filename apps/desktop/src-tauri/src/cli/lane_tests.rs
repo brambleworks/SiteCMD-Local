@@ -6,8 +6,23 @@ use tokio::net::TcpListener;
 
 use super::*;
 use crate::cli::lane_test_support::{
-    assert_local_fetch_deadline, assert_local_scan_needs_no_sign_in, reply,
+    accept_request, assert_local_fetch_deadline, assert_local_scan_needs_no_sign_in, reply,
 };
+
+#[tokio::test]
+async fn dns_diagnostic_omits_a_secret_shaped_hostname() {
+    let value = "synthetic-key-fixture.example";
+    crate::dns_resolver::TEST_LOOKUP.with_borrow_mut(|lookup| {
+        *lookup = Some(Box::new(|host, _| {
+            Err(std::io::Error::other(format!("no answer for {host}")))
+        }));
+    });
+    let result = Target::resolve(&format!("https://{value}/"), None).await;
+    crate::dns_resolver::TEST_LOOKUP.with_borrow_mut(|lookup| *lookup = None);
+    let error = result.err().expect("lookup should fail").to_string();
+    assert!(error.contains("Could not resolve"));
+    assert!(!error.contains("synthetic-key-fixture"));
+}
 
 #[test]
 fn choose_lane_accepts_only_resolved_loopback_hosts() {
@@ -66,6 +81,53 @@ fn deadline() -> Deadline {
 }
 
 #[tokio::test]
+async fn local_fetch_rejects_an_oversized_response_body() {
+    assert_local_fetch_rejects_an_oversized_body(true).await;
+}
+
+#[tokio::test]
+async fn local_fetch_rejects_an_oversized_close_delimited_body() {
+    assert_local_fetch_rejects_an_oversized_body(false).await;
+}
+
+async fn assert_local_fetch_rejects_an_oversized_body(declare_length: bool) {
+    use tokio::io::AsyncWriteExt;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let target = Url::parse(&format!("http://{address}/")).unwrap();
+    let (_, result) = tokio::join!(
+        async {
+            let (mut stream, _) = accept_request(&listener).await;
+            let length = MAX_BODY_SIZE + 1;
+            let mut response = String::from("HTTP/1.1 200 OK\r\nConnection: close\r\n");
+            if declare_length {
+                response.push_str(&format!("Content-Length: {length}\r\n"));
+            }
+            response.push_str("\r\n");
+            stream.write_all(response.as_bytes()).await.unwrap();
+            if !declare_length {
+                stream
+                    .write_all(&vec![b'x'; length as usize])
+                    .await
+                    .unwrap();
+            }
+        },
+        fetch_local(
+            target,
+            vec![address],
+            deadline(),
+            ScanPurpose::OneShot,
+            async |_| unreachable!("the reply has no redirect"),
+        )
+    );
+    assert!(matches!(
+        result,
+        Err(Error::Fetch(message)) if message.contains("response body exceeded")
+    ));
+}
+
+#[tokio::test]
 async fn a_redirect_off_the_machine_is_not_followed() {
     // Bug: A local site's redirect can send a request to a public host.
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -81,7 +143,7 @@ async fn a_redirect_off_the_machine_is_not_followed() {
         .await
     });
     let shared_lookups = Rc::new(Cell::new(0));
-    let previous = crate::dns_cache::TEST_LOOKUP.replace(Some(Box::new({
+    let previous = crate::dns_resolver::TEST_LOOKUP.replace(Some(Box::new({
         let shared_lookups = shared_lookups.clone();
         move |host, port| {
             assert_eq!(host, "example.com");
@@ -96,7 +158,7 @@ async fn a_redirect_off_the_machine_is_not_followed() {
         .unwrap();
     assert_eq!(shared_lookups.get(), 1);
     use reqwest::dns::Resolve;
-    crate::dns_cache::CachedDnsResolver::for_policy(UrlPolicy::ScanTarget)
+    crate::dns_resolver::policy_resolver(UrlPolicy::ScanTarget)
         .resolve("example.com".parse().unwrap())
         .await
         .map(|mut addresses| assert!(addresses.next().is_some()))
@@ -116,7 +178,7 @@ async fn a_redirect_off_the_machine_is_not_followed() {
         },
     )
     .await;
-    crate::dns_cache::TEST_LOOKUP.replace(None);
+    crate::dns_resolver::TEST_LOOKUP.replace(None);
     assert_eq!(server.await.unwrap(), "GET /initial HTTP/1.1\r\n");
     assert!(matches!(result, Err(Error::Refused(message)) if message == OFF_MACHINE));
     assert_eq!(resolved.get(), 0);

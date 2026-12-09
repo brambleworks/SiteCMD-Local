@@ -38,7 +38,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd --help",
     args: ["--help"],
-    sha256: "bb9f1ed6fa9f7c85162acc84fa1277998b693e53cb30f8ed7b4453a448a854aa",
+    sha256: "d4fefdd8d512a16cefa5b6fc822ad2d38b377a337a5cc4d20c0f0b47f96f6c93",
   },
   {
     label: "sitecmd init --help",
@@ -58,12 +58,12 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd autofix --help",
     args: ["autofix", "--help"],
-    sha256: "69168fe31a82000a2a241648d9a86dc1670bd4474c7c3a0d1369971f235ce13d",
+    sha256: "f98e8c98bfae5c65571a526e09d3a797d11308bb48ecc2ecd59cefec29e942b8",
   },
   {
     label: "sitecmd scan --help",
     args: ["scan", "--help"],
-    sha256: "7593472914d8fc0d65aa621644f9ae637d8fcd39b0826981f6867b92692724c0",
+    sha256: "460041a68dc82226dc79e704bb584e3060fba1b4220708cb6adbe142e8661d38",
   },
   {
     label: "sitecmd fix --help",
@@ -78,22 +78,22 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd check --help",
     args: ["check", "--help"],
-    sha256: "80a351b106e9c127d5219c8b9a6a8c84889eb654c742aede0eb83713030d543d",
+    sha256: "e58b990886a5da0edd352bd6a2071af9f7a3d9bdc59f5a37633e566a12032a51",
   },
   {
     label: "sitecmd connected --help",
     args: ["connected", "--help"],
-    sha256: "140c077f6a5c75593d856f4a9be7d34258f2df5e7f94fcd20a94d63a50fdd6c2",
+    sha256: "ed1d0c4e25a00efd5473550396e85fff0540233f94e8a474b3e337d00f8b4680",
   },
   {
     label: "sitecmd deploy --help",
     args: ["deploy", "--help"],
-    sha256: "b56b3a3ea290d36f6fb8412a801bb996a34b15f735d5f430e5c8f33f72718dfa",
+    sha256: "2d7c18ac36e095655b0c37af94dd034845ab8f9ecb40f478f972799b4e4ea89d",
   },
   {
     label: "sitecmd gate --help",
     args: ["gate", "--help"],
-    sha256: "6ea79775c876f340b22f59a5266e67a5352c74eda9d612ca3361582a0394d9ae",
+    sha256: "081aa045c8acc29a8e8fcc1f185d326564733f9000903ad45d86d75eb5a4fb9d",
   },
 ];
 
@@ -159,7 +159,10 @@ function checkHelp() {
 
 function checkParserGuards() {
   const invalidCases = [
-    { args: ["scan", "--categories", "security,typo"], message: "Unknown category: typo" },
+    {
+      args: ["scan", "--categories", "security,typo"],
+      message: "--categories must be a comma-separated list of category keys.",
+    },
     { args: ["scan", "--type", "security"], message: "Unknown option: --type" },
     {
       args: ["scan", "--diff", "--categories", "security"],
@@ -176,6 +179,7 @@ function checkParserGuards() {
     { args: ["scan", "--cwv"], message: "Unknown option: --cwv" },
     { args: ["scan", "--no-browser"], message: "Unknown option: --no-browser" },
     { args: ["gate", "--db", "sitecmd.db"], message: "Unknown option: --db" },
+    { args: ["deploy", "--ref", "main"], message: "Unknown option: --ref" },
   ];
   for (const { args, message } of invalidCases) {
     const result = spawnSync(BINARY, args, { encoding: "utf8", timeout: 30_000 });

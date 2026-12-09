@@ -5,7 +5,7 @@ set -e
 SRC="apps/desktop/src-tauri/src"
 
 # A missing source tree must not look like a successful no-match.
-for dir in "$SRC/cli" "$SRC/core" "$SRC/db"; do
+for dir in "$SRC/cli" "$SRC/core"; do
   if [ ! -d "$dir" ]; then
     echo "forbid-adhoc-rust-patterns: scanned directory missing: $dir (moved? update this script)" >&2
     exit 2
@@ -48,10 +48,10 @@ while IFS= read -r f; do
   if [ -n "$offending" ]; then
     error_violations="${error_violations}${offending}\n"
   fi
-done < <(grep -rln --include='*.rs' "map_err(|e| e\.to_string())" "$SRC/cli" "$SRC/db" 2>/dev/null \
+done < <(grep -rln --include='*.rs' "map_err(|e| e\.to_string())" "$SRC/cli" 2>/dev/null \
   | grep -vE '(_tests\.rs|/tests\.rs|/test_helpers\.rs)$')
 if [ -n "$error_violations" ]; then
-  echo "Raw '.map_err(|e| e.to_string())' is forbidden in commands (use sanitize_error) and in the db layer (return DbError via ?):"
+  echo "Raw '.map_err(|e| e.to_string())' is forbidden in commands (use sanitize_error):"
   printf "%b" "$error_violations"
   exit 1
 fi

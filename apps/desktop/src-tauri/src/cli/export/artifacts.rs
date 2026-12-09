@@ -1,9 +1,10 @@
 use cap_fs_ext::DirExt;
-use cap_std::fs::{Dir, OpenOptions, Permissions};
+use cap_std::fs::{Dir, OpenOptions};
 use std::ffi::OsStr;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Component, Path};
 
+use crate::core::atomic_write::replace_file;
 use crate::core::safe_fs::open_project_dir;
 
 use crate::core::scan_types::ScanResult;
@@ -19,7 +20,7 @@ pub(in crate::cli) fn write_file(dir: &Path, name: &str, contents: &str) -> Resu
         options
     };
     open_project_dir(dir)
-        .and_then(|dir| replace_artifact(&dir, OsStr::new(name), contents, options, None))
+        .and_then(|dir| replace_file(&dir, OsStr::new(name), contents, options, None, |_| Ok(())))
         .map_err(|e| format!("failed to write {}: {}", path.display(), e))
 }
 
@@ -57,7 +58,7 @@ pub(in crate::cli) fn write_report_file(path: &Path, contents: impl AsRef<str>) 
         }
         options
     };
-    replace_artifact(&dir, name, contents, options, permissions)
+    replace_file(&dir, name, contents, options, permissions, |_| Ok(()))
 }
 
 fn open_relative_report_parent(parent: &Path) -> io::Result<Dir> {
@@ -99,30 +100,6 @@ fn open_relative_report_parent(parent: &Path) -> io::Result<Dir> {
         })?;
     }
     Ok(dir)
-}
-
-fn replace_artifact(
-    dir: &Dir,
-    name: &OsStr,
-    contents: impl AsRef<str>,
-    mut options: OpenOptions,
-    permissions: Option<Permissions>,
-) -> io::Result<()> {
-    let mut random = [0; 16];
-    getrandom::fill(&mut random)
-        .map_err(|_| io::Error::other("could not generate artifact name"))?;
-    let temp = format!(".sitecmd-{}.tmp", hex::encode(random));
-    options.write(true).create_new(true);
-    let mut file = dir.open_with(&temp, &options)?;
-    let written = file
-        .write_all(contents.as_ref().as_bytes())
-        .and_then(|()| permissions.map_or(Ok(()), |permissions| file.set_permissions(permissions)));
-    drop(file);
-    let result = written.and_then(|()| dir.rename(&temp, dir, name));
-    if result.is_err() {
-        let _ = dir.remove_file(&temp);
-    }
-    result
 }
 
 #[cfg(all(test, unix))]

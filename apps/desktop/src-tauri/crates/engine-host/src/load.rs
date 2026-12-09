@@ -195,19 +195,26 @@ impl Engine {
     }
 
     pub fn session(&self, interrupt: &Interrupt) -> Result<ModuleSession, EngineError> {
+        self.open_session(interrupt, None)
+    }
+
+    fn open_session(
+        &self,
+        interrupt: &Interrupt,
+        deadline: Option<Instant>,
+    ) -> Result<ModuleSession, EngineError> {
         let count = worker_count()?;
-        let guest = Guest::instantiate(&self.module, interrupt, None, self.version.clone())?;
+        let guest = Guest::instantiate(&self.module, interrupt, deadline, self.version.clone())?;
         Ok(ModuleSession::new(guest, self.module.clone(), count))
     }
 
-    pub fn session_with_cancellation(
+    /// Open a session whose guest and workers share an absolute deadline.
+    pub fn session_with_deadline(
         &self,
         interrupt: &Interrupt,
-        cancelled: impl Fn() -> bool + Send + 'static,
+        deadline: Instant,
     ) -> Result<ModuleSession, EngineError> {
-        let mut session = self.session(interrupt)?;
-        session.set_cancellation(cancelled);
-        Ok(session)
+        self.open_session(interrupt, Some(deadline))
     }
 
     pub fn local_site_evaluate(

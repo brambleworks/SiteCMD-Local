@@ -27,10 +27,10 @@ pub(super) const MAX_PROJECT_DEPTH: usize = 48;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListingError {
-    #[error("Could not resolve project root {path}: {source}")]
-    Root { path: PathBuf, source: io::Error },
-    #[error("Could not read {path}: {source}")]
-    Directory { path: PathBuf, source: io::Error },
+    #[error("Could not resolve the project root: {0}")]
+    Root(#[source] io::Error),
+    #[error("Could not read a project directory: {0}")]
+    Directory(#[source] io::Error),
     #[error("Directory entry error: {0}")]
     Entry(io::Error),
     #[error("Code Scan stopped because the project folder is nested deeper than {0} directories. Choose a smaller project root or exclude generated folders.")]
@@ -46,9 +46,12 @@ pub struct ProjectListing {
     dir: Dir,
     files: Vec<NativeFile>,
     listed_files: HashMap<RelPath, usize>,
+    unlisted_indices: Vec<usize>,
     omitted: HashMap<PathBuf, HashSet<OsString>>,
     native_aliases: HashMap<RelPath, PathBuf>,
     skipped_scopes: SkippedScopes,
+    #[cfg(test)]
+    traversal_limits: (usize, usize),
 }
 
 impl ProjectListing {
@@ -58,6 +61,10 @@ impl ProjectListing {
 
     pub(super) fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub(super) fn directory(&self) -> &Dir {
+        &self.dir
     }
 
     pub(super) fn observed_kind(&self, path: &Path) -> Option<AuditPathKind> {
@@ -156,11 +163,9 @@ impl ProjectListing {
     }
 
     pub(super) fn unlisted_files(&self) -> impl Iterator<Item = (usize, &NativeFile)> {
-        let listed: HashSet<_> = self.listed_files.values().copied().collect();
-        self.files
+        self.unlisted_indices
             .iter()
-            .enumerate()
-            .filter(move |(index, _)| !listed.contains(index))
+            .map(|&index| (index, &self.files[index]))
     }
 
     pub(super) fn read_file(&self, path: &RelPath, limit: u64) -> io::Result<Vec<u8>> {
@@ -231,15 +236,8 @@ pub(super) fn list_project_with_limits(
     max_files: usize,
     max_depth: usize,
 ) -> Result<ProjectListing, ListingError> {
-    let root_error = |source| ListingError::Root {
-        path: root.to_owned(),
-        source,
-    };
-    let canonical_root = fs::canonicalize(root).map_err(root_error)?;
-    let dir = open_project_dir(&canonical_root).map_err(|source| ListingError::Directory {
-        path: root.to_owned(),
-        source,
-    })?;
+    let canonical_root = fs::canonicalize(root).map_err(ListingError::Root)?;
+    let dir = open_project_dir(&canonical_root).map_err(ListingError::Directory)?;
     let scope = GitignoreChain::for_root(&dir);
     let mut walker = Walker {
         root: &canonical_root,
@@ -318,6 +316,7 @@ impl Walker<'_> {
         });
         let mut entries: Vec<ListingEntry> = Vec::with_capacity(self.entries.len());
         let mut listed_files = HashMap::new();
+        let mut unlisted = vec![true; self.files.len()];
         let mut listed_dirs = HashSet::new();
         let mut native_aliases = HashMap::new();
         for (path, pending) in self.entries {
@@ -346,6 +345,7 @@ impl Walker<'_> {
                 }
                 PendingEntry::File(index) => {
                     listed_files.insert(path.clone(), index);
+                    unlisted[index] = false;
                     let file = &self.files[index];
                     (EntryKind::File, file.size, file.ignored)
                 }
@@ -377,9 +377,16 @@ impl Walker<'_> {
             dir,
             files: self.files,
             listed_files,
+            unlisted_indices: unlisted
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, flag)| flag.then_some(index))
+                .collect(),
             omitted,
             native_aliases,
             skipped_scopes: self.skipped_scopes,
+            #[cfg(test)]
+            traversal_limits: (self.max_files, self.max_depth),
         }
     }
 
@@ -393,10 +400,7 @@ impl Walker<'_> {
         if depth > self.max_depth {
             return Err(ListingError::Depth(self.max_depth));
         }
-        let entries = dir.entries().map_err(|source| ListingError::Directory {
-            path: self.root.join(relative),
-            source,
-        })?;
+        let entries = dir.entries().map_err(ListingError::Directory)?;
         for entry in entries {
             let entry = entry.map_err(ListingError::Entry)?;
             if self.visited_entries >= self.max_files {
@@ -433,12 +437,7 @@ impl Walker<'_> {
                 let child = match child {
                     Ok(child) => child,
                     Err(_) if !dir.symlink_metadata(&name).is_ok_and(|m| m.is_dir()) => continue,
-                    Err(source) => {
-                        return Err(ListingError::Directory {
-                            path: self.root.join(&relative),
-                            source,
-                        })
-                    }
+                    Err(source) => return Err(ListingError::Directory(source)),
                 };
                 let child_scope = scope.enter(&relative, &child);
                 self.visit(&child, &relative, &child_scope, depth + 1)?;

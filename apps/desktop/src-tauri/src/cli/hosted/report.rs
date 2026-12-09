@@ -9,7 +9,9 @@ use url::Url;
 use super::{client, HostedError, HostedError::RequestFailed};
 use crate::cli::scan::{self, ScanArgs};
 use crate::connected_service::ConnectedServiceClient;
-use crate::core::scan_types::{severity_counts, Category, ScanType, Severity};
+use crate::core::scan_types::{
+    actionable, severity_counts, Category, ScanResult, ScanType, Severity,
+};
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,7 +148,7 @@ struct CategoryRow {
 }
 
 impl CategoryRow {
-    fn record(&mut self, issue: &Finding) {
+    fn record(&mut self, issue: &FindingView<'_>) {
         self.issues_total += 1;
         match issue.severity {
             Severity::Critical => self.issues_critical += 1,
@@ -157,27 +159,56 @@ impl CategoryRow {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct View<'a> {
-    url: &'a Url,
-    mode: &'static str,
-    scan_type: ScanType,
-    timestamp: &'a Timestamp,
-    categories: Vec<CategoryRow>,
-    issues: Vec<&'a Finding>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    diff: Option<Diff<'a>>,
+pub(in crate::cli) struct FindingView<'a> {
+    pub(in crate::cli) check_id: &'a str,
+    pub(in crate::cli) title: &'a str,
+    category: Option<Category>,
+    pub(in crate::cli) severity: Severity,
+    occurrences: u32,
+}
+
+impl<'a> From<&'a Finding> for FindingView<'a> {
+    fn from(finding: &'a Finding) -> Self {
+        Self {
+            check_id: finding.check_id.as_str(),
+            title: &finding.title,
+            category: finding.category,
+            severity: finding.severity,
+            occurrences: finding.occurrences,
+        }
+    }
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Diff<'a> {
+struct View<'a> {
+    url: &'a str,
+    mode: &'a str,
+    scan_type: ScanType,
+    timestamp: &'a str,
+    categories: Vec<CategoryRow>,
+    issues: Vec<FindingView<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    diff: Option<Diff<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<ErrorView>,
+}
+
+#[derive(Serialize)]
+struct ErrorView {
+    code: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::cli) struct Diff<'a> {
     #[serde(skip)]
     previous_counts: [usize; 4],
-    fixed: Vec<&'a Finding>,
-    introduced: Vec<&'a Finding>,
-    remaining: Vec<&'a Finding>,
+    pub(in crate::cli) fixed: Vec<FindingView<'a>>,
+    pub(in crate::cli) introduced: Vec<FindingView<'a>>,
+    pub(in crate::cli) remaining: Vec<FindingView<'a>>,
 }
 
 fn category_in_view(category: Option<Category>, args: &ScanArgs) -> bool {
@@ -186,42 +217,90 @@ fn category_in_view(category: Option<Category>, args: &ScanArgs) -> bool {
         .is_none_or(|categories| category.is_some_and(|key| categories.contains(&key)))
 }
 
-fn diff<'a>(
-    current: &'a Report,
-    previous: &'a Report,
-    show: impl Fn(&Finding) -> bool,
-) -> Diff<'a> {
-    let visible = |rows: &'a [Finding]| rows.iter().filter(|issue| show(issue)).collect::<Vec<_>>();
-    let previous_rows = visible(&previous.issues);
-    let current_rows = visible(&current.issues);
-    let old_ids: std::collections::HashSet<_> =
-        previous_rows.iter().map(|row| &row.check_id).collect();
-    let new_ids: std::collections::HashSet<_> =
-        current_rows.iter().map(|row| &row.check_id).collect();
+fn diff<'a>(current: &[FindingView<'a>], previous: Vec<FindingView<'a>>) -> Diff<'a> {
+    let old_ids: std::collections::HashSet<_> = previous.iter().map(|row| row.check_id).collect();
+    let new_ids: std::collections::HashSet<_> = current.iter().map(|row| row.check_id).collect();
     Diff {
-        previous_counts: severity_counts(previous_rows.iter().map(|issue| issue.severity)),
-        fixed: previous_rows
+        previous_counts: severity_counts(previous.iter().map(|issue| issue.severity)),
+        fixed: previous
             .into_iter()
-            .filter(|row| !new_ids.contains(&row.check_id))
+            .filter(|row| !new_ids.contains(row.check_id))
             .collect(),
-        introduced: current_rows
+        introduced: current
             .iter()
             .copied()
-            .filter(|row| !old_ids.contains(&row.check_id))
+            .filter(|row| !old_ids.contains(row.check_id))
             .collect(),
-        remaining: current_rows
-            .into_iter()
-            .filter(|row| old_ids.contains(&row.check_id))
+        remaining: current
+            .iter()
+            .copied()
+            .filter(|row| old_ids.contains(row.check_id))
             .collect(),
     }
 }
 
 fn view<'a>(current: &'a Report, previous: Option<&'a Report>, args: &ScanArgs) -> View<'a> {
-    let show = |issue: &Finding| category_in_view(issue.category, args);
-    let issues: Vec<_> = current.issues.iter().filter(|issue| show(issue)).collect();
+    let visible = |report: &'a Report| {
+        report
+            .issues
+            .iter()
+            .filter(|issue| category_in_view(issue.category, args))
+            .map(FindingView::from)
+            .collect()
+    };
+    scan_view(
+        current.url.as_str(),
+        "live",
+        ScanType::Health,
+        current.timestamp.as_str(),
+        visible(current),
+        previous.map(visible),
+    )
+}
+
+pub(in crate::cli) fn local_diff_json(
+    current: &ScanResult,
+    previous: Option<&ScanResult>,
+) -> Result<String, serde_json::Error> {
+    serde_json::to_string_pretty(&scan_view(
+        &current.url,
+        &current.mode,
+        current.scan_type,
+        &current.timestamp,
+        local_findings(current),
+        previous.map(local_findings),
+    ))
+}
+
+pub(in crate::cli) fn local_diff<'a>(
+    current: &'a ScanResult,
+    previous: &'a ScanResult,
+) -> Diff<'a> {
+    diff(&local_findings(current), local_findings(previous))
+}
+
+fn local_findings(scan: &ScanResult) -> Vec<FindingView<'_>> {
+    actionable(&scan.issues)
+        .map(|issue| FindingView {
+            check_id: &issue.check_id,
+            title: &issue.title,
+            category: issue.category,
+            severity: issue.severity,
+            occurrences: 1,
+        })
+        .collect()
+}
+
+fn scan_view<'a>(
+    url: &'a str,
+    mode: &'a str,
+    scan_type: ScanType,
+    timestamp: &'a str,
+    issues: Vec<FindingView<'a>>,
+    previous: Option<Vec<FindingView<'a>>>,
+) -> View<'a> {
     let categories = Category::ALL
         .into_iter()
-        .filter(|category| category_in_view(Some(*category), args))
         .filter_map(|category| {
             let mut row = category_row(category);
             for issue in issues
@@ -234,13 +313,14 @@ fn view<'a>(current: &'a Report, previous: Option<&'a Report>, args: &ScanArgs) 
         })
         .collect();
     View {
-        url: &current.url,
-        mode: "live",
-        scan_type: ScanType::Health,
-        timestamp: &current.timestamp,
+        url,
+        mode,
+        scan_type,
+        timestamp,
         categories,
+        diff: previous.map(|old| diff(&issues, old)),
         issues,
-        diff: previous.map(|old| diff(current, old, show)),
+        error: None,
     }
 }
 
@@ -278,7 +358,7 @@ fn print_text(view: &View<'_>) {
         if !diff.fixed.is_empty() {
             println!("Fixed ({}):", diff.fixed.len());
             for issue in &diff.fixed {
-                println!("  \u{2714} {} - {}", issue.check_id, clean(&issue.title));
+                println!("  \u{2714} {} - {}", issue.check_id, clean(issue.title));
             }
             println!();
         }
@@ -323,34 +403,37 @@ fn print_text(view: &View<'_>) {
     }
 }
 
-fn print_issues(issues: &[&Finding]) {
+fn print_issues(issues: &[FindingView<'_>]) {
     for issue in issues {
-        scan::print_issue(&issue.severity, &issue.check_id, &clean(&issue.title));
+        scan::print_issue(&issue.severity, issue.check_id, &clean(issue.title));
     }
 }
 
-pub(in crate::cli) fn clean(input: &str) -> String {
-    input.chars().filter(|ch| !ch.is_control()).collect()
-}
+pub(in crate::cli) use crate::terminal_text::clean;
 
 pub(super) fn finish(
     current: Report,
-    previous: Option<Report>,
+    previous: Result<Option<Report>, HostedError>,
     args: &ScanArgs,
     dir: Option<&Path>,
 ) -> Result<u8, HostedError> {
+    let (previous, error) = match previous {
+        Ok(previous) => (previous, None),
+        Err(error) => (None, Some(error)),
+    };
     let artifact = Artifact {
         hosted: current,
         previous,
     };
     let baseline = artifact.previous.as_ref().filter(|_| args.diff);
-    let view = view(&artifact.hosted, baseline, args);
+    let mut view = view(&artifact.hosted, baseline, args);
+    view.error = error.as_ref().map(|error| ErrorView { code: error.code() });
     let json = args
         .json
         .then(|| serde_json::to_string_pretty(&view))
         .transpose()
         .map_err(|_| RequestFailed)?;
-    if args.diff && baseline.is_none() {
+    if args.diff && baseline.is_none() && error.is_none() {
         eprintln!("{}", scan::NO_EARLIER_SCAN);
     }
     let exported =
@@ -363,7 +446,10 @@ pub(super) fn finish(
             scan::print_claude_snippet(dir);
         }
     }
-    Ok(exit_code(&view, args))
+    match error {
+        Some(error) => Err(HostedError::ReportPrinted(Box::new(error))),
+        None => Ok(exit_code(&view, args)),
+    }
 }
 
 fn exit_code(view: &View<'_>, args: &ScanArgs) -> u8 {
@@ -385,6 +471,16 @@ fn exit_code(view: &View<'_>, args: &ScanArgs) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_strips_bidirectional_format_characters_from_server_text() {
+        let text = concat!(
+            "left\u{061c}\u{200e}\u{200f} ",
+            "\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}שלום",
+            "\u{2066}\u{2067}\u{2068}\u{2069} right",
+        );
+        assert_eq!(clean(text), "left שלום right");
+    }
 
     #[test]
     fn category_filter_keeps_matching_rows_and_full_scan_keeps_unknown_rows() {

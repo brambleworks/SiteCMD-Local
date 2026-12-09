@@ -1,10 +1,18 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { VERSION_FILES } from "./lib/version-files.mjs";
+import {
+  readJobs,
+  runCommand,
+  scalar,
+  workflowFields,
+  workflowJobSteps,
+} from "./lib/guardrail-workflow-yaml.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT_DIR = ".github/scripts/release";
@@ -24,6 +32,128 @@ const hasPowerShell =
   spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", "exit 0"]).status === 0;
 
 describe("release workflow scripts", () => {
+  it("builds static musl Linux legs and smokes the artifacts on Alpine without glibc", () => {
+    const workflow = read(".github/workflows/release.yml");
+    const build = workflow.split("  build:\n")[1].split(/\n {2}[a-z][\w-]*:\n/)[0];
+    expect(build).toMatch(
+      /- os: ubuntu-22\.04\n\s+target: linux-x86_64\n\s+rust_target: x86_64-unknown-linux-musl\n/,
+    );
+    expect(build).toMatch(
+      /- os: ubuntu-22\.04-arm\n\s+target: linux-aarch64\n\s+rust_target: aarch64-unknown-linux-musl\n/,
+    );
+    expect(build).toContain("sudo apt-get install -y musl-tools");
+    expect(read(`${SCRIPT_DIR}/build-cli.sh`)).toContain('=musl-gcc"');
+    const toolchain = read("apps/desktop/src-tauri/rust-toolchain.toml");
+    expect(toolchain).toContain('"x86_64-unknown-linux-musl"');
+    expect(toolchain).toContain('"aarch64-unknown-linux-musl"');
+    const verify = workflow.split("  verify-release:\n")[1].split(/\n {2}[a-z][\w-]*:\n/)[0];
+    const smoke = verify
+      .split("- name: Smoke test the Linux CLI on Alpine\n")[1]
+      ?.split(/\n {6}- /)[0];
+    expect(smoke).toContain("if: startsWith(matrix.target, 'linux-')");
+    expect(smoke).toMatch(/alpine:3@sha256:[0-9a-f]{64}\b/);
+    expect(smoke).toContain("docker run");
+    expect(smoke).toContain("cli-check/sitecmd");
+    expect(smoke).toContain("sitecmd --version");
+    expect(smoke).toContain("sitecmd engine info");
+    expect(smoke).toContain("sitecmd audit");
+  });
+
+  it.each([
+    ["invalid JSON", false],
+    ["{}", false],
+    ['{"issues":[]}', true],
+  ])("rejects a malformed Alpine audit report (%s)", (report, passes) => {
+    const workflow = workflowFields(read(".github/workflows/release.yml"));
+    const step = workflowJobSteps(readJobs(workflow))
+      .get("verify-release")
+      .find((entry) => scalar(entry.get("name")) === "Smoke test the Linux CLI on Alpine");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "sitecmd-alpine-report-"));
+    try {
+      fs.writeFileSync(path.join(root, "docker"), '#!/bin/sh\nprintf "%s\\n" "$AUDIT_REPORT"\n', {
+        mode: 0o700,
+      });
+      const result = spawnSync("bash", ["-eo", "pipefail", "-c", runCommand(step)], {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${root}${path.delimiter}${process.env.PATH}`,
+          AUDIT_REPORT: report,
+        },
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status === 0, result.stderr).toBe(passes);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["SHA256SUMS", 1],
+    ["SHA256SUMS.minisig", 1],
+    ["none", 0],
+  ])("rejects existing GitHub checksum assets with different bytes (%s)", (different, status) => {
+    const workflow = workflowFields(read(".github/workflows/release.yml"));
+    const step = workflowJobSteps(readJobs(workflow))
+      .get("publish-release")
+      .find(
+        (entry) =>
+          scalar(entry.get("name")) === "Publish the GitHub Release with notes and checksums",
+      );
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "sitecmd-github-release-"));
+    try {
+      for (const dir of ["payload", "publication", "remote"]) fs.mkdirSync(path.join(root, dir));
+      for (const asset of ["SHA256SUMS", "SHA256SUMS.minisig"]) {
+        const bytes = "verified " + asset;
+        fs.writeFileSync(path.join(root, "payload", asset), bytes);
+        fs.writeFileSync(
+          path.join(root, "remote", asset),
+          asset === different ? "different" : bytes,
+        );
+      }
+      fs.writeFileSync(
+        path.join(root, "gh"),
+        `#!/bin/bash
+set -euo pipefail
+case "$1 $2" in
+  'release view') printf '%s\\n' '{"isDraft":false,"assets":[{"name":"SHA256SUMS"},{"name":"SHA256SUMS.minisig"}]}' ;;
+  'release download')
+    test "$3" = "$TAG_NAME"
+    test "$4 $5 $6 $8" = "--repo $GITHUB_REPOSITORY --pattern --output"
+    printf '%s\\n' "$7" >> downloads
+    cp "remote/$7" "$9"
+    ;;
+  *) exit 2 ;;
+esac
+`,
+        { mode: 0o700 },
+      );
+      const result = spawnSync("bash", ["-c", runCommand(step)], {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${root}${path.delimiter}${process.env.PATH}`,
+          TAG_NAME: "v2.2.1",
+          VERSION: "2.2.1",
+          GITHUB_REPOSITORY: "fixture/repo",
+        },
+      });
+
+      expect(result.status, result.stdout + result.stderr).toBe(status);
+      if (status)
+        expect(result.stdout + result.stderr).toContain(
+          different + " already exists with different bytes",
+        );
+      const assets =
+        different === "SHA256SUMS" ? "SHA256SUMS\n" : "SHA256SUMS\nSHA256SUMS.minisig\n";
+      expect(fs.readFileSync(path.join(root, "downloads"), "utf8")).toBe(assets);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps platform signing credentials off the runner that executes the CLI", () => {
     const workflow = read(".github/workflows/release.yml");
     const build = workflow.split("  build:\n")[1].split(/\n {2}[a-z][\w-]*:\n/)[0];
@@ -214,9 +344,6 @@ describe("release workflow scripts", () => {
       expect(stage).toContain(target);
       expect(publish).toContain(target);
     }
-    expect(build).toMatch(
-      /- os: ubuntu-22\.04-arm\n\s+target: linux-aarch64\n\s+rust_target: aarch64-unknown-linux-gnu\n/,
-    );
     expect(verify).toMatch(/- os: ubuntu-22\.04-arm\n\s+target: linux-aarch64\n/);
     expect(stage).toContain('test "$count" -eq 4');
     expect(read(`${SCRIPT_DIR}/publish-npm-packages.sh`)).toContain(

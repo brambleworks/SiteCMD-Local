@@ -24,13 +24,12 @@ function countInlineDurationsExcludingTests(source) {
 }
 
 // Override an intentional panic with `// allow-expect:` and a reason.
-const EXPECT_BUDGETS = new Map([["apps/desktop/src-tauri/src/db/test_helpers.rs", 4]]);
+const EXPECT_BUDGETS = new Map();
 
 // Inline durations require an `allow-inline-duration` reason on the call or
 // immediately preceding non-empty line.
 const INLINE_DURATION_BUDGETS = new Map([
   ["apps/desktop/src-tauri/src/core/git.rs", 4],
-  ["apps/desktop/src-tauri/src/dns_cache.rs", 2],
   ["apps/desktop/src-tauri/src/cli/watch.rs", 1],
 ]);
 

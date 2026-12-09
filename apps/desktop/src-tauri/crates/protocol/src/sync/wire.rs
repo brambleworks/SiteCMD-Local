@@ -102,16 +102,15 @@ pub use crate::manifest::ManifestDigest;
 wire_value!(Identifier, |v: &str| fact(v, 128));
 wire_value!(CheckId, check_id);
 wire_value!(AuthorityId, |v: &str| fact(v, 256));
+wire_value!(DeploymentId, |v: &str| fact(v, 128) && !v.contains('@'));
+wire_value!(OrderingAuthorityId, ordering_authority_id);
 wire_value!(Digest, |v: &str| hex(v, 64, 64));
 wire_value!(CommitSha, |v: &str| hex(v, 7, 64));
 wire_value!(HeadSha, |v: &str| hex(v, 40, 40));
 wire_value!(RoutePath, canonical_route);
 wire_value!(FindingIdentity, finding_identity);
 wire_value!(RepositorySlug, repository_slug);
-wire_value!(RepositoryId, |v: &str| !v.is_empty()
-    && v.len() <= 20
-    && v.bytes().all(|b| b.is_ascii_digit()));
-wire_value!(GitRef, git_ref);
+wire_value!(RepositoryId, repository_id);
 wire_value!(WorkflowRef, workflow_ref);
 wire_value!(Timestamp, timestamp);
 wire_value!(SitecmdBranch, |v: &str| v
@@ -149,7 +148,10 @@ wire_value!(SeverityThreshold, |v: &str| matches!(
     v,
     "critical" | "high" | "medium" | "low"
 ));
-wire_value!(DeploymentTarget, |v: &str| fact(v, 128));
+wire_value!(DeploymentTarget, |v: &str| matches!(
+    v,
+    "production" | "preview" | "staging" | "development"
+));
 wire_value!(DeviceCode, secret, |v: &str| token(v, 256, b"_-"));
 
 #[cfg(test)]

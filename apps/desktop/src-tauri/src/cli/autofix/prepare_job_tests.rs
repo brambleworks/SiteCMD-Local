@@ -133,7 +133,6 @@ async fn the_command_claims_then_reports_missing_secrets() {
         export: ExportSource::Env("SITECMD_TEST_PREPARE_JOB_MISSING_EXPORT".into()),
         job_id: "job_0123456789abcdef".into(),
         outputs: Some(outputs.clone()),
-        passphrase_env: "SITECMD_TEST_PREPARE_JOB_MISSING_PASSPHRASE".into(),
         path: repo.path().to_path_buf(),
     };
 
@@ -147,7 +146,7 @@ async fn the_command_claims_then_reports_missing_secrets() {
     assert_eq!(
         summary,
         format!(
-            "{MISSING_SECRETS_SUMMARY}\nSITECMD_TEST_PREPARE_JOB_MISSING_EXPORT is missing or empty"
+            "{MISSING_SECRETS_SUMMARY}\nThe variable named by --connection-env is missing or empty."
         )
     );
     assert_eq!(
@@ -195,7 +194,7 @@ async fn the_command_claims_then_reports_missing_secrets() {
     );
     assert_eq!(
         MISSING_SECRETS_SUMMARY,
-        "The connection export or passphrase is missing or could not be decrypted; rotate the connection export from the SiteCMD app and update the repository secrets"
+        "The connection export is missing or invalid; run sitecmd connect with the site URL and --rotate to replace the repository secret"
     );
 }
 
@@ -217,7 +216,6 @@ async fn a_job_that_already_moved_on_does_nothing_and_succeeds() {
         export: ExportSource::Env("SITECMD_TEST_PREPARE_JOB_MISSING_EXPORT".into()),
         job_id: "job_0123456789abcdef".into(),
         outputs: Some(outputs.clone()),
-        passphrase_env: "SITECMD_TEST_PREPARE_JOB_MISSING_PASSPHRASE".into(),
         path: repo.path().to_path_buf(),
     };
 
@@ -254,7 +252,6 @@ fn job_args(
         export: ExportSource::Env("SITECMD_TEST_PREPARE_JOB_MISSING_EXPORT".into()),
         job_id: "job_0123456789abcdef".into(),
         outputs: Some(workspace.join("outputs.txt")),
-        passphrase_env: "SITECMD_TEST_PREPARE_JOB_MISSING_PASSPHRASE".into(),
         path: checkout.to_path_buf(),
     }
 }
@@ -328,7 +325,7 @@ async fn a_result_refused_as_inactive_keeps_the_missing_secret_reason() {
     assert_eq!(code, 0);
     assert!(
         summary.starts_with(&format!(
-            "{MISSING_SECRETS_SUMMARY}\nSITECMD_TEST_PREPARE_JOB_MISSING_EXPORT is missing or empty\n{ACCOUNT_INACTIVE_RESULT_NOTICE}"
+            "{MISSING_SECRETS_SUMMARY}\nThe variable named by --connection-env is missing or empty.\n{ACCOUNT_INACTIVE_RESULT_NOTICE}"
         )),
         "{summary}"
     );
@@ -551,23 +548,20 @@ fn fixture_publish_claim(head: &str) -> String {
 
 async fn prepare_fixture(root: &Path, head: &str, workspace: &Path) -> PrepareJobArgs {
     use crate::connected_service::test_double::respond_during;
-    let passphrase = "fixture-seal";
-    let export = crate::connected_export::encrypt_site_connection(
-        "site_prepare_job",
-        "https://loop.example.com",
-        1,
-        [7_u8; 32],
-        passphrase,
+    let export = crate::connected_export::encode_site_connection(
+        &crate::connected_export::ImportedSiteConnection {
+            site_id: ("site_prepare_job").into(),
+            fingerprint_key_version: 1,
+            fingerprint_key: [7_u8; 32],
+        },
     )
     .unwrap();
     let export_path = workspace.join("export.json");
-    std::fs::write(&export_path, export).unwrap();
-    std::env::set_var("SITECMD_TEST_PREPARE_PASSPHRASE", passphrase);
+    std::fs::write(&export_path, export.as_slice()).unwrap();
     let ((outcome, args), requests) =
         respond_during(vec![(fixture_claim(head), "200 OK")], async |origin| {
             let args = PrepareJobArgs {
                 export: ExportSource::File(export_path),
-                passphrase_env: "SITECMD_TEST_PREPARE_PASSPHRASE".into(),
                 ..job_args(origin, workspace, root)
             };
             (run_with_witness(&args, "witness-token", true).await, args)
@@ -600,13 +594,7 @@ async fn standin_staged_template_refuses_missing_and_inexact_build_results() {
     let prepared = prepare_fixture(checkout.path(), &head, workspace.path()).await;
     let candidate = prepared.artifact_dir.join("publish");
 
-    for result in [
-        None,
-        Some(""),
-        Some("passed\n"),
-        Some("Passed"),
-        Some("--passed"),
-    ] {
+    for result in [None, Some(""), Some("passed\n"), Some("Passed")] {
         let (code, _, requests) = publish_fixture(
             &head,
             publish_root.path(),

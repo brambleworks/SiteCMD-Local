@@ -1,5 +1,6 @@
 //! Project configuration, scan artifacts, and connected-service commands.
 
+pub mod arguments;
 pub mod audit;
 #[cfg(unix)]
 pub mod audit_interrupt;
@@ -41,6 +42,28 @@ use crate::connected_service::{
 };
 
 pub use audit_suppressions::CodeScanConfig;
+
+/// Exit quietly on a broken standard stream while socket writes return errors.
+#[cfg(unix)]
+pub fn exit_on_broken_standard_stream() {
+    let broken_pipe = std::io::Error::from_raw_os_error(libc::EPIPE).to_string();
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if info
+            .payload()
+            .downcast_ref::<String>()
+            .and_then(|message| {
+                message
+                    .strip_prefix("failed printing to stdout: ")
+                    .or_else(|| message.strip_prefix("failed printing to stderr: "))
+            })
+            .is_some_and(|error| error == broken_pipe)
+        {
+            std::process::exit(1);
+        }
+        previous(info);
+    }));
+}
 
 /// Why a command that reaches Connect stopped before its answer.
 #[derive(Debug, PartialEq, Eq)]
@@ -279,13 +302,6 @@ pub fn write_config(sitecmd_dir: &Path, config: &CliConfig) -> Result<(), String
     let contents = serde_json::to_string_pretty(config)
         .map_err(|e| format!("failed to serialize config: {}", e))?;
     export::write_file(sitecmd_dir, "config.json", &contents)
-}
-
-pub fn default_desktop_db_path() -> Option<PathBuf> {
-    if let Some(env_path) = std::env::var_os("SITECMD_DB_PATH") {
-        return Some(PathBuf::from(env_path));
-    }
-    crate::app_identity::default_app_db_path()
 }
 
 #[cfg(test)]

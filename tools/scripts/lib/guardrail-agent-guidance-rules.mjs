@@ -13,7 +13,6 @@ const AGENT_GUIDANCE_SURFACES = [
   "apps/desktop/src-tauri/src",
   "apps/desktop/src-tauri/src/cli",
   "apps/desktop/src-tauri/src/core",
-  "apps/desktop/src-tauri/src/db",
 ];
 const MAX_PROSE_LINE_LENGTH = 160;
 

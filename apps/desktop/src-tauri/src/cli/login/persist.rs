@@ -124,7 +124,7 @@ async fn complete_login(
             Ok(location) => {
                 let _ = retire_earlier(origin, &replacement, previous, stderr).await;
                 if cleanup_succeeded {
-                    if let Err(reason) = store.delete() {
+                    if let Err(reason) = store.remove_stored_location(&location, &replacement) {
                         let _ = writeln!(stderr, "{reason}");
                     }
                 } else {

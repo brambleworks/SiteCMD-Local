@@ -232,6 +232,22 @@ fn a_clean_checkout_with_a_submodule_stays_clean() {
 }
 
 #[test]
+fn untracked_source_is_dirty_when_status_hides_untracked() {
+    let repo = make_repo("hidden-untracked");
+    let path = repo.to_string_lossy();
+    assert!(run_git(
+        &repo,
+        &["config", "--local", "status.showUntrackedFiles", "no"]
+    )
+    .is_some());
+    let capture = || super::super::code_provenance::CodeCheckoutProvenance::capture(&path);
+    assert_eq!(capture().tree_clean, Some(true));
+
+    fs::write(repo.join("untracked.js"), "export const fixture = true;\n").unwrap();
+    assert_eq!(capture().tree_clean, Some(false));
+}
+
+#[test]
 fn checkout_provenance_names_a_merge_head() {
     let path = make_repo("merge-head");
     let run = |args: &[&str]| {

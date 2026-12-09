@@ -1,4 +1,4 @@
-use crate::core::database_snapshot::{relative_database_path, DrizzleMigrations};
+use crate::core::database_snapshot::DrizzleMigrations;
 use crate::core::database_targets::{
     collect_local_targets, summarize_remote_local_dev_database_targets, Target,
 };
@@ -112,21 +112,23 @@ impl Databases {
 
     pub(super) fn offer_locations(&self, listing: &ProjectListing, files: &mut FileOffers<'_>) {
         for database in &self.offers {
-            let Some(Target::Sqlite(path)) = self.offered.targets.get(&database.id) else {
+            let Some(Target::Sqlite {
+                relative_path,
+                size,
+            }) = self.offered.targets.get(&database.id)
+            else {
                 continue;
             };
-            let display = relative_database_path(listing.root(), path);
+            let display = relative_path.to_string_lossy().replace('\\', "/");
             if RelPath::parse(&display).is_ok_and(|path| listing.wire().is_file(&path)) {
                 continue;
             }
-            if let Ok(metadata) = path.metadata() {
-                files.add(
-                    &display,
-                    AuditFileKind::DatabaseLocation {},
-                    metadata.len(),
-                    NativeOffer::DatabaseLocation(path.clone()),
-                );
-            }
+            files.add(
+                &display,
+                AuditFileKind::DatabaseLocation {},
+                *size,
+                NativeOffer::DatabaseLocation(listing.root().join(relative_path)),
+            );
         }
     }
 }

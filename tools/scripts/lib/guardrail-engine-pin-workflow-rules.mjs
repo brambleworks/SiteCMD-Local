@@ -1,6 +1,6 @@
 import { conditionOf } from "./ci-step-pins.mjs";
 import { unconditionalWorkflowStep } from "./guardrail-text-utils.mjs";
-import { RUNNER_IMAGES } from "./guardrail-workflow-pins.mjs";
+import { isPinnedWorkflowImage, RUNNER_IMAGES } from "./guardrail-workflow-pins.mjs";
 import {
   children,
   readJobs,
@@ -16,6 +16,23 @@ const linuxReleaseRunners = {
   "linux-x86_64": "ubuntu-22.04",
   "linux-aarch64": "ubuntu-22.04-arm",
 };
+
+const linuxReleaseTargets = {
+  "linux-x86_64": "x86_64-unknown-linux-musl",
+  "linux-aarch64": "aarch64-unknown-linux-musl",
+};
+
+const linuxPinTargets = new Map(
+  Object.entries(linuxReleaseRunners).map(([platform, runner]) => [
+    runner,
+    linuxReleaseTargets[platform],
+  ]),
+);
+const pinBuildCommand = 'cargo build --release --locked --manifest-path crates/cli/Cargo.toml "$@"';
+
+function enginePinCachePrefix(runner) {
+  return `engine-pin-${runner}${linuxPinTargets.has(runner) ? "-musl" : ""}`;
+}
 
 const runners = {
   "engine-pin-macos": RUNNER_IMAGES.macos,
@@ -120,7 +137,8 @@ export function publicEnginePinWorkflowFailures(fields, events, jobs, steps) {
     !targetRunners.every((runner) =>
       rows.some(
         (row) =>
-          scalar(row.get("os")) === runner && scalar(row.get("prefix")) === `engine-pin-${runner}`,
+          scalar(row.get("os")) === runner &&
+          scalar(row.get("prefix")) === enginePinCachePrefix(runner),
       ),
     ) ||
     scalar(cache.get("prefix-key")) !== "${{ matrix.prefix }}" ||
@@ -134,9 +152,7 @@ export function publicEnginePinWorkflowFailures(fields, events, jobs, steps) {
     .filter((step) => !step.has("if") && !step.has("continue-on-error"))
     .flatMap((step) => (runCommand(step) ?? "").split("\n"));
   const fetch = commands.indexOf("node tools/scripts/fetch-engine.mjs");
-  const build = commands.indexOf(
-    "cargo build --release --locked --manifest-path crates/cli/Cargo.toml",
-  );
+  const build = commands.indexOf(pinBuildCommand);
   const verify = commands.indexOf('node tools/scripts/verify-engine-pin.mjs "$binary"');
   if (job.has("continue-on-error") || fetch === -1 || build <= fetch || verify <= build) {
     failures.push(
@@ -144,6 +160,30 @@ export function publicEnginePinWorkflowFailures(fields, events, jobs, steps) {
     );
   }
   return failures;
+}
+
+function linuxPinTargetFailures(workflow, jobName, jobs) {
+  const job = jobs.get(jobName);
+  const rows = includeRowsForRunner(job);
+  const steps = workflowJobSteps(jobs).get(jobName) ?? [];
+  const targetFromMatrix =
+    scalar(children(job?.get("env")).get("RUST_TARGET")) === "${{ matrix.rust_target }}";
+  const buildsTarget =
+    targetFromMatrix &&
+    steps.some((step) => {
+      const commands = runCommand(step)?.split("\n") ?? [];
+      return (
+        commands.includes('set -- --target "$RUST_TARGET"') && commands.includes(pinBuildCommand)
+      );
+    });
+  return [...linuxPinTargets].flatMap(([runner, target]) =>
+    buildsTarget &&
+    rows.some(
+      (row) => scalar(row.get("os")) === runner && scalar(row.get("rust_target")) === target,
+    )
+      ? []
+      : [`${workflow} job ${jobName} must build ${target} on ${runner}.`],
+  );
 }
 
 export function releaseRunnerBaselineFailures(read, { releaseWorkflow = true } = {}) {
@@ -157,19 +197,77 @@ export function releaseRunnerBaselineFailures(read, { releaseWorkflow = true } =
       if (matches.length !== 1 || scalar(matches[0].get("os")) !== runner) {
         failures.push(`release.yml job ${id} target ${target} must run on ${runner}.`);
       }
+      const rustTarget = linuxReleaseTargets[target];
+      if (id === "build" && scalar(matches[0]?.get("rust_target")) !== rustTarget) {
+        failures.push(`release.yml job build target ${target} must build ${rustTarget}.`);
+      }
+    }
+  }
+  if (releaseWorkflow) {
+    const smoke = (workflowJobSteps(release).get("verify-release") ?? []).find(
+      (step) => scalar(step.get("name")) === "Smoke test the Linux CLI on Alpine",
+    );
+    const image = scalar(children(smoke?.get("env")).get("ALPINE_IMAGE"));
+    const command = smoke ? (runCommand(smoke) ?? "") : "";
+    if (
+      !isPinnedWorkflowImage(image) ||
+      !image.startsWith("alpine:") ||
+      !command.includes('"$ALPINE_IMAGE"')
+    ) {
+      failures.push("release.yml must pin the Alpine Linux smoke image by tag and sha256 digest.");
+    }
+    if (!/^docker run .*--network none(?:\s|$)/m.test(command)) {
+      failures.push("release.yml must run the Alpine Linux smoke container with --network none.");
     }
   }
 
-  const armSmoke = workflowJobs("ci.yml").get("cli-linux-arm64");
+  const ciJobs = workflowJobs("ci.yml");
+  const armSmoke = ciJobs.get("cli-linux-arm64");
   const armRunner = linuxReleaseRunners["linux-aarch64"];
   if (scalar(armSmoke?.get("runs-on")) !== armRunner) {
     failures.push(`ci.yml job cli-linux-arm64 must run on ${armRunner}.`);
   }
+  const ciSteps = workflowJobSteps(ciJobs);
+  for (const [job, target] of [
+    ["cli-build-smoke", linuxReleaseTargets["linux-x86_64"]],
+    ["cli-linux-arm64", linuxReleaseTargets["linux-aarch64"]],
+  ]) {
+    const steps = ciSteps.get(job) ?? [];
+    const commands = steps.flatMap((step) => runCommand(step)?.split("\n") ?? []);
+    if (
+      !commands.includes(
+        `cargo build --locked --manifest-path crates/cli/Cargo.toml --target ${target}`,
+      )
+    ) {
+      failures.push(`ci.yml job ${job} must build ${target}.`);
+    }
+    if (job === "cli-build-smoke") {
+      const binary = `apps/desktop/src-tauri/target/${target}/debug/sitecmd_cli`;
+      if (
+        !steps.some(
+          (step) =>
+            unconditionalWorkflowStep(step) &&
+            runCommand(step) === "node tools/scripts/cli-smoke.mjs --standin" &&
+            scalar(children(step.get("env")).get("SITECMD_CLI_BINARY")) === binary,
+        )
+      ) {
+        failures.push(
+          `ci.yml job ${job} must set SITECMD_CLI_BINARY to the ${target} binary on the smoke step.`,
+        );
+      }
+    } else if (!commands.includes(`target/${target}/debug/sitecmd_cli --version`)) {
+      failures.push(`ci.yml job ${job} must run the ${target} binary with --version.`);
+    }
+  }
 
+  failures.push(
+    ...linuxPinTargetFailures("module-pin.yml", "verify-pin", workflowJobs("module-pin.yml")),
+  );
   const cacheJobs = workflowJobs("cache.yml");
+  failures.push(...linuxPinTargetFailures("cache.yml", "warm-engine-pin", cacheJobs));
   const rows = includeRowsForRunner(cacheJobs.get("warm-engine-pin"));
   for (const runner of Object.values(runners)) {
-    const prefix = `engine-pin-${runner}`;
+    const prefix = enginePinCachePrefix(runner);
     const matches = rows.filter(
       (row) => scalar(row.get("os")) === runner || scalar(row.get("prefix")) === prefix,
     );

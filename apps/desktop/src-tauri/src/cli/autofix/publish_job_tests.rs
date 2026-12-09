@@ -114,7 +114,6 @@ fn args(origin: String, artifact_dir: &std::path::Path, root: &std::path::Path) 
         job_id: "job_0123456789abcdef".into(),
         path: root.to_path_buf(),
         export: ExportSource::Env("SITECMD_TEST_PUBLISH_EXPORT_MISSING".into()),
-        passphrase_env: "SITECMD_TEST_PUBLISH_PASSPHRASE_MISSING".into(),
     }
 }
 
@@ -831,30 +830,23 @@ async fn missing_export_rejects_the_brief_without_requesting_an_issue_token() {
     );
     assert!(requests[1].contains(r#""outcome_code":"brief_rejected""#));
     assert!(!requests[1].contains(r#""summary""#));
-    assert!(summary.contains("SITECMD_CONNECTION_EXPORT"), "{summary}");
-    assert!(
-        summary.contains("SITECMD_CONNECTION_PASSPHRASE"),
-        "{summary}"
-    );
+    assert!(summary.contains("SITECMD_CONNECTION"), "{summary}");
     assert!(summary.contains("publish workflow"), "{summary}");
 }
 
 #[tokio::test]
 async fn standin_an_issue_token_refused_as_inactive_opens_no_issue_and_exits_zero() {
     let (repo_dir, workspace, artifact_dir, claim) = brief_publish_fixture();
-    let passphrase = "fixture passphrase";
-    let connection = crate::connected_export::encrypt_site_connection(
-        "site_publish_job",
-        "https://loop.example.com",
-        1,
-        [7_u8; 32],
-        passphrase,
+    let connection = crate::connected_export::encode_site_connection(
+        &crate::connected_export::ImportedSiteConnection {
+            site_id: ("site_publish_job").into(),
+            fingerprint_key_version: 1,
+            fingerprint_key: [7_u8; 32],
+        },
     )
     .unwrap();
     let connection_path = workspace.path().join("connection.json");
-    std::fs::write(&connection_path, connection).unwrap();
-    let passphrase_env = "SITECMD_TEST_PUBLISH_BRIEF_PASSPHRASE";
-    std::env::set_var(passphrase_env, passphrase);
+    std::fs::write(&connection_path, connection.as_slice()).unwrap();
     let (result, requests) = tokio::time::timeout(
         std::time::Duration::from_secs(30),
         respond_during(
@@ -865,7 +857,6 @@ async fn standin_an_issue_token_refused_as_inactive_opens_no_issue_and_exits_zer
             async |origin| {
                 let mut args = args(origin, &artifact_dir, repo_dir.path());
                 args.export = ExportSource::File(connection_path);
-                args.passphrase_env = passphrase_env.into();
                 run_with_witness(&args, "witness-token", true).await
             },
         ),

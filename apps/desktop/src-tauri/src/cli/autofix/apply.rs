@@ -36,7 +36,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<ApplyArgs,
             }
             "--dry-run" => parsed.dry_run = true,
             "--path" => parsed.path = PathBuf::from(super::next_value(&mut args, "--path")?),
-            other => return Err(format!("Unknown option: {other}")),
+            token => return Err(crate::cli::arguments::unexpected_argument(token)),
         }
     }
     Ok(parsed)
@@ -119,8 +119,7 @@ pub(super) fn write_patches(
 }
 
 pub fn run(args: &ApplyArgs) -> Result<(u8, String), String> {
-    let root = std::fs::canonicalize(&args.path)
-        .map_err(|error| format!("cannot resolve {}: {error}", args.path.display()))?;
+    let root = super::resolve_checkout(&args.path)?;
     let catalog = template_plan::catalog()?;
     let selected: Vec<_> = if args.only.is_empty() {
         catalog.iter().collect()
@@ -131,7 +130,7 @@ pub fn run(args: &ApplyArgs) -> Result<(u8, String), String> {
                 catalog
                     .iter()
                     .find(|fixer| &fixer.check_id == id)
-                    .ok_or_else(|| format!("no template fixer exists for {id}"))
+                    .ok_or("--only must name a check with a template fixer.")
             })
             .collect::<Result<_, _>>()?
     };
@@ -204,6 +203,58 @@ mod tests {
             base_sha256: Patch::hash_base(before.as_bytes()),
             content: "module replacement".into(),
         }
+    }
+
+    #[test]
+    fn autofix_replaces_the_file_atomically() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("vercel.json");
+        let link = root.path().join("previous.json");
+        std::fs::write(&path, "original").unwrap();
+        std::fs::hard_link(&path, &link).unwrap();
+        let project = list_project(root.path()).unwrap();
+
+        write_patches(
+            project.wire(),
+            root.path(),
+            vec![patch("vercel.json", "original")],
+            |_| true,
+        )
+        .unwrap();
+
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "module replacement");
+        assert_eq!(std::fs::read_to_string(link).unwrap(), "original");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn autofix_preserves_the_file_mode() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("vercel.json");
+        std::fs::write(&path, "original").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o751)).unwrap();
+        let original = std::fs::File::open(&path).unwrap();
+        let project = list_project(root.path()).unwrap();
+
+        write_patches(
+            project.wire(),
+            root.path(),
+            vec![patch("vercel.json", "original")],
+            |_| true,
+        )
+        .unwrap();
+
+        let replacement = std::fs::metadata(path).unwrap();
+        assert_eq!(
+            (
+                replacement.ino() != original.metadata().unwrap().ino(),
+                replacement.mode() & 0o777
+            ),
+            (true, 0o751),
+            "autofix must install a new file with the original mode"
+        );
     }
 
     #[test]
@@ -338,7 +389,10 @@ mod tests {
             path: temp.path().to_path_buf(),
         })
         .unwrap_err();
-        assert!(error.contains("no template fixer"), "{error}");
+        assert!(
+            error.contains("--only must name a check with a template fixer"),
+            "{error}"
+        );
     }
 
     #[test]

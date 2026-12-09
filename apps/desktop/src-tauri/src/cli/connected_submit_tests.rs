@@ -1,16 +1,20 @@
 //! Tests for what a pipeline reads when a write is refused, and for the
 //! preview that sends nothing.
 
-use super::*;
+#[path = "connected_submit_snapshot_tests.rs"]
+mod snapshot_tests;
 
-use crate::cli::test_support::{clean_checkout, exported_site, through, CI_TOKEN, ENVIRONMENT_URL};
+use super::*;
+use crate::connected_export::ImportedSiteConnection;
+
+use crate::cli::test_support::{clean_checkout, exported_site, through, CI_TOKEN};
 use crate::connected_service::deployment_ordering::CiSubmissionAttestation;
 use crate::connected_service::deployment_ordering::ConnectedOrderingAuthority;
 use crate::connected_service::test_double::{
-    request_line, respond_in_sequence, ACCOUNT_INACTIVE_PROBLEM, ENTITLEMENT_SUSPENDED_PROBLEM,
+    request_line, respond_during, respond_in_sequence, ACCOUNT_INACTIVE_PROBLEM,
+    ENTITLEMENT_SUSPENDED_PROBLEM,
 };
 use crate::connected_service::{ACCOUNT_INACTIVE_NOTICE, ACCOUNT_INACTIVE_RESULT_NOTICE};
-use crate::db::Database;
 use sitecmd_protocol::sync::ProjectFingerprintKey;
 
 const SITE_ID: &str = "site_cli_submit";
@@ -42,7 +46,6 @@ fn facts() -> DeploymentFacts {
     DeploymentFacts {
         provider_deployment_id: "run-42".parse().expect("fixture identifier"),
         commit_sha: "c0ffee1".parse().expect("fixture identifier"),
-        git_ref: None,
         target: None,
         previous_sha: None,
         provider_created_at: None,
@@ -51,14 +54,15 @@ fn facts() -> DeploymentFacts {
     }
 }
 
+const ORDERING_AUTHORITY_ID: &str =
+    "github:1296269:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
 fn deployment_head(current: Option<&str>) -> CiDeploymentHead {
     CiDeploymentHead {
         current_deployment_id: current.map(str::to_string),
         submission_attestation: CiSubmissionAttestation::GithubOidc,
         ordering_authority: Some(ConnectedOrderingAuthority {
-            authority_id: "github:1296269:authority"
-                .parse()
-                .expect("fixture identifier"),
+            authority_id: ORDERING_AUTHORITY_ID.into(),
             current_deployment_id: current.map(str::to_string),
             epoch: 3,
             kind: "publish_attestation".parse().expect("fixture identifier"),
@@ -69,12 +73,8 @@ fn deployment_head(current: Option<&str>) -> CiDeploymentHead {
 
 fn submit_args() -> SubmitArgs {
     SubmitArgs {
-        connection_export: PathBuf::from(MISSING_EXPORT),
-        passphrase_env: "SITECMD_CONNECTION_PASSPHRASE"
-            .parse()
-            .expect("fixture identifier"),
+        connection_export: ExportSource::File(PathBuf::from(MISSING_EXPORT)),
         token_env: UNSET_TOKEN_ENV.parse().expect("fixture identifier"),
-        db_path: None,
         project_path: None,
         deployment: facts(),
         dry_run: true,
@@ -82,8 +82,7 @@ fn submit_args() -> SubmitArgs {
 }
 
 #[test]
-fn a_refusal_names_the_code_the_reason_and_the_next_action() {
-    // N8: baseline setup remediation must name the dashboard after desktop setup was removed.
+fn a_missing_baseline_refusal_points_to_connect_in_the_checkout() {
     let rendered = refusal(
         &error(
             "bootstrap_required",
@@ -95,7 +94,7 @@ fn a_refusal_names_the_code_the_reason_and_the_next_action() {
 
     assert!(rendered.contains("bootstrap_required"), "{rendered}");
     assert!(rendered.contains("no baseline yet"), "{rendered}");
-    assert!(rendered.contains("SiteCMD dashboard"), "{rendered}");
+    assert!(rendered.contains("From the repository checkout, run `sitecmd connect <url>` with the site's URL to send its first code baseline."), "{rendered}");
     assert!(rendered.contains("req_9f2"), "{rendered}");
 }
 
@@ -119,11 +118,17 @@ fn a_refusal_carries_neither_the_token_nor_the_tenant_content_it_was_handed() {
 
     let rendered = refusal(&leaky, "submission", "SITECMD_CI_TOKEN");
 
-    assert!(!rendered.contains(CI_TOKEN), "{rendered}");
-    assert!(!rendered.contains("sitecmd_ci_"), "{rendered}");
-    assert!(!rendered.contains("customer-secret-branch"), "{rendered}");
-    assert!(!rendered.contains("customer-production"), "{rendered}");
-    assert!(!rendered.contains("deadbeefcafe"), "{rendered}");
+    assert!(!rendered.as_str().contains(CI_TOKEN), "{rendered}");
+    assert!(!rendered.as_str().contains("sitecmd_ci_"), "{rendered}");
+    assert!(
+        !rendered.as_str().contains("customer-secret-branch"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.as_str().contains("customer-production"),
+        "{rendered}"
+    );
+    assert!(!rendered.as_str().contains("deadbeefcafe"), "{rendered}");
     // Still actionable despite carrying none of it.
     assert!(rendered.contains("one id per deploy"), "{rendered}");
 }
@@ -157,8 +162,27 @@ fn in_progress_issued_secret_and_media_type_refusals_name_a_next_action() {
 }
 
 #[test]
+fn an_authority_mismatch_names_the_workflow_selected_for_the_site() {
+    let rendered = refusal(
+        &error(
+            "deployment_authority_mismatch",
+            "This authority isn't selected.",
+        ),
+        "submission",
+        "SITECMD_CI_TOKEN",
+    );
+    assert!(
+        rendered.contains(
+            "This CI token's workflow doesn't govern this site's deploy ordering. \
+             Ordering follows the SiteCMD workflow selected for this site."
+        ),
+        "{rendered}"
+    );
+}
+
+#[test]
 fn fingerprint_key_refusals_point_to_sitecmd_connect() {
-    // Fingerprint-key recovery needs the site URL and writes both secrets.
+    // Fingerprint-key recovery needs the site URL and writes the connection secret.
     for code in [
         "stale_key_version",
         "key_commitment_mismatch",
@@ -169,7 +193,7 @@ fn fingerprint_key_refusals_point_to_sitecmd_connect() {
         assert_eq!(
             action.as_deref(),
             Some(
-                "The connection export in this pipeline was made under a different project fingerprint key. From the repository checkout, run `sitecmd connect <url>` with the site's URL. To replace the keys for an existing connection, run `sitecmd connect <url> --rotate`. After approval, SiteCMD writes SITECMD_CONNECTION_EXPORT and SITECMD_CONNECTION_PASSPHRASE to the repository's GitHub Actions secrets."
+                "The connection export in this pipeline was made under a different project fingerprint key. From the repository checkout, run `sitecmd connect <url>` with the site's URL. To replace the keys for an existing connection, run `sitecmd connect <url> --rotate`. After approval, SiteCMD writes SITECMD_CONNECTION to the repository's GitHub Actions secrets."
             ),
             "{code}"
         );
@@ -228,13 +252,14 @@ fn an_already_issued_secret_says_where_to_revoke_it_and_names_it() {
 }
 
 #[test]
-fn a_rejected_credential_points_at_the_variable_that_holds_it() {
+fn a_rejected_credential_names_the_flag_without_echoing_its_value() {
     let rendered = refusal(
         &error("unauthorized", "This request carried no credential."),
         "submission",
         "ACME_SITECMD_TOKEN",
     );
-    assert!(rendered.contains("ACME_SITECMD_TOKEN"), "{rendered}");
+    assert!(rendered.contains("--token-env"), "{rendered}");
+    assert!(!rendered.contains("ACME_SITECMD_TOKEN"), "{rendered}");
 }
 
 #[test]
@@ -248,10 +273,10 @@ fn an_oidc_pin_refusal_tells_the_operator_what_to_check() {
         "SITECMD_CI_TOKEN",
     );
     assert!(
-        rendered.contains("repository, workflow, ref, and commit"),
+        rendered.contains("This job couldn't be verified for this workflow."),
         "{rendered}"
     );
-    assert!(rendered.contains("mint a new CI token"), "{rendered}");
+    assert!(rendered.contains("Create CI Token"), "{rendered}");
 
     let mut ref_mismatch = error(
         "provenance_rejected",
@@ -282,10 +307,7 @@ fn deployment_facts_are_checked_before_anything_is_opened() {
 fn a_deploy_without_a_site_says_which_flags_name_one() {
     let error = block_on(run_deploy(DeployArgs {
         site_id: None,
-        connection_export: None,
-        passphrase_env: "SITECMD_CONNECTION_PASSPHRASE"
-            .parse()
-            .expect("fixture identifier"),
+        connection_export: ExportSource::default(),
         token_env: UNSET_TOKEN_ENV.parse().expect("fixture identifier"),
         deployment: facts(),
     }))
@@ -305,9 +327,7 @@ fn the_first_ci_publish_advances_the_authoritys_seeded_sequence() {
     assert_eq!(
         deployment.ordering,
         Some(PublishOrdering {
-            authority_id: "github:1296269:authority"
-                .parse()
-                .expect("fixture identifier"),
+            authority_id: ORDERING_AUTHORITY_ID.parse().expect("fixture identifier"),
             epoch: 3,
             kind: "publish_sequence".parse().expect("fixture identifier"),
             predecessor_deployment_id: None,
@@ -329,6 +349,21 @@ fn a_later_ci_publish_names_the_exact_current_deployment_as_predecessor() {
         Some("run-41")
     );
     assert_eq!(ordering.publish_sequence, None);
+}
+
+#[test]
+fn deployment_ordering_refuses_free_text_from_the_head() {
+    let mut head = deployment_head(None);
+    head.ordering_authority.as_mut().unwrap().authority_id = "jane@example.com".into();
+    let invalid_authority = apply_publish_ordering_from_head(&head, &mut facts());
+
+    let head = deployment_head(Some("run@example.com"));
+    let invalid_predecessor = apply_publish_ordering_from_head(&head, &mut facts());
+
+    assert_eq!(
+        [invalid_authority.is_err(), invalid_predecessor.is_err()],
+        [true, true]
+    );
 }
 
 #[test]
@@ -436,17 +471,20 @@ fn a_preview_that_states_its_own_ordering_has_nothing_left_to_disclose() {
 }
 
 #[test]
-fn an_unseeded_or_contradictory_cursor_cannot_invent_publish_order() {
+fn a_missing_initial_publish_sequence_reports_a_service_contradiction() {
     let mut unseeded = deployment_head(None);
     unseeded
         .ordering_authority
         .as_mut()
         .expect("authority")
         .publish_sequence = None;
-    let error =
-        apply_publish_ordering_from_head(&unseeded, &mut facts()).expect_err("activation barrier");
-    assert!(error.contains("activation barrier"), "{error}");
+    let error = apply_publish_ordering_from_head(&unseeded, &mut facts())
+        .expect_err("missing publish sequence");
+    assert_eq!(error, "the connected service returned no publish sequence for an ordering authority with no current deployment");
+}
 
+#[test]
+fn a_contradictory_deployment_id_cannot_invent_publish_order() {
     let mut contradictory = deployment_head(Some("run-41"));
     contradictory
         .ordering_authority
@@ -473,33 +511,31 @@ fn connected_checkout_accepts_a_ci_workspace_outside_home() {
     )
     .expect("project marker");
 
-    let database = tempfile::tempdir().expect("database directory");
-    let db = Database::open(database.path().join("sitecmd.db")).expect("database");
-    let connection = ImportedSiteConnection {
-        site_id: SITE_ID.parse().expect("fixture identifier"),
-        environment_scope_key: ENVIRONMENT_URL.parse().expect("fixture identifier"),
-        fingerprint_key_version: 1,
-        fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
-    };
-
-    scan_this_checkout(&db, &connection, Some(&root)).expect("connected audit outside HOME");
+    let git = crate::core::git::run_git_command(
+        &root,
+        &["init", "-q"],
+        crate::constants::AUTOFIX_GIT_TIMEOUT,
+        None,
+    )
+    .unwrap();
+    assert!(git.ok(), "{}", git.stderr);
+    let checkout = checkout_root(Some(&root)).expect("CI repository root outside HOME");
+    assert_eq!(checkout, root);
+    audit_checkout(&checkout).expect("connected audit outside HOME");
 }
 
 #[test]
 fn an_audited_checkout_renders_as_the_ci_submission_the_service_reads() {
     let (_repo, root, head) = clean_checkout();
-    let database = tempfile::tempdir().expect("db tempdir");
-    let db = Database::open(database.path().join("sitecmd.db")).expect("database");
     let connection = ImportedSiteConnection {
         site_id: SITE_ID.parse().expect("fixture identifier"),
-        environment_scope_key: ENVIRONMENT_URL.parse().expect("fixture identifier"),
         fingerprint_key_version: 1,
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
 
-    let audit = scan_this_checkout(&db, &connection, Some(&root)).expect("audit");
-    let snapshot =
-        build_candidate_snapshot(&db, &connection, &audit, Some(&head)).expect("snapshot");
+    let audit = audit_checkout(&root).expect("audit");
+    let snapshot = build_candidate_snapshot(&connection, &audit, Some(&head.parse().unwrap()))
+        .expect("snapshot");
     assert_eq!(
         snapshot.code_basis.kind,
         sitecmd_protocol::sync::CodeBasisKind::ExactCheckout
@@ -511,15 +547,21 @@ fn an_audited_checkout_renders_as_the_ci_submission_the_service_reads() {
         ..facts()
     };
     let rendered =
-        crate::connected_ci::ci_submission_body(SITE_ID, &snapshot, &deployment).expect("render");
-    let body: serde_json::Value = serde_json::from_str(&rendered).expect("body JSON");
+        crate::connected_ci::ci_submission_body(SITE_ID, snapshot, deployment).expect("render");
+    let body: serde_json::Value = serde_json::from_str(rendered.as_str()).expect("body JSON");
     assert_eq!(body["site_id"], SITE_ID);
     assert_eq!(body["deployment"]["commit_sha"], head.as_str());
     assert_eq!(body["snapshot"]["code_basis"]["kind"], "exact_checkout");
     assert!(body.get("submission_sequence").is_none());
 
-    assert!(!rendered.contains("app.js"), "{rendered}");
-    assert!(!rendered.contains(&root.to_string_lossy().to_string()));
+    assert!(
+        !rendered.as_str().contains("app.js"),
+        "{}",
+        rendered.as_str()
+    );
+    assert!(!rendered
+        .as_str()
+        .contains(&root.to_string_lossy().to_string()));
 }
 
 #[test]
@@ -527,17 +569,14 @@ fn a_gate_candidate_claims_no_relationship_to_a_deployment() {
     // The same checkout without a deployment to compare against: a branch is
     // not a deployment, so the basis is unknown and resolves nothing.
     let (_repo, root, _head) = clean_checkout();
-    let database = tempfile::tempdir().expect("db tempdir");
-    let db = Database::open(database.path().join("sitecmd.db")).expect("database");
     let connection = ImportedSiteConnection {
         site_id: SITE_ID.parse().expect("fixture identifier"),
-        environment_scope_key: ENVIRONMENT_URL.parse().expect("fixture identifier"),
         fingerprint_key_version: 1,
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
 
-    let audit = scan_this_checkout(&db, &connection, Some(&root)).expect("audit");
-    let snapshot = build_candidate_snapshot(&db, &connection, &audit, None).expect("snapshot");
+    let audit = audit_checkout(&root).expect("audit");
+    let snapshot = build_candidate_snapshot(&connection, &audit, None).expect("snapshot");
     assert_eq!(
         snapshot.code_basis.kind,
         sitecmd_protocol::sync::CodeBasisKind::Unknown
@@ -577,17 +616,14 @@ fn standin_connected_snapshots_exclude_findings_acknowledged_by_project_policy()
 }"#,
     )
     .expect("suppression config");
-    let database = tempfile::tempdir().expect("db tempdir");
-    let db = Database::open(database.path().join("sitecmd.db")).expect("database");
     let connection = ImportedSiteConnection {
         site_id: SITE_ID.parse().expect("fixture identifier"),
-        environment_scope_key: ENVIRONMENT_URL.parse().expect("fixture identifier"),
         fingerprint_key_version: 1,
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
 
-    let summary = scan_this_checkout(&db, &connection, Some(&root)).expect("audit");
-    let snapshot = build_candidate_snapshot(&db, &connection, &summary, None).expect("snapshot");
+    let summary = audit_checkout(&root).expect("audit");
+    let snapshot = build_candidate_snapshot(&connection, &summary, None).expect("snapshot");
 
     assert_eq!(summary.suppressions.ignored_findings, 1);
     assert_eq!(summary.suppressions.stale_suppressions, 0);
@@ -607,7 +643,10 @@ fn the_preview_never_asks_for_the_credential_that_could_send() {
         ..submit_args()
     }))
     .expect_err("missing export");
-    assert!(error.contains(MISSING_EXPORT), "{error}");
+    assert!(
+        error.contains("failed to open the connection export"),
+        "{error}"
+    );
     assert!(!error.contains(UNSET_TOKEN_ENV), "{error}");
 }
 
@@ -618,8 +657,15 @@ fn the_send_demands_the_credential_before_it_audits_anything() {
         ..submit_args()
     }))
     .expect_err("missing token");
-    assert!(error.contains(UNSET_TOKEN_ENV), "{error}");
-    assert!(!error.contains(MISSING_EXPORT), "{error}");
+    assert!(
+        error.contains("Set the variable named by --token-env"),
+        "{error}"
+    );
+    assert!(!error.contains(UNSET_TOKEN_ENV), "{error}");
+    assert!(
+        !error.contains("failed to open the connection export"),
+        "{error}"
+    );
 }
 
 // A head that names no ordering authority, so a send claims no publish order
@@ -632,13 +678,10 @@ fn live_submit_args(
     project_path: Option<PathBuf>,
     commit_sha: &str,
 ) -> SubmitArgs {
-    let (connection_export, passphrase_env, token_env) =
-        exported_site(workspace, SITE_ID, variable_prefix);
+    let (connection_export, token_env) = exported_site(workspace, SITE_ID, variable_prefix);
     SubmitArgs {
         connection_export,
-        passphrase_env,
         token_env,
-        db_path: Some(workspace.join("sitecmd.db")),
         project_path,
         deployment: DeploymentFacts {
             commit_sha: commit_sha.parse().unwrap(),
@@ -653,12 +696,259 @@ fn deploy_args(variable_prefix: &str) -> DeployArgs {
     std::env::set_var(&token_env, CI_TOKEN);
     DeployArgs {
         site_id: Some(SITE_ID.parse().expect("fixture identifier")),
-        connection_export: None,
-        passphrase_env: "SITECMD_CONNECTION_PASSPHRASE"
-            .parse()
-            .expect("fixture identifier"),
+        connection_export: ExportSource::default(),
         token_env,
         deployment: facts(),
+    }
+}
+
+fn github_head(predecessor: &str) -> String {
+    serde_json::json!({
+        "current_deployment_id": predecessor,
+        "submission_attestation": "github_oidc",
+        "ordering_authority": {
+            "authority_id": ORDERING_AUTHORITY_ID,
+            "kind": "publish_attestation",
+            "epoch": 3,
+            "current_deployment_id": predecessor,
+            "publish_sequence": 7
+        }
+    })
+    .to_string()
+}
+
+fn github_oidc_env(name: &str) -> Option<String> {
+    match name {
+        "GITHUB_ACTIONS" => Some("true".into()),
+        "ACTIONS_ID_TOKEN_REQUEST_URL" => {
+            Some("https://pipelines.actions.githubusercontent.com/token".into())
+        }
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN" => Some("runner-bearer".into()),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn dry_run_prints_the_bytes_submit_sends() {
+    let (_repo, root, head) = clean_checkout();
+    let workspace = tempfile::tempdir().unwrap();
+    let live = live_submit_args(
+        workspace.path(),
+        "SITECMD_TEST_SUBMIT_PARITY",
+        Some(root),
+        &head,
+    );
+    let dry = SubmitArgs {
+        dry_run: true,
+        token_env: UNSET_TOKEN_ENV.into(),
+        ..live.clone()
+    };
+    let audit = |root: &std::path::Path| {
+        let mut audit = audit_checkout(root)?;
+        audit.observed_at = jiff::Timestamp::from_millisecond(0).unwrap();
+        Ok(audit)
+    };
+    let preview = submit(
+        dry,
+        |_| panic!("dry run must not open a connection"),
+        &mut std::io::sink(),
+        audit,
+        |_| None,
+        async |_| panic!("dry run must not ask for an OIDC token"),
+    )
+    .await
+    .unwrap();
+
+    let (result, requests) = respond_during(
+        vec![
+            (UNATTESTED_HEAD.into(), "200 OK"),
+            (UNATTESTED_HEAD.into(), "200 OK"),
+            ("{}".into(), "200 OK"),
+        ],
+        async |origin| {
+            submit(
+                live,
+                through(&origin),
+                &mut std::io::sink(),
+                audit,
+                |_| None,
+                async |_| panic!("unattested send must not ask for an OIDC token"),
+            )
+            .await
+        },
+    )
+    .await;
+    result.unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        request_line(&requests[2]),
+        "POST /v1/sites/site_cli_submit/sync/ci HTTP/1.1"
+    );
+    let (_, sent) = requests[2].split_once("\r\n\r\n").unwrap();
+    assert_eq!(preview.as_bytes(), sent.as_bytes());
+}
+
+#[tokio::test]
+async fn live_submit_refuses_a_subfolder_before_calling_connect() {
+    let (_repo, root, head) = clean_checkout();
+    let subfolder = root.join("subfolder");
+    std::fs::create_dir(&subfolder).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let args = live_submit_args(
+        workspace.path(),
+        "SITECMD_TEST_LIVE_SUBMIT_SUBFOLDER",
+        Some(subfolder),
+        &head,
+    );
+    let (result, requests) =
+        respond_during(vec![(UNATTESTED_HEAD.into(), "200 OK")], async |origin| {
+            run_submit_with(args, through(&origin), &mut std::io::sink()).await
+        })
+        .await;
+    assert_eq!(
+        result.unwrap_err(),
+        "Run this from the repository root. The site's baseline covers the whole repository."
+    );
+    assert!(
+        requests.is_empty(),
+        "an invalid checkout must make no Connect request"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_audit_requests_no_oidc_token() {
+    let (_repo, root, head) = clean_checkout();
+    std::fs::create_dir(root.join(".sitecmd")).unwrap();
+    std::fs::write(root.join(".sitecmd/config.json"), "{").unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let args = live_submit_args(
+        workspace.path(),
+        "SITECMD_TEST_FAILED_AUDIT_OIDC",
+        Some(root),
+        &head,
+    );
+    let ((result, connect_requests), oidc_requests) =
+        respond_during(vec![("{}".into(), "200 OK")], async |oidc_origin| {
+            respond_during(vec![(github_head("run-41"), "200 OK")], async |origin| {
+                submit(
+                    args,
+                    through(&origin),
+                    &mut std::io::sink(),
+                    audit_checkout,
+                    github_oidc_env,
+                    async |_| {
+                        crate::http_client::credentialed_loopback_client()
+                            .get(format!("{oidc_origin}/token"))
+                            .send()
+                            .await
+                            .unwrap();
+                        Ok(Zeroizing::new("oidc-witness".into()))
+                    },
+                )
+                .await
+            })
+            .await
+        })
+        .await;
+    assert!(
+        matches!(result, Err(ConnectStop::Failed(error)) if error.contains("failed to parse") && error.contains("config.json"))
+    );
+    assert_eq!(connect_requests.len(), 1);
+    assert_eq!(
+        oidc_requests.len(),
+        0,
+        "audit failure must precede the token request"
+    );
+}
+
+#[tokio::test]
+async fn the_submission_uses_the_head_read_after_the_audit() {
+    let (_repo, root, head) = clean_checkout();
+    let workspace = tempfile::tempdir().unwrap();
+    let args = live_submit_args(
+        workspace.path(),
+        "SITECMD_TEST_FRESH_HEAD",
+        Some(root),
+        &head,
+    );
+    let oidc_calls = std::cell::Cell::new(0);
+    let (result, requests) = respond_during(
+        vec![
+            (github_head("run-40"), "200 OK"),
+            (github_head("run-41"), "200 OK"),
+            ("{}".into(), "503 Service Unavailable"),
+            ("{}".into(), "200 OK"),
+        ],
+        async |origin| {
+            submit(
+                args,
+                through(&origin),
+                &mut std::io::sink(),
+                audit_checkout,
+                github_oidc_env,
+                async |_| {
+                    oidc_calls.set(oidc_calls.get() + 1);
+                    Ok(Zeroizing::new("oidc-witness".into()))
+                },
+            )
+            .await
+        },
+    )
+    .await;
+    result.unwrap();
+    let posts: Vec<_> = requests
+        .iter()
+        .filter(|request| request_line(request).starts_with("POST "))
+        .collect();
+    let payload: serde_json::Value =
+        serde_json::from_str(posts[0].split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(
+        payload["deployment"]["ordering"]["predecessor_deployment_id"],
+        "run-41"
+    );
+    assert_eq!(requests.len(), 4);
+    assert!(requests[..2]
+        .iter()
+        .all(|request| request_line(request).contains("/deployment-head")));
+    assert_eq!(oidc_calls.get(), 1);
+    assert_eq!(posts[0], posts[1]);
+    assert!(posts[0].contains("x-github-oidc-token: oidc-witness\r\n"));
+}
+
+#[tokio::test]
+async fn a_head_that_now_requires_oidc_fails_with_the_same_permission_error() {
+    let (_repo, root, head) = clean_checkout();
+    for (early, expected_reads) in [(github_head("run-40"), 1), (UNATTESTED_HEAD.into(), 2)] {
+        let workspace = tempfile::tempdir().unwrap();
+        let args = live_submit_args(
+            workspace.path(),
+            "SITECMD_TEST_OIDC_PERMISSION_CHANGE",
+            Some(root.clone()),
+            &head,
+        );
+        let (result, requests) = respond_during(
+            vec![(early, "200 OK"), (github_head("run-41"), "200 OK")],
+            async |origin| {
+                submit(
+                    args,
+                    through(&origin),
+                    &mut std::io::sink(),
+                    audit_checkout,
+                    |name| (name == "GITHUB_ACTIONS").then(|| "true".into()),
+                    async |_| panic!("no OIDC permission"),
+                )
+                .await
+            },
+        )
+        .await;
+        assert_eq!(
+            result,
+            Err(ConnectStop::Failed("GitHub OIDC attestation failed: GitHub Actions cannot attest this submission. Grant the job `permissions: id-token: write`.".into())),
+        );
+        assert_eq!(requests.len(), expected_reads);
+        assert!(requests
+            .iter()
+            .all(|request| request_line(request).contains("/deployment-head")));
     }
 }
 
@@ -679,7 +969,7 @@ async fn a_submission_for_an_inactive_account_exits_zero_with_the_notice() {
     )])
     .await;
 
-    let output = run_submit_with(args, through(&origin))
+    let output = run_submit_with(args, through(&origin), &mut std::io::sink())
         .await
         .expect("an inactive account is not a failure");
 
@@ -703,10 +993,8 @@ async fn evidence_refused_as_inactive_says_the_result_was_not_recorded() {
         &head,
     );
     let (origin, captured) = respond_in_sequence(vec![
-        (
-            UNATTESTED_HEAD.parse().expect("fixture identifier"),
-            "200 OK",
-        ),
+        (UNATTESTED_HEAD.into(), "200 OK"),
+        (UNATTESTED_HEAD.into(), "200 OK"),
         (
             ACCOUNT_INACTIVE_PROBLEM
                 .parse()
@@ -716,7 +1004,7 @@ async fn evidence_refused_as_inactive_says_the_result_was_not_recorded() {
     ])
     .await;
 
-    let output = run_submit_with(args, through(&origin))
+    let output = run_submit_with(args, through(&origin), &mut std::io::sink())
         .await
         .expect("an inactive account is not a failure");
 
@@ -727,9 +1015,9 @@ async fn evidence_refused_as_inactive_says_the_result_was_not_recorded() {
         "{output}"
     );
     let requests = captured.await.expect("capture");
-    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests.len(), 3, "{requests:?}");
     assert_eq!(
-        request_line(&requests[1]),
+        request_line(&requests[2]),
         "POST /v1/sites/site_cli_submit/sync/ci HTTP/1.1"
     );
 }
@@ -751,7 +1039,7 @@ async fn a_suspended_subscription_still_fails_the_submission() {
     )])
     .await;
 
-    let error = run_submit_with(args, through(&origin))
+    let error = run_submit_with(args, through(&origin), &mut std::io::sink())
         .await
         .expect_err("a suspended subscription still fails the step");
 
@@ -947,7 +1235,7 @@ fn module_audit(rule: &str, lines: &[u32], claimed_count: usize) -> (AuditReport
 
 #[test]
 fn standin_postgres_remote_finding_keeps_only_host_class() {
-    use crate::core::audit::{audit_project_with_options, published_issue, CodeScanOptions};
+    use crate::core::audit::{audit_project, published_issue, AuditOptions};
     use sitecmd_protocol::engine_abi::AuditIssue;
 
     let directory = tempfile::tempdir().unwrap();
@@ -955,9 +1243,9 @@ fn standin_postgres_remote_finding_keeps_only_host_class() {
     std::fs::write(directory.path().join(".env.local"),
         "DATABASE_URL=postgresql://example_user:example_pass@private-db.example:5432/example_database?sslmode=require\n",
     ).unwrap();
-    let mut report = audit_project_with_options(
+    let mut report = audit_project(
         directory.path(),
-        CodeScanOptions {
+        AuditOptions {
             inspect_local_databases: true,
         },
     )
@@ -984,12 +1272,11 @@ fn standin_postgres_remote_finding_keeps_only_host_class() {
         panic!("expected one hosted occurrence")
     };
     let key = ProjectFingerprintKey::from_bytes([7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN]);
-    let basis = crate::db::connected_payload::ConnectedCodeBasis {
+    let basis = crate::connected_snapshot::ConnectedCodeBasis {
         commit_sha: None,
         kind: sitecmd_protocol::sync::CodeBasisKind::Unknown,
     };
-    let occurrence =
-        crate::db::connected_payload::code_occurrence(observation, &key, &basis).unwrap();
+    let occurrence = crate::connected_snapshot::code_occurrence(observation, &key, &basis).unwrap();
     let body = serde_json::to_string(&occurrence).unwrap();
     assert!(!body.contains(summary));
     for detail in [
@@ -1037,13 +1324,13 @@ fn submission_refuses_an_unknown_rule_id() {
 fn standin_location_hash_never_depends_on_line() {
     // A covert channel from module to network
     let key = ProjectFingerprintKey::from_bytes([7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN]);
-    let basis = crate::db::connected_payload::ConnectedCodeBasis {
+    let basis = crate::connected_snapshot::ConnectedCodeBasis {
         commit_sha: None,
         kind: sitecmd_protocol::sync::CodeBasisKind::Unknown,
     };
     let location_hash = |line| {
         let observations = module_observations("standin.rule", &[line], 1).unwrap();
-        crate::db::connected_payload::code_occurrence(&observations[0], &key, &basis)
+        crate::connected_snapshot::code_occurrence(&observations[0], &key, &basis)
             .unwrap()
             .location_hash
     };
@@ -1122,4 +1409,83 @@ fn submission_refuses_an_inconsistent_retained_index() {
     assert_inconsistent(&wire, &audit);
     audit.retained_indices.pop();
     assert_inconsistent(&wire, &audit);
+}
+
+#[test]
+fn ci_refusals_name_available_workflow_and_token_setup() {
+    let workflow = "Use SITECMD_CI_TOKEN from SiteCMD's workflow on the default branch.";
+    let pipeline = "For another pipeline, open the site's Tokens settings page and choose Create CI Token. That token sends evidence without OIDC and can't govern deploy ordering.";
+    let unauthorized = next_action(&error("unauthorized", "refused"), "SITECMD_CI_TOKEN");
+    assert_eq!(
+        unauthorized.unwrap(),
+        format!("The CI token in SITECMD_CI_TOKEN is unknown or revoked. {workflow} SiteCMD writes a new workflow token to the repository's Actions secrets after revocation. {pipeline}")
+    );
+
+    for (reason, cause) in [
+        (
+            "repository_mismatch",
+            "This job doesn't match the trusted repository.",
+        ),
+        (
+            "repository_id_mismatch",
+            "This job doesn't match the trusted repository.",
+        ),
+        (
+            "workflow_mismatch",
+            "This job doesn't match the trusted workflow.",
+        ),
+        ("ref_mismatch", "This job doesn't match the trusted ref."),
+        (
+            "token_pins_no_workflow",
+            "This CI token has no trusted workflow.",
+        ),
+        (
+            "unknown",
+            "This job couldn't be verified for this workflow.",
+        ),
+    ] {
+        let mut refusal = error("provenance_rejected", "refused");
+        refusal.details = Some(Box::new(serde_json::json!({"reason": reason})));
+        assert_eq!(
+            next_action(&refusal, "SITECMD_CI_TOKEN").unwrap(),
+            format!("{cause} {workflow} {pipeline}"),
+            "{reason}"
+        );
+    }
+    let mut refusal = error("provenance_rejected", "refused");
+    refusal.details = Some(Box::new(serde_json::json!({"reason": "sha_mismatch"})));
+    assert_eq!(
+        next_action(&refusal, "SITECMD_CI_TOKEN").as_deref(),
+        Some("The submitted --commit doesn't match the commit GitHub attested. Pass the checked-out GITHUB_SHA.")
+    );
+}
+
+#[tokio::test]
+async fn governing_submission_without_oidc_refuses_before_auditing() {
+    let (_repo, root, head) = clean_checkout();
+    let workspace = tempfile::tempdir().unwrap();
+    let args = live_submit_args(
+        workspace.path(),
+        "SITECMD_TEST_NO_WITNESS",
+        Some(root),
+        &head,
+    );
+    let (result, requests) =
+        respond_during(vec![(github_head("run-40"), "200 OK")], async |origin| {
+            submit(
+                args,
+                through(&origin),
+                &mut std::io::sink(),
+                |_| panic!("an OIDC refusal must precede the audit"),
+                |_| None,
+                async |_| panic!("the runner has no OIDC witness"),
+            )
+            .await
+        })
+        .await;
+    assert_eq!(
+        result,
+        Err(ConnectStop::Failed(GOVERNING_SUBMISSION_NEEDS_OIDC.into()))
+    );
+    assert_eq!(requests.len(), 1);
 }

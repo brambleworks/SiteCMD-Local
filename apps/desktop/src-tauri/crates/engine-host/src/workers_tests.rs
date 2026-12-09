@@ -1,8 +1,5 @@
 use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
-    },
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -274,22 +271,6 @@ fn interrupt_stops_every_worker() {
     assert_all_workers_stop(session, &interrupt, || interrupt.trigger());
 }
 
-#[test]
-fn desktop_cancellation_stops_every_worker() {
-    // Bug: Worker stores can lose the desktop cancellation probe and keep running.
-    let engine = looping_worker_engine();
-    let interrupt = Interrupt::new();
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let probe = Arc::clone(&cancelled);
-    let session = engine
-        .session_with_cancellation(&interrupt, move || probe.load(Ordering::Relaxed))
-        .unwrap();
-    assert_all_workers_stop(session, &interrupt, || {
-        cancelled.store(true, Ordering::Relaxed)
-    });
-    assert!(!interrupt.is_triggered());
-}
-
 fn looping_worker_engine() -> Engine {
     Fixture {
         declarations: r#"(global (export "in_loop") (mut i32) (i32.const 0))"#,
@@ -297,6 +278,33 @@ fn looping_worker_engine() -> Engine {
         ..Fixture::default()
     }
     .load()
+}
+
+#[test]
+fn spinning_workers_cannot_outlive_the_audit_deadline() {
+    let engine = looping_worker_engine();
+    let interrupt = Interrupt::new();
+    let deadline = Instant::now() + Duration::from_millis(100);
+    let session = engine.session_with_deadline(&interrupt, deadline).unwrap();
+    let factory = session.worker_factory().unwrap();
+    let cleanup = interrupt.clone();
+    let (finished, result) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        let result = analyze_batches(
+            batches(vec![file("a.ts", 3), file("b.ts", 2)], 2),
+            &FileAnalysisContext::default(),
+            &cleanup,
+            factory,
+        );
+        finished.send(result).unwrap();
+    });
+    let outcome = result.recv_timeout(Duration::from_secs(2));
+    interrupt.trigger();
+    worker.join().unwrap();
+    assert_eq!(
+        outcome.expect("workers exceeded the audit deadline"),
+        Err(EngineError::TimedOut)
+    );
 }
 
 fn assert_all_workers_stop(session: ModuleSession, interrupt: &Interrupt, cancel: impl FnOnce()) {

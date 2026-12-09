@@ -21,8 +21,9 @@ Scans of public sites run on SiteCMD's hosted scanner, which the CLI calls when 
 
 ## Install and try it
 
-npm carries the platform binary for macOS, Linux (x86_64 and arm64), and
-Windows:
+npm carries the platform binary for macOS, Windows, and Linux x86_64 and
+arm64. The Linux binaries are statically linked with musl and run on both
+Alpine and glibc-based distributions.
 
 ```bash
 npx @sitecmd/cli audit .
@@ -115,6 +116,11 @@ which findings are new against the site's baseline, and only those: a repository
 that has carried a finding for a year doesn't start failing because someone
 touched an unrelated file. Both need a site connected to the connected service.
 
+For `sitecmd deploy` and `sitecmd connected --submit`, identify the deployment
+with the provider-issued `--deployment-id` and the source revision with its
+`--commit` SHA. Set `--target` to `production`, `preview`, `staging`, or
+`development` when the pipeline has a deployment target.
+
 ## Where your data lives
 
 Source-processing code in this repository runs on the execution host: your
@@ -144,11 +150,14 @@ repository is public:
   your machine; it sees only what this code hands it.
   [docs/engineering/engine-boundary.md](docs/engineering/engine-boundary.md)
   shows how to check that yourself.
-- The sync payload builder is in this source too. `sitecmd connected --dry-run`
-  renders a concrete snapshot with the same public wire schema and serializer
-  used for transmission, without sending it. The displayed bytes are the exact
-  serialization of that inspected snapshot. A later sync rebuilds the payload
-  from current local and connected state, so its values may have changed.
+- `sitecmd connected --submit --dry-run` audits the checkout and prints the CI
+  submission JSON without contacting SiteCMD. It reads the connection export
+  from `SITECMD_CONNECTION` by default. Use `--connection-env <NAME>` to name a
+  different variable or `--connection-export <PATH>` to read a file. Pass
+  `--deployment-id` and `--commit` to identify the deployment. Supply explicit
+  publish ordering flags to preview ordering that a live run would derive
+  from the site. `sitecmd connect` writes `SITECMD_CONNECTION` to the
+  repository's Actions secrets after dashboard approval.
 - Site operators reading SiteCMD's identity out of an access log get the same
   treatment at [sitecmd.com/scanner](https://sitecmd.com/scanner): every kind
   of request, why some look hostile, and how to block them.

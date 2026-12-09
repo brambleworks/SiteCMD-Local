@@ -45,12 +45,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-curl --fail --silent --show-error --location --retry 3 \
-  --proto '=https' --tlsv1.2 \
-  --output "$temporary_dir/$archive" "$release_url/$archive"
-curl --fail --silent --show-error --location --retry 3 \
-  --proto '=https' --tlsv1.2 \
-  --output "$temporary_dir/$archive.sig" "$release_url/$archive.sig"
+fetch() {
+  curl --fail --silent --show-error --location \
+    --connect-timeout 15 --speed-limit 1024 --speed-time 60 --retry 3 --retry-max-time 900 \
+    --proto '=https' --tlsv1.2 \
+    --output "$temporary_dir/$1" "$release_url/$1"
+}
+fetch "$archive"
+fetch "$archive.sig"
 
 tr -d '\r\n' < "$temporary_dir/$archive.sig" | \
   base64 --decode > "$temporary_dir/$archive.minisig"

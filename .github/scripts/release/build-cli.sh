@@ -9,10 +9,13 @@ test -s "$SITECMD_ENGINE_WASM"
 test -s "$GITHUB_WORKSPACE/engine.lock"
 test -s "$GITHUB_WORKSPACE/engine/local-engine.wasm.LICENSES.txt"
 
-build_cli() {
-  (cd "$SRC" && cargo build --manifest-path crates/cli/Cargo.toml \
-    --release --locked --target "$1")
-}
+build_cli() (
+  cd "$SRC"
+  if [[ "$1" == *-unknown-linux-musl ]]; then
+    export "CC_${1//-/_}=musl-gcc"
+  fi
+  cargo build --manifest-path crates/cli/Cargo.toml --release --locked --target "$1"
+)
 case "$TARGET" in
   darwin-universal)
     build_cli aarch64-apple-darwin

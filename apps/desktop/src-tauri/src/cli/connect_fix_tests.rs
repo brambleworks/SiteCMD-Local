@@ -56,6 +56,8 @@ async fn connect_secrets_token_empty_or_transport_failure_uses_approved_recovery
         let mut empty = fixture("secrets-setup-ci-token");
         empty["body"]["detail"] = json!("");
         replies[3] = if transport {
+            replies.truncate(4);
+            replies.extend([dropped(), dropped(), dropped()]);
             dropped()
         } else {
             Reply::json(409, empty["body"].clone())
@@ -65,7 +67,7 @@ async fn connect_secrets_token_empty_or_transport_failure_uses_approved_recovery
             harness.run().await.0.unwrap_err(),
             "SiteCMD couldn't finish connecting example-org/example-site. Run the same command again."
         );
-        assert_eq!(harness.routes().len(), 4);
+        assert_eq!(harness.routes().len(), if transport { 7 } else { 4 });
     }
 }
 
@@ -78,7 +80,7 @@ async fn connect_provisioning_refusals_preserve_detail_after_revocation() {
         "secrets-setup-unlinking",
     ] {
         let mut replies = success(1);
-        replies[8] = Reply::fixture(name);
+        replies[7] = Reply::fixture(name);
         let expected = fixture(name)["body"]["detail"]
             .as_str()
             .unwrap()
@@ -86,8 +88,8 @@ async fn connect_provisioning_refusals_preserve_detail_after_revocation() {
         let harness = Harness::new(replies).await;
         assert_eq!(harness.run().await.0.unwrap_err(), expected);
         let routes = harness.routes();
-        assert_eq!(routes[7], "DELETE /installation/token");
-        assert_eq!(routes.len(), 9);
+        assert_eq!(routes[6], "DELETE /installation/token");
+        assert_eq!(routes.len(), 8);
     }
 }
 
@@ -98,7 +100,8 @@ async fn connect_provisioning_empty_or_transport_failure_uses_approved_recovery(
         let mut replies = success(1);
         let mut empty = fixture("secrets-setup-ci-token");
         empty["body"]["detail"] = json!("");
-        replies[8] = if transport {
+        replies[7] = if transport {
+            replies.extend([dropped(), dropped(), dropped()]);
             dropped()
         } else {
             Reply::json(409, empty["body"].clone())
@@ -108,7 +111,7 @@ async fn connect_provisioning_empty_or_transport_failure_uses_approved_recovery(
             harness.run().await.0.unwrap_err(),
             "SiteCMD couldn't finish connecting example-org/example-site. Run the same command again."
         );
-        assert_eq!(harness.routes().len(), 9);
+        assert_eq!(harness.routes().len(), if transport { 11 } else { 8 });
     }
 }
 
@@ -118,7 +121,7 @@ async fn connect_provisioning_retries_unavailable_with_retry_after() {
     let mut replies = success(1);
     let mut unavailable = Reply::fixture("secrets-unavailable");
     unavailable.retry_after = Some(2);
-    replies[8] = unavailable;
+    replies[7] = unavailable;
     replies.push(Reply::fixture("secrets-provisioned"));
     let harness = Harness::new(replies).await;
     assert!(harness
@@ -126,12 +129,12 @@ async fn connect_provisioning_retries_unavailable_with_retry_after() {
         .await
         .0
         .unwrap()
-        .starts_with("Wrote SITECMD_CONNECTION_EXPORT"));
+        .starts_with("Wrote SITECMD_CONNECTION"));
     let requests = harness.requests.lock().unwrap();
-    assert_eq!(requests.len(), 10);
-    assert_eq!(requests[8].route, "POST /v1/connect/secrets-provisioned");
-    assert_eq!(requests[9].route, requests[8].route);
-    assert!(requests[9].body.as_bytes() == requests[8].body.as_bytes());
+    assert_eq!(requests.len(), 9);
+    assert_eq!(requests[7].route, "POST /v1/connect/secrets-provisioned");
+    assert_eq!(requests[8].route, requests[7].route);
+    assert!(requests[8].body.as_bytes() == requests[7].body.as_bytes());
     assert_eq!(
         harness
             .waits
@@ -148,19 +151,46 @@ async fn connect_provisioning_retries_unavailable_with_retry_after() {
 async fn connect_provisioning_retries_are_bounded_and_end_with_approved_recovery() {
     // Bug: persistent unavailable reports can retry forever or print uncatalogued detail.
     let mut replies = success(1);
-    let unavailable = || {
-        let mut reply = Reply::fixture("secrets-unavailable");
-        reply.retry_after = Some(0);
-        reply
-    };
-    replies[8] = unavailable();
-    replies.extend([unavailable(), unavailable()]);
+    let unavailable = || Reply::fixture("secrets-unavailable");
+    replies[7] = unavailable();
+    replies.extend([
+        unavailable(),
+        unavailable(),
+        unavailable(),
+        Reply::fixture("secrets-provisioned"),
+    ]);
     let harness = Harness::new(replies).await;
     assert_eq!(
         harness.run().await.0.unwrap_err(),
         "SiteCMD couldn't finish connecting example-org/example-site. Run the same command again."
     );
     assert_eq!(harness.routes().len(), 11);
+    assert_eq!(
+        harness
+            .waits
+            .lock()
+            .unwrap()
+            .iter()
+            .map(Duration::as_secs)
+            .collect::<Vec<_>>(),
+        [2, 4, 8]
+    );
+}
+
+#[tokio::test]
+async fn provisioning_does_not_stop_at_a_transport_error() {
+    let mut replies = success(1);
+    replies[7] = dropped();
+    replies.push(Reply::fixture("secrets-provisioned"));
+    let harness = Harness::new(replies).await;
+    assert!(harness
+        .run()
+        .await
+        .0
+        .unwrap()
+        .starts_with("Wrote SITECMD_CONNECTION"));
+    assert_eq!(harness.routes().len(), 9);
+    assert_eq!(harness.waits.lock().unwrap()[0].as_secs(), 2);
 }
 
 #[test]

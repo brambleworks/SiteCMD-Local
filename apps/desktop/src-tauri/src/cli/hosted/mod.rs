@@ -36,10 +36,16 @@ const EXHAUSTED: &str = "This site has used its hosted scan budget for today.";
 const TIMEOUT: &str = "The hosted scan didn't finish within 20 minutes.";
 const DASHBOARD: &str = "Follow it in SiteCMD:";
 const INVALID_CONFIGURATION: &str =
-    "Configure a valid SiteCMD Connect origin with --connect-origin or SITECMD_CONNECT_ORIGIN.";
+    "Configure a valid SiteCMD service origin with --connect-origin or SITECMD_CONNECT_ORIGIN.";
 const INVALID_READ_CONFIGURATION: &str =
-    "Configure a valid SiteCMD Connect origin with SITECMD_CONNECT_ORIGIN.";
+    "Configure a valid SiteCMD service origin with SITECMD_CONNECT_ORIGIN.";
 const NO_FINISHED_SCAN: &str = "There is no finished hosted scan for this site.";
+const SCAN_HISTORY_UNAVAILABLE: &str =
+    "SiteCMD couldn't read this site's scan history, so it can't compare scans.";
+const PREVIOUS_REPORT_UNAVAILABLE: &str = concat!(
+    "SiteCMD doesn't have this site's previous scan report on this machine, so it can't compare scans. ",
+    "Run sitecmd scan --diff to scan now and compare against the latest report.",
+);
 const REQUEST_FAILED: &str = "SiteCMD couldn't complete the hosted scan request.";
 const QUEUED: &str = "Hosted scan queued.";
 const RUNNING: &str = "Hosted scan running.";
@@ -57,10 +63,14 @@ pub enum HostedError {
     ScanBudgetExhausted,
     ScanTimeout { dashboard_url: Option<String> },
     InvalidConfiguration,
+    InvalidProxyConfiguration(String),
     NoFinishedScan,
+    ScanHistoryUnavailable,
+    PreviousReportUnavailable,
     RequestFailed,
     RateLimited,
     ServiceUnavailable,
+    ReportPrinted(Box<HostedError>),
 }
 
 impl HostedError {
@@ -75,10 +85,16 @@ impl HostedError {
             Self::ScanBudgetExhausted => "scan_budget_exhausted",
             Self::ScanTimeout { .. } => "scan_timeout",
             Self::InvalidConfiguration => "invalid_configuration",
+            Self::InvalidProxyConfiguration(_) => {
+                crate::connected_service::INVALID_PROXY_CONFIGURATION
+            }
             Self::NoFinishedScan => "no_finished_scan",
+            Self::ScanHistoryUnavailable => "scan_history_unavailable",
+            Self::PreviousReportUnavailable => "previous_report_unavailable",
             Self::RequestFailed => "request_failed",
             Self::RateLimited => "rate_limited",
             Self::ServiceUnavailable => "service_unavailable",
+            Self::ReportPrinted(error) => error.code(),
         }
     }
 
@@ -111,10 +127,14 @@ impl std::fmt::Display for HostedError {
                 dashboard_url: None,
             } => TIMEOUT,
             Self::InvalidConfiguration => INVALID_CONFIGURATION,
+            Self::InvalidProxyConfiguration(message) => message,
             Self::NoFinishedScan => NO_FINISHED_SCAN,
+            Self::ScanHistoryUnavailable => SCAN_HISTORY_UNAVAILABLE,
+            Self::PreviousReportUnavailable => PREVIOUS_REPORT_UNAVAILABLE,
             Self::RequestFailed => REQUEST_FAILED,
             Self::RateLimited => RATE_LIMITED,
             Self::ServiceUnavailable => UNAVAILABLE,
+            Self::ReportPrinted(error) => return std::fmt::Display::fmt(error, f),
         })
     }
 }
@@ -131,6 +151,9 @@ impl From<ConnectedServiceError> for HostedError {
                 Self::ServiceUnavailable
             }
             (0, "unsafe_endpoint") => Self::InvalidConfiguration,
+            (0, crate::connected_service::INVALID_PROXY_CONFIGURATION) => {
+                Self::InvalidProxyConfiguration(error.message)
+            }
             _ => Self::RequestFailed,
         }
     }
@@ -189,21 +212,24 @@ async fn run_with(
     let cached = dir.and_then(|dir| report::read_artifact(dir).ok());
     let mut previous = None;
     let scan = if args.latest {
-        client::scans(client, &site, None)
-            .await?
-            .ok_or(HostedError::NoFinishedScan)?
+        let latest = if args.diff {
+            diff_history(client, &site, None).await?
+        } else {
+            client::scans(client, &site, None).await?
+        };
+        latest.ok_or(HostedError::NoFinishedScan)?
     } else {
         if args.diff {
-            if let Ok(Some(baseline)) = client::scans(client, &site, None).await {
-                previous = Report::read(client, &site, &site_url, &baseline).await.ok();
+            if let Some(baseline) = diff_history(client, &site, None).await? {
+                previous = Some(Report::read(client, &site, &site_url, &baseline).await?);
             }
         }
         request_finished_scan(client, &site, clock).await?
     };
     let report = Report::read(client, &site, &site_url, &scan).await?;
     let previous = if args.diff {
-        if let Ok(Some(expected)) = client::scans(client, &site, Some(&scan.id)).await {
-            previous
+        match diff_history(client, &site, Some(&scan.id)).await {
+            Ok(Some(expected)) => previous
                 .filter(|old| old.scan_id == expected.id)
                 .or_else(|| {
                     cached
@@ -211,16 +237,35 @@ async fn run_with(
                         .baseline_for(&report, &expected.id)
                         .cloned()
                 })
-        } else {
-            None
+                .map(Some)
+                .ok_or(HostedError::PreviousReportUnavailable),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error),
         }
     } else {
-        cached
+        Ok(cached
             .as_ref()
             .and_then(|cached| cached.older_than(&report))
-            .cloned()
+            .cloned())
+    };
+    let previous = match previous {
+        Err(error) if args.latest => return Err(error),
+        previous => previous,
     };
     report::finish(report, previous, args, dir)
+}
+
+async fn diff_history(
+    client: &ConnectedServiceClient,
+    site: &Identifier,
+    after: Option<&Identifier>,
+) -> Result<Option<Scan>, HostedError> {
+    client::scans(client, site, after)
+        .await
+        .map_err(|error| match error {
+            HostedError::RateLimited | HostedError::SignedOut => error,
+            _ => HostedError::ScanHistoryUnavailable,
+        })
 }
 
 enum ScanRequestError {
@@ -277,8 +322,8 @@ impl Clock for SystemClock {
     }
 }
 
-async fn pause(clock: &impl Clock, deadline: Instant, retry_after: Option<u64>) -> bool {
-    let delay = HOSTED_SCAN_POLL_INTERVAL.max(Duration::from_secs(retry_after.unwrap_or(0)));
+async fn pause(clock: &impl Clock, deadline: Instant, delay: Duration) -> bool {
+    let delay = HOSTED_SCAN_POLL_INTERVAL.max(delay);
     clock
         .sleep(delay.min(deadline.saturating_duration_since(clock.now())))
         .await;
@@ -307,7 +352,13 @@ async fn start(
             match result {
                 Ok(id) => return Ok(id),
                 Err(error) if error.status == 409 && error.code == "request_in_progress" => {
-                    if !pause(clock, deadline, error.retry_after).await {
+                    if !pause(
+                        clock,
+                        deadline,
+                        error.retry_delay(HOSTED_SCAN_POLL_INTERVAL),
+                    )
+                    .await
+                    {
                         return Err(timeout());
                     }
                 }
@@ -347,10 +398,10 @@ async fn wait(
         dashboard_url: dashboard_url(&client.origin(), site_id, scan_id),
     };
     tokio::time::timeout_at(deadline, async {
-        let mut retry_after = None;
+        let mut delay = HOSTED_SCAN_POLL_INTERVAL;
         let mut state = ScanState::Waiting;
         eprintln!("{QUEUED}");
-        while pause(clock, deadline, retry_after).await {
+        while pause(clock, deadline, delay).await {
             let result = client::poll(client, site_id, scan_id, || clock.wall_time()).await;
             if clock.now() >= deadline {
                 break;
@@ -358,18 +409,13 @@ async fn wait(
             let scan = match result {
                 Ok(scan) if scan.id == *scan_id => scan,
                 Ok(_) => return Err(HostedError::RequestFailed),
-                Err(error)
-                    if matches!(
-                        (error.status, error.code.as_str()),
-                        (429, "rate_limited") | (503, "restore_in_progress")
-                    ) =>
-                {
-                    retry_after = error.retry_after;
+                Err(error) if error.is_transient() => {
+                    delay = error.retry_delay(HOSTED_SCAN_POLL_INTERVAL);
                     continue;
                 }
                 Err(error) => return Err(error.into()),
             };
-            retry_after = None;
+            delay = HOSTED_SCAN_POLL_INTERVAL;
             if scan.state != state {
                 state = scan.state;
                 let message = match state {

@@ -2,7 +2,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub const STORAGE_DIR_NAME: &str = "com.sitecmd.app";
-pub const APP_DB_FILENAME: &str = "sitecmd.db";
+
+#[cfg(windows)]
+pub(crate) const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
+#[cfg(windows)]
+pub(crate) const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
 fn default_app_data_root() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
@@ -33,10 +37,6 @@ fn default_app_data_root() -> Option<PathBuf> {
 
 pub fn default_storage_dir() -> Option<PathBuf> {
     default_app_data_root().map(|root| root.join(STORAGE_DIR_NAME))
-}
-
-pub fn default_app_db_path() -> Option<PathBuf> {
-    default_storage_dir().map(|dir| dir.join(APP_DB_FILENAME))
 }
 
 pub fn ensure_private_directory(path: &Path) -> io::Result<()> {
@@ -83,23 +83,44 @@ pub fn restrict_open_private_file(file: &std::fs::File) -> io::Result<()> {
     Ok(())
 }
 
-pub fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+pub(crate) fn open_private_file(
+    path: &Path,
+    mut options: std::fs::OpenOptions,
+) -> io::Result<std::fs::File> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("private storage file has no parent directory"))?;
     ensure_private_directory(parent)?;
 
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     validate_private_file_target(path)?;
 
-    let mut file = options.open(path)?;
+    let file = options.open(path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::other("private storage file must be a real file"));
+        }
+    }
     restrict_open_private_file(&file)?;
+    Ok(file)
+}
+
+pub fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true);
+    let mut file = open_private_file(path, options)?;
+    file.set_len(0)?;
     file.write_all(contents)?;
     file.sync_all()
 }

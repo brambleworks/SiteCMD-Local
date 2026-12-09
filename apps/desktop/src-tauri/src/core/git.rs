@@ -372,6 +372,7 @@ fn worktree_is_clean(dir: &Path, run: impl Fn(&Path, &[&str]) -> Option<String>)
             "status.submoduleSummary=false",
             "status",
             "--porcelain",
+            "--untracked-files=normal",
             "--ignore-submodules=dirty",
         ],
     )

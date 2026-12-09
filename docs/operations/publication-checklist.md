@@ -36,7 +36,7 @@ Passing one boundary does not prove the others.
 - [ ] Inventory every linked worktree. Preserve or explicitly abandon its
       uncommitted changes, then leave every worktree clean. The publication
       helper refuses to continue while a linked worktree is dirty.
-- [ ] Inventory the live download page, installer script, updater manifest, R2
+- [ ] Inventory the public download page, installer script, updater manifest, R2
       objects, signatures, and source commit for every artifact still offered.
 - [ ] Pause release automation and put downloads, the installer, and the updater
       manifest into an explicit maintenance state. No merge, tag, download, or

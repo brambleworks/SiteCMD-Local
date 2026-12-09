@@ -162,7 +162,7 @@ describe("connected review round 2", () => {
     for (const file of [
       "src/connected_ci.rs",
       "src/connected_ci_tests.rs",
-      "src/db/connected_payload.rs",
+      "src/connected_snapshot.rs",
     ])
       expect(read(`${base}${file}`)).not.toMatch(/(?:manifest_digest|deployment):[^\n]*,\n\s*\n/);
   });

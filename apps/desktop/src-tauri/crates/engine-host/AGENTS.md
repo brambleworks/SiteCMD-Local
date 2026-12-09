@@ -29,8 +29,9 @@ synthetic module with the same ABI that tests and CI use in place of the real on
 ## Entry points
 
 - `load()` returns the embedded `Engine` once per process.
-- `Engine::session` and `Engine::session_with_cancellation` open a `ModuleSession`; `begin` and
-  `resume` advance it, and `analyze_files` runs per-file analysis.
+- `Engine::session` and `Engine::session_with_deadline` open a `ModuleSession`; `begin` and
+  `resume` advance it, and `analyze_files` runs per-file analysis. Code Scan and fix requests use
+  `session_with_deadline` to give the session and its workers one absolute deadline.
 - `Engine::local_site_evaluate` runs one local page evaluation under `LOCAL_SITE_DEADLINE`.
 - `wants::answer` answers a want through a caller's `HostIo`.
 - `embedded_module()` returns the original `.wasm` bytes for `sitecmd engine info --save`.
@@ -49,16 +50,17 @@ synthetic module with the same ABI that tests and CI use in place of the real on
    The caller answers each want, usually through `wants::answer` with its own `HostIo`, and calls
    `resume` until `Done`. `ModuleSession` drains audit report pages internally, checking their
    framed size, order and final counts before returning a complete `Done::Audit`. The sequence has
-   a 1 GiB framed byte budget and a 60-second deadline from the first page. The host also accepts
-   the single audit answer produced by the pinned module.
+   a 1 GiB framed byte budget and stops at the earlier of 60 seconds from the first page or the
+   session's audit deadline. The host also accepts the single audit answer produced by the pinned
+   module.
 4. `AnalyzeFiles` wants run through `ModuleSession::analyze_files`, which spreads the files over
    up to eight worker instances chosen by `SITECMD_ENGINE_WORKERS` or the available parallelism.
-   A worker frees an oversized answer and retries the batch in two halves on the same instance.
-   If a single file still exceeds the 64 MiB answer limit, the scan fails with that file's
-   incomplete-coverage entry.
+   Every worker inherits the session's absolute audit deadline. A worker frees an oversized answer
+   and retries the batch in two halves on the same instance. If a single file still exceeds the
+   64 MiB answer limit, the scan fails with that file's incomplete-coverage entry.
 5. Every store allows one memory up to `MODULE_MEMORY_LIMIT`, one table up to
    `MODULE_TABLE_ELEMENT_LIMIT`, and one instance. Answers larger than `MODULE_ANSWER_LIMIT` are
-   refused before parsing. An `Interrupt`, a cancellation callback, or a deadline stops the guest.
+   refused before parsing. An `Interrupt` or a deadline stops the guest.
 
 ## Invariants
 
@@ -75,8 +77,8 @@ synthetic module with the same ABI that tests and CI use in place of the real on
   `/tools/scripts/lib/guardrail-protocol-contents-rules.mjs`.
 - Dependency manifests and lockfiles share a 256 MiB allowance per Code Scan session and a
   16 MiB cap per file. `src/wants.rs` refuses a request before I/O when its file would exceed
-  the remaining dependency allowance. `/tools/scripts/lib/guardrail-update-rules.mjs` checks
-  that the host applies both limits.
+  the remaining dependency allowance. See `a_dependency_file_over_16_mib_answers_too_large`
+  and `listed_and_offered_dependencies_share_a_cumulative_read_budget` in `src/wants_tests.rs`.
 - The stand-in answers every case in `standin/corpus.json` the way the host expects, its local
   site answers carrying results only, with no score: `tests/standin_corpus.rs`.
 

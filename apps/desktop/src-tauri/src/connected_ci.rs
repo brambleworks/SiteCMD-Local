@@ -3,28 +3,34 @@
 //! CI submissions omit local sequences and producer-supplied provenance. The
 //! service assigns provenance and applies presence only; retries use idempotency.
 
+use crate::connected_service::EncodedBody;
 use sitecmd_protocol::sync::wire::{
-    AuthorityId, CommitSha, DeploymentTarget, GitRef, Identifier, OrderingKind, Timestamp,
+    CommitSha, DeploymentId, DeploymentTarget, Identifier, OrderingAuthorityId, OrderingKind,
+    Timestamp,
 };
 
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use sitecmd_protocol::sync::{CodeSnapshot, SCHEMA_VERSION};
 
 use crate::connected_service::deployment_ordering::CiSubmissionAttestation;
-use crate::connected_service::{local_error, ConnectedServiceClient, ConnectedServiceError};
+use crate::connected_service::{ConnectedServiceClient, ConnectedServiceError};
+use crate::constants::{API_TIMEOUT_SHORT, CONNECTED_SUBMIT_TIMEOUT};
 use zeroize::Zeroizing;
 
 /// Domain separator for the submission idempotency key, so the digest of a
 /// payload can never be replayed as some other keyed value.
 const IDEMPOTENCY_DOMAIN: &str = "sitecmd-ci-submission|v1|";
 
-struct GitHubActionsOidcRequest {
+pub(crate) struct GitHubActionsOidcRequest {
     url: url::Url,
     bearer: Zeroizing<String>,
 }
 
-fn github_actions_oidc_request(
+pub(crate) fn github_actions_oidc_request(
     submission_attestation: CiSubmissionAttestation,
     get_env: impl Fn(&str) -> Option<String>,
     audience: &str,
@@ -88,20 +94,18 @@ struct GitHubActionsOidcResponse {
 pub struct PublishOrdering {
     /// Closed wire vocabulary validated before submission.
     pub kind: OrderingKind,
-    pub authority_id: AuthorityId,
+    pub authority_id: OrderingAuthorityId,
     pub epoch: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub publish_sequence: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub predecessor_deployment_id: Option<Identifier>,
+    pub predecessor_deployment_id: Option<DeploymentId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeploymentFacts {
-    pub provider_deployment_id: Identifier,
+    pub provider_deployment_id: DeploymentId,
     pub commit_sha: CommitSha,
-    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
-    pub git_ref: Option<GitRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<DeploymentTarget>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -277,20 +281,20 @@ impl From<CodeSnapshot> for CiCodeSnapshot {
 
 /// Render a CI submission without desktop-only occurrence provenance.
 /// CI ordering comes from the embedded deployment, not a producer watermark.
-pub fn ci_submission_body(
+pub(crate) fn ci_submission_body(
     site_id: &str,
-    snapshot: &CodeSnapshot,
-    deployment: &DeploymentFacts,
-) -> Result<String, String> {
+    snapshot: CodeSnapshot,
+    deployment: DeploymentFacts,
+) -> Result<EncodedBody, String> {
     let body = CiSubmission {
         schema_version: SCHEMA_VERSION,
         site_id: site_id
             .try_into()
             .map_err(|error| format!("site id: {error}"))?,
-        snapshot: CiCodeSnapshot::from(snapshot.clone()),
-        deployment: deployment.clone(),
+        snapshot: CiCodeSnapshot::from(snapshot),
+        deployment,
     };
-    serde_json::to_string_pretty(&body)
+    crate::connected_service::encode_request_body(&body)
         .map_err(|error| format!("failed to encode the CI submission: {error}"))
 }
 
@@ -329,23 +333,34 @@ impl ConnectedServiceClient {
         else {
             return Ok(None);
         };
-        crate::network_policy::validate_url(
-            request.url.as_str(),
-            crate::network_policy::UrlPolicy::ExternalCallback,
-        )
-        .await
-        .map_err(|_| "GitHub Actions supplied an unsafe OIDC endpoint".to_string())?;
+        request.send().await.map(Some)
+    }
+}
+
+impl GitHubActionsOidcRequest {
+    pub(crate) async fn send(self) -> Result<Zeroizing<String>, String> {
+        const UNREACHABLE: &str = "GitHub's OIDC provider could not be reached";
+        let transport = crate::http_client::credentialed_transport_for_url(&self.url)
+            .map_err(|error| error.message(UNREACHABLE))?;
+        transport
+            .validate_url(
+                &self.url,
+                crate::network_policy::UrlPolicy::ExternalCallback,
+            )
+            .await
+            .map_err(|_| "GitHub Actions supplied an unsafe OIDC endpoint".to_string())?;
         let mut authorization =
-            reqwest::header::HeaderValue::from_str(&format!("Bearer {}", request.bearer.as_str()))
+            reqwest::header::HeaderValue::from_str(&format!("Bearer {}", self.bearer.as_str()))
                 .map_err(|_| "GitHub Actions supplied an invalid OIDC request token".to_string())?;
         authorization.set_sensitive(true);
-        let response = crate::http_client::credentialed_service_client()
-            .get(request.url)
+        let response = transport
+            .client
+            .get(self.url)
             .header(reqwest::header::AUTHORIZATION, authorization)
             .timeout(crate::constants::API_TIMEOUT_SHORT)
             .send()
             .await
-            .map_err(|_| "GitHub's OIDC provider could not be reached".to_string())?;
+            .map_err(|_| UNREACHABLE.to_owned())?;
         if !response.status().is_success() {
             return Err(format!(
                 "GitHub's OIDC provider refused the token request ({})",
@@ -362,39 +377,43 @@ impl ConnectedServiceClient {
         if response.value.is_empty() {
             return Err("GitHub's OIDC response did not contain a token".to_string());
         }
-        Ok(Some(Zeroizing::new(response.value)))
+        Ok(Zeroizing::new(response.value))
     }
+}
 
+impl ConnectedServiceClient {
     /// Record a deployment without a code scan.
     /// Retries converge on deployment identity instead of an idempotency key.
     pub async fn record_ci_deployment(
         &self,
         site_id: &str,
         facts: &DeploymentFacts,
+        sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
     ) -> Result<DeploymentReceipt, ConnectedServiceError> {
         let url = self.url(&ci_deployments_path(site_id))?;
-        self.request(reqwest::Method::POST, url, None, Some(facts))
+        self.post_retrying(url, None, facts, None, API_TIMEOUT_SHORT, sleep)
             .await
     }
 
     /// Submit the typed CI envelope, deriving idempotency from its wire bytes.
-    pub async fn submit_ci_evidence(
+    pub(crate) async fn submit_ci_evidence(
         &self,
         site_id: &str,
-        body: &str,
+        body: EncodedBody,
         github_oidc_token: Option<&str>,
+        sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
     ) -> Result<CiSubmissionReceipt, ConnectedServiceError> {
-        let submission: CiSubmission = serde_json::from_str(body)
-            .map_err(|_| local_error("invalid_payload", "invalid CI submission"))?;
-        let body = serde_json::to_string_pretty(&submission)
-            .map_err(|_| local_error("invalid_payload", "invalid CI submission"))?;
         let url = self.url(&ci_sync_path(site_id))?;
-        self.request_with_github_oidc(
-            reqwest::Method::POST,
+        let idempotency = ci_idempotency_key(body.as_str())
+            .parse()
+            .expect("SHA-256 digest");
+        self.post_encoded_retrying(
             url,
-            Some(&ci_idempotency_key(&body).parse().expect("SHA-256 digest")),
-            Some(&submission),
+            Some(&idempotency),
+            body,
             github_oidc_token,
+            CONNECTED_SUBMIT_TIMEOUT,
+            sleep,
         )
         .await
     }

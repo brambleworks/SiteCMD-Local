@@ -27,6 +27,16 @@ fn file(path: &str) -> Want {
 }
 
 #[test]
+fn audit_resource_limits_match_the_contract() {
+    use crate::constants::CODE_SCAN_MAX_TEXT_BYTES;
+    use sitecmd_protocol::engine_abi::{AUDIT_MAX_FILES, AUDIT_MAX_FILE_BYTES};
+
+    assert_eq!(AUDIT_MAX_FILES, 5_000);
+    assert_eq!(AUDIT_MAX_FILE_BYTES, 1_000_000);
+    assert_eq!(CODE_SCAN_MAX_TEXT_BYTES, 64_000_000);
+}
+
+#[test]
 fn host_text_budget_is_shared_across_rounds() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("app.rs"), "abc").unwrap();

@@ -44,17 +44,14 @@ fn parse_format(mut args: impl Iterator<Item = String>) -> Result<bool, String> 
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--format" => {
-                let value = args
-                    .next()
-                    .ok_or_else(|| "Missing value for --format".to_string())?;
+                let value = super::next_value(&mut args, "--format")?;
                 json = match value.as_str() {
                     "json" => true,
                     "text" => false,
-                    _ => return Err(format!("Unknown format: {value}. Use: text, json")),
+                    _ => return Err("--format must be text or json.".into()),
                 };
             }
-            option if option.starts_with('-') => return Err(format!("Unknown option: {option}")),
-            value => return Err(format!("Unexpected argument: {value}")),
+            token => return Err(super::unexpected_argument(token)),
         }
     }
     Ok(json)

@@ -23,18 +23,10 @@ pub enum CiSubmissionAttestation {
     Unattested,
 }
 
-fn legacy_submission_attestation() -> CiSubmissionAttestation {
-    // Older connected-service deployments predate this discriminator and
-    // always expected the CLI to request OIDC inside GitHub Actions. Preserve
-    // that fail-loud behavior during a rolling service/client deployment.
-    CiSubmissionAttestation::GithubOidc
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct CiDeploymentHead {
     #[serde(default)]
     pub current_deployment_id: Option<String>,
-    #[serde(default = "legacy_submission_attestation")]
     pub submission_attestation: CiSubmissionAttestation,
     #[serde(default)]
     pub ordering_authority: Option<ConnectedOrderingAuthority>,

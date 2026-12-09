@@ -8,7 +8,9 @@ fn arbitrary_machine_text_cannot_serialize_as_any_wire_value() {
         ManifestDigest,
         AuthorityId,
         FindingIdentity,
+        DeploymentId,
         DeploymentTarget,
+        OrderingAuthorityId,
         Identifier,
         CheckId,
         Digest,
@@ -16,7 +18,6 @@ fn arbitrary_machine_text_cannot_serialize_as_any_wire_value() {
         RoutePath,
         RepositorySlug,
         RepositoryId,
-        GitRef,
         WorkflowRef,
         Timestamp,
         SitecmdBranch,
@@ -83,9 +84,10 @@ fn corpus(kind: &str) {
             }
             let accepted = match kind {
                 "route_path" => accepts!(RoutePath),
-                "git_ref" => accepts!(GitRef),
-                "deployment_id" => accepts!(Identifier),
+                "git_ref" => git_ref(value.as_str().expect("string corpus example")),
+                "deployment_id" => accepts!(DeploymentId),
                 "deployment_target" => accepts!(DeploymentTarget),
+                "ordering_authority_id" => accepts!(OrderingAuthorityId),
                 "check_id" => accepts!(CheckId),
                 "finding_identity" => accepts!(FindingIdentity),
                 "sitecmd_branch" => accepts!(SitecmdBranch),
@@ -106,11 +108,23 @@ fn corpus(kind: &str) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 #[test]
-fn provider_deployment_identifiers_match_corpus() {
-    // provider branches, targets, and predecessor ids were refused locally.
-    for kind in ["git_ref", "deployment_id", "deployment_target"] {
-        corpus(kind);
-    }
+fn git_refs_match_corpus() {
+    corpus("git_ref");
+}
+
+#[test]
+fn deployment_ids_refuse_at_signs_in_parity_corpus() {
+    corpus("deployment_id");
+}
+
+#[test]
+fn deployment_targets_refuse_free_text_in_parity_corpus() {
+    corpus("deployment_target");
+}
+
+#[test]
+fn ordering_authority_ids_refuse_non_github_ids_in_parity_corpus() {
+    corpus("ordering_authority_id");
 }
 #[test]
 fn cookie_check_ids_match_corpus() {

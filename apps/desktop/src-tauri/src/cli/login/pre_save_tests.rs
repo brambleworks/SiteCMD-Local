@@ -23,7 +23,11 @@ impl LoginStore for NoSaveStore {
         self.saves.fetch_add(1, Ordering::SeqCst);
         Err("save was not expected".into())
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        _: &StoreLocation,
+        _: &StoredToken,
+    ) -> Result<Removal, String> {
         self.deletes.fetch_add(1, Ordering::SeqCst);
         Err("delete was not expected".into())
     }
@@ -40,7 +44,7 @@ fn guarded(store: Arc<CredentialStore>) -> NoSaveStore {
 #[tokio::test]
 async fn login_interrupt_during_pending_sleep_stops_before_another_poll() {
     // Bug: an interrupted pending sleep can hang when its cancellation arm is missing.
-    let double = ConnectDouble::serve(
+    let mut double = ConnectDouble::serve(
         vec![fixture("issued"), fixture("pending"), fixture("expired")],
         None,
         &["old-bearer", "file-bearer"],
@@ -83,7 +87,7 @@ async fn login_interrupt_during_pending_sleep_stops_before_another_poll() {
     assert!(!String::from_utf8(stderr)
         .unwrap()
         .contains("Couldn't sign you in"));
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert_eq!(requests.len(), 2);
     assert!(requests[1].starts_with("POST /v1/cli/token "));
 }
@@ -96,7 +100,7 @@ async fn interrupted_final_poll(failed_revoke: bool) {
     } else {
         (String::new(), "204 No Content")
     };
-    let double = ConnectDouble::serve_with_poll_hook(
+    let mut double = ConnectDouble::serve_with_poll_hook(
         vec![fixture("issued"), fixture("login"), response],
         Arc::new(move || event.trigger()),
     )
@@ -134,7 +138,7 @@ async fn interrupted_final_poll(failed_revoke: bool) {
     } else {
         assert!(!stderr.contains("Couldn't sign you in"));
     }
-    let requests = double.captured.await.unwrap();
+    let requests = double.stop().await;
     assert_eq!(requests.len(), 3);
     assert!(requests[2].starts_with("DELETE /v1/account/tokens/current "));
     assert!(
@@ -183,7 +187,11 @@ impl LoginStore for ImmediateFailure {
         self.interrupt.trigger();
         Err(self.reason.into())
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        _: &StoreLocation,
+        _: &StoredToken,
+    ) -> Result<Removal, String> {
         panic!("failed save cannot delete an earlier sign-in")
     }
 }
@@ -196,7 +204,7 @@ async fn login_recovery_prints_exact_approved_text_with_optional_reason() {
         ("could not write the private credential file", "Couldn't sign you in, because this computer couldn't save your sign-in (the credentials file couldn't be written). Delete the newest token on your account's Personal tokens page, then run `sitecmd login` again."),
         ("could not save to the system credential store", "Couldn't sign you in, because this computer couldn't save your sign-in. Delete the newest token on your account's Personal tokens page, then run `sitecmd login` again."),
     ] {
-        let double = ConnectDouble::serve(vec![fixture("issued"), fixture("login"), fixture("secrets-unavailable")], None, &[]).await;
+        let mut double = ConnectDouble::serve(vec![fixture("issued"), fixture("login"), fixture("secrets-unavailable")], None, &[]).await;
         let interrupt = Interrupt::new();
         let store = ImmediateFailure { interrupt: interrupt.clone(), reason };
         let mut stdout = Vec::new();
@@ -208,6 +216,6 @@ async fn login_recovery_prints_exact_approved_text_with_optional_reason() {
         assert_eq!(stderr.lines().last(), Some(expected));
         assert_eq!(stderr.matches("Couldn't sign you in").count(), 1);
         assert!(!stderr.contains(reason), "raw store reason escaped its approved mapping");
-        assert_eq!(double.captured.await.unwrap().len(), 3);
+        assert_eq!(double.stop().await.len(), 3);
     }
 }

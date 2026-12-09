@@ -19,8 +19,9 @@ redaction. Its production code does no I/O and reads no clock.
   the module-side helpers the stand-in uses; `src/engine_abi/fixes.rs` and
   `src/engine_abi/local_site_wire.rs` hold fix and local page messages. Local page answers contain only check results.
 - `src/sync/`: the connected payload. `src/sync/wire.rs` and `src/sync/wire_grammar.rs` hold
-  validated wire identifiers; `src/sync/payload.rs` and `src/sync/snapshot.rs` hold the submission
-  shapes; `src/sync/fingerprint.rs` holds the project fingerprint key and its one-way digests.
+  validated wire identifiers; `src/sync/payload.rs` holds shared lifecycle and environment
+  labels, and `src/sync/snapshot.rs` holds snapshot types. `src/sync/fingerprint.rs` holds the
+  project fingerprint key and its one-way digests.
 - `src/vocab.rs`: `Severity`, `Category`, `CheckStatus`, `CheckResult`, and `IssueConfidence`.
 - `src/code_scan.rs`, `src/code_scan/abi.rs`, `src/code_domain.rs`, `src/identity.rs`: Code Scan
   reports, domains, and delimiter-aware check and producer rule identities.
@@ -61,8 +62,9 @@ key, never as source text or paths.
   Adding a file means adding it there. The same rule keeps `include!` paths literal and inside the
   crate, bans engine crate dependencies, and limits the `storable` gate to the engine.
 - `src/vocab.rs` keeps the canonical `Severity` and `Category` helpers, and
-  `/apps/desktop/src-tauri/src/core/scan_types.rs` re-exports them:
-  `/tools/scripts/lib/guardrail-protocol-vocab-rules.mjs`.
+  `/apps/desktop/src-tauri/src/core/scan_types.rs` re-exports them. See
+  `severity_string_helpers_are_canonical` and `the_list_is_the_ten_categories_in_order` in
+  `src/vocab.rs`.
 - Category labels are titles in Title Case, such as "AI Visibility" and "Privacy and Policies":
   `category_labels_are_title_cased` in `src/vocab.rs`.
 - `CheckResult` carries `IssueConfidence` with a serde default:
@@ -74,8 +76,14 @@ key, never as source text or paths.
 - `ProjectFingerprintKey` is never serializable and never prints its bytes, and the sync payload
   keeps `SCHEMA_VERSION` and bans finding content and source location fields:
   `/tools/scripts/lib/guardrail-sync-payload-rules.mjs`.
-- `src/route.rs` keeps `CANONICALIZER_VERSION`; a rule change is a new version:
-  `/tools/scripts/lib/guardrail-scan-scope-rules.mjs`.
+- `src/release.rs` references `src/route.rs`'s `CANONICALIZER_VERSION` at compile time.
+  A rule change uses a new version. See `the_canonicalizer_version_is_pinned` in
+  `src/route/tests.rs`.
+- Page body case folding preserves UTF-8 byte offsets. See
+  `body_lower_preserves_offsets_after_non_ascii_text` in `src/page.rs`.
+- Code Scan wire issues, reports, and coverage entries omit source excerpts. See
+  `code_issue_wire_output_omits_source_excerpts` and
+  `code_scan_report_wire_output_omits_source_excerpts` in `src/code_scan.rs`.
 - `src/storable.rs` applies Connect's credential-path classification to the parsed path alongside
   the other storage checks. `../../tests/fixtures/sync/route-cases.json` pins both decisions.
 - Text is redacted whole before it is truncated, sliced, or windowed, and scan evidence uses

@@ -118,6 +118,89 @@ impl From<CodeScanError> for crate::engine_abi::AuditFailure {
 mod tests {
     use super::*;
 
+    fn fixture_issue() -> CodeIssue {
+        CodeIssue {
+            id: "fixture".into(),
+            check_id: "fixture".into(),
+            category: "Security".into(),
+            severity: Severity::High,
+            title: "Fixture finding".into(),
+            description: "Fixture description".into(),
+            relative_path: "app.rs".into(),
+            absolute_path: "/project/app.rs".into(),
+            line: Some(7),
+            evidence: None,
+            why_now: None,
+            likely_fix: None,
+            confidence: IssueConfidence::High,
+            confidence_reason: None,
+            verify_hint: None,
+        }
+    }
+
+    #[test]
+    fn code_issue_wire_output_omits_source_excerpts() {
+        let public_issue = serde_json::json!({
+            "id": "fixture",
+            "checkId": "fixture",
+            "category": "Security",
+            "severity": "high",
+            "title": "Fixture finding",
+            "description": "Fixture description",
+            "relativePath": "app.rs",
+            "absolutePath": "/project/app.rs",
+            "line": 7,
+            "evidence": null,
+            "whyNow": null,
+            "likelyFix": null,
+            "confidence": "high",
+            "verifyHint": null
+        });
+
+        assert_eq!(serde_json::to_value(fixture_issue()).unwrap(), public_issue);
+    }
+
+    #[test]
+    fn code_scan_report_wire_output_omits_source_excerpts() {
+        let issue = fixture_issue();
+        let issue_json = serde_json::to_value(&issue).unwrap();
+        let report = CodeScanReport {
+            checked_at: "2026-01-01T00:00:00Z".into(),
+            framework: None,
+            issue_count: 1,
+            critical_count: 0,
+            high_count: 1,
+            medium_count: 0,
+            low_count: 0,
+            issues: vec![issue],
+            skipped_scopes: Default::default(),
+            coverage: vec![CodeScanCoverageEntry {
+                relative_path: "large.rs".into(),
+                reason: Refusal::TooLarge,
+            }],
+        };
+
+        assert_eq!(
+            serde_json::to_value(report).unwrap(),
+            serde_json::json!({
+                "checkedAt": "2026-01-01T00:00:00Z",
+                "framework": null,
+                "issueCount": 1,
+                "criticalCount": 0,
+                "highCount": 1,
+                "mediumCount": 0,
+                "lowCount": 0,
+                "issues": [issue_json],
+                "skippedScopes": {
+                    "nestedRepositories": 0,
+                    "gitignoredDirectories": 0,
+                    "sampleNames": []
+                },
+                "coverage": [{"relativePath": "large.rs", "reason": "too_large"}]
+            })
+        );
+    }
+
     #[test]
     fn cancelled_display_matches_frontend_contract() {
         let rendered = CodeScanError::Cancelled.to_string();

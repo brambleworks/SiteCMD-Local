@@ -54,6 +54,29 @@ fn a_metadata_offer_reads_from_the_open_root_after_rename() {
 }
 
 #[test]
+fn metadata_offers_do_not_read_past_the_byte_limit() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("guide.md"), b"123456789").unwrap();
+    symlink("guide.md", root.path().join("AGENTS.md")).unwrap();
+    let listing = list_project(root.path()).unwrap();
+    let inputs = project_inputs(&listing);
+    let offer = inputs
+        .request
+        .host
+        .files
+        .iter()
+        .find(|offer| offer.path.as_str() == "AGENTS.md")
+        .unwrap();
+    assert_eq!(offer.kind, AuditFileKind::Metadata {});
+
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
+    assert_eq!(
+        sitecmd_engine_host::wants::HostIo::read_offer(&io, offer.id, 4).unwrap(),
+        b"12345"
+    );
+}
+
+#[test]
 fn committed_metadata_links_to_private_dotenv_are_not_offered() {
     // A tracked metadata link can disguise a private dotenv as engine input.
     let root = tempfile::tempdir().unwrap();
@@ -91,8 +114,8 @@ fn committed_metadata_links_to_private_dotenv_are_not_offered() {
 
     let listing = list_project(root).unwrap();
     let inputs = project_inputs(&listing);
-    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases);
-    let mut budget = super::session_host::read_budget();
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
+    let mut budget = super::session_host::read_budget(inputs.remaining_text_bytes);
     for path in ["AGENTS.md", "example.info.yml", ".env.local"] {
         assert!(inputs
             .request
@@ -136,11 +159,11 @@ fn a_metadata_offer_retargeted_to_private_dotenv_is_refused() {
         .find(|offer| offer.path.as_str() == "AGENTS.md")
         .unwrap();
     let want = Want::OfferedFile { id: offer.id };
-    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases);
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
 
     fs::remove_file(&instructions).unwrap();
     symlink(".ENV.local", &instructions).unwrap();
-    let mut budget = super::session_host::read_budget();
+    let mut budget = super::session_host::read_budget(inputs.remaining_text_bytes);
     assert_eq!(
         answer(&inputs.request, &mut budget, &io, &want).into_parts(),
         (

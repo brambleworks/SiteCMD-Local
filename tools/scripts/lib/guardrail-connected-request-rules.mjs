@@ -12,15 +12,15 @@ const digest = (source) => createHash("sha256").update(source).digest("hex");
 const trusted = new Map([
   [
     `${BASE}src/connected_service/request_body.rs`,
-    "bb8c47a853ab052c7b05caf4b3ef50e0fd69ff52da02f8e83f91b90fd99fa797",
+    "04db76407ccc2ab5912826f6993159caa015195b5529fd1288e08752c0a1f6d8",
   ],
   [
     `${BASE}crates/protocol/src/sync/wire.rs`,
-    "d6daa05386e5401ff4e9f239ebf003ef726627a6dbab05a151ac515f6b8bcec0",
+    "962466080f008573d06b8de5838c3e2c732f54d3ca46d4704e3153cd8138e25e",
   ],
   [
     `${BASE}crates/protocol/src/sync/wire_grammar.rs`,
-    "995a0f9799e29458cb66672b7f5cd7b94ace8b79278a88d9c3624f0b09fb23b6",
+    "d0b0b5eb7bacf26c248198a0b7761be82928b7ee82aa56077ae4a996235a3bca",
   ],
   [
     `${BASE}crates/protocol/src/manifest.rs`,

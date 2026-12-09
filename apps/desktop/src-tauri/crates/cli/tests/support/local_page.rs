@@ -9,23 +9,32 @@ pub fn with_local_page<T: std::fmt::Debug>(
     respond: impl FnOnce(&mut TcpStream) + Send + 'static,
     run: impl FnOnce(&str, &Path) -> T,
 ) -> T {
+    with_local_pages([respond], run)
+}
+
+pub fn with_local_pages<T: std::fmt::Debug, const N: usize>(
+    responses: [impl FnOnce(&mut TcpStream) + Send + 'static; N],
+    run: impl FnOnce(&str, &Path) -> T,
+) -> T {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let (sent, received) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let mut reader = BufReader::new(&stream);
-        let mut request = String::new();
-        loop {
-            request.clear();
-            if reader.read_line(&mut request).unwrap() == 0 || request == "\r\n" {
-                break;
+        for respond in responses {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut request = String::new();
+            loop {
+                request.clear();
+                if reader.read_line(&mut request).unwrap() == 0 || request == "\r\n" {
+                    break;
+                }
             }
+            respond(&mut stream);
         }
-        respond(&mut stream);
         sent.send(()).unwrap();
     });
     let directory = tempfile::tempdir().unwrap();

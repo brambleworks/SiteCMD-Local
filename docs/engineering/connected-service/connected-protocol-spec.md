@@ -341,7 +341,7 @@ incompatible pair records `verification inconclusive`, never
 **Identity epochs.** Because occurrence records are durable, a
 `fingerprint_schema` or `canonicalizer` bump must not leave incompatible
 tombstones alive forever. The pair `(fingerprint_schema, canonicalizer)`
-is the record's identity epoch, and epoch migration mirrors key rotation:
+is the record's identity epoch. Epoch migration uses complete coverage:
 
 - Records from an older epoch are never matched against new-epoch
   observations (comparability already forbids it); while they remain,
@@ -365,7 +365,7 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
 - **Owner:** the project. The shipped desktop generates the key locally:
   32 random bytes, never derived from anything.
 - **Storage:** the desktop stores the key in the OS keychain. The CLI
-  reads it from an encrypted connection export. The key stays out of
+  reads it from the connection export. The key stays out of
   SQLite, repository configuration files, and submission payloads.
 - **The server never holds it.** Nothing in the protocol transmits the key
   or anything derived from it except the HMAC outputs and a one-way key
@@ -387,23 +387,24 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
   regard to case), and that person's own connected GitHub identity must
   still administer it. The installation must be active, and an initial
   hosted observation must have applied before the first code baseline.
-  A non-rotation request is refused after connection secrets were written;
+  A non-rotation request is refused after the connection secret was written;
   `--rotate` is refused while no key exists. A retry before its earlier
-  baseline aborts that earlier connect claim and burns its version. A
-  retry after its baseline, while connection secrets remain unwritten,
-  is treated as a rotation even without `--rotate`. A claim belonging to
-  another caller remains in progress. The first accepted complete project
-  baseline completes the claim; the server never receives the key itself.
-- **Distribution to CI:** the CI door needs the key to compute matching
-  code fingerprints inside the checkout. It travels as one secret
-  alongside the CI token, pasted into the repository's secret store once.
-- **Distribution to a second desktop:** an explicit local export and
-  import of the site connection. The export file is encrypted and
-  authenticated under a user-supplied passphrase, contains the site
-  connection metadata and the fingerprint key, and **never contains any
-  credential**, so the export authorizes nothing by itself. There is no cloud
-  channel for the key, by construction, because any cloud channel would
-  put it on SiteCMD infrastructure.
+  baseline aborts that earlier connect claim and burns its version. After
+  a first connection applies its baseline, a retry while its connection
+  secret remains unwritten is treated as a rotation even without `--rotate`.
+  A claim belonging to another caller remains in progress. The first accepted
+  project baseline completes the first connection's claim even if coverage
+  is incomplete. A rotation baseline is staged until the provisioning report
+  commits.
+- **Distribution to CI:** the CLI writes the versioned connection export to
+  `SITECMD_CONNECTION` alongside the separate App-written CI token. The
+  export is JSON with `schema_version: 1`, `site_id`, `fingerprint_key_version`,
+  and the hex-encoded
+  `fingerprint_key`. The CLI refuses any other format version. CI reads the
+  secret from the environment or the same format from a local file.
+- **Local transfer:** a connection export carries site metadata and the
+  fingerprint key without service credentials. Treat it as secret material.
+  SiteCMD infrastructure never receives the key.
 - **Account access is separate from key transfer.** Direct client access
   requires a personal token with the required scope and site access. The
   shipped desktop instead sends an installation token, refused with `401`.
@@ -421,22 +422,36 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
      `fingerprint_key_version + 1` to exactly one claim
      (atomic insert). While a claim is pending, another claim answers
      `409 rotation_in_progress` with the pending version and commitment.
-  2. A pending claim ends one of three ways: **completion**, **abort**
+  2. A pending dashboard claim ends one of three ways: **completion**, **abort**
      (`POST /v1/sites/{site}/key-rotations/abort`, a signed-in person
      in the account), or **expiry** after 72
      hours. After abort or expiry a new claim may be made; the aborted
      version number is burned, never reused. This replaces any looser
      "supersede the winner" notion: exactly one pending claim exists at a
      time, and only abort or expiry clears it.
-  3. **Completion requires a code snapshot with complete project
+  3. **A dashboard claim requires a code snapshot with complete project
      coverage** (`kind: "project"`, `complete: true`, no exceptions)
-     under the new version and commitment. A partial snapshot
-     (`rule_set` coverage, or any exceptions) advances nothing and can
-     never complete a rotation: completion atomically switches the
-     current version and retires every old-version occurrence record and
-     correlation pair, and retiring state that a partial snapshot did not
-     re-establish would erase it. Until completion, the previous version
-     remains current for enforcement.
+     under the new version and commitment. A partial snapshot advances
+     nothing for a dashboard claim because retiring the previous version
+     would erase evidence the snapshot doesn't reestablish. A submission
+     attempting this claim without complete project coverage answers
+     `409 rotation_incomplete`. The claim completes when Connect applies
+     a qualifying snapshot.
+
+     **A connection rotation accepts a code snapshot with project coverage
+     even if it's incomplete.** The baseline must use the version and
+     commitment from its approved connection. The baseline stages the
+     snapshot, and the provisioning report applies it. In either flow,
+     completion atomically switches the current version and retires
+     occurrences and correlation pairs from the previous version. Until
+     completion, the previous version remains current for enforcement.
+
+     A completed connection rotation retires previous-version occurrences
+     without establishing absence. A group with no in-scope occurrence
+     under the current key is dormant. It keeps its stored state, drops
+     out of open issue counts and listings, and can't start a fix attempt.
+     It shows again when a later snapshot reports it under the current key.
+
   4. The rotation response and `GET /v1/sites/{site}/state` report the
      migration status: current version, pending claim if any, the key
      version and commitment of the most recent CI submission, and which
@@ -448,10 +463,10 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
      not-yet-updated CI secret fails visibly in the user's own pipeline.
 - **Loss:** the key exists only in user custody, so losing every copy
   (every keychain entry, every export, the CI secret) is unrecoverable by
-  design. Recovery is rotation: claim a new epoch, resync with complete
-  coverage, reprovision CI. Code occurrence records and correlation pairs
-  recorded under the lost version become unresolvable history and are
-  retired at completion. Web identity, group lifecycle, deployments, and
+  design. Recovery through `sitecmd connect <url> --rotate` claims a new epoch,
+  sends a project baseline, and reprovisions CI. Code occurrence records
+  and correlation pairs recorded under the lost version become unresolvable
+  history and are retired at completion. Web identity, deployments, and
   alert history are unkeyed and survive intact.
 
 ## Lifecycle on the wire
@@ -479,8 +494,7 @@ behavior must not depend on whether a laptop is awake:
   and no laptop is required. Expiry does not alert (the issue is known);
   it re-enters active views and digests.
 - `{ "kind": "ignored", "reopen_on_reobservation": true }` - the
-  desktop's local rule that ignore is temporary
-  (`reconcile_reobserved_lifecycle` in `db/scan_run_projection.rs`),
+  desktop's local rule that ignore is temporary,
   encoded as user policy. Either a synced local scan or a hosted
   observation may execute it: re-observation transitions the group to
   `active`, and the recorded event attributes the transition to the
@@ -912,9 +926,8 @@ to make sure the distinction survives to that layer. `active`,
 Sync is partitioned by submitter and by source, and every submission
 names exactly what its coverage proves. Nothing can delete state it does
 not own, and absence is meaningful only where coverage proves
-observation, which is already the local model's rule ("only successful
-coverage may resolve absent findings", `ScanCoverageManifest` in
-`core/normalized_scan.rs`).
+observation. The shared `covers` function in `crates/protocol/src/coverage.rs`
+requires successful coverage of the pair.
 
 - **Desktop submission** (`POST /v1/sites/{site}/sync/desktop`,
   signed in or a personal token with `submit`): one request carrying one or both source-specific
@@ -1158,9 +1171,9 @@ A snapshot updates only what its coverage proves, at pair granularity:
 web snapshot covering three routes updates the web occurrences of exactly
 the pairs its coverage claims and does not except; occurrences on
 uncovered routes, and occurrences whose pair is excepted, persist
-untouched with their existing evidence. A code snapshot with `project`
-coverage covers the code partition; with `rule_set` coverage it covers
-only those rules' pairs. Absence resolution respects pair coverage;
+untouched with their existing evidence. A code snapshot with complete,
+unexcepted `project` coverage covers the code partition. With `rule_set`
+coverage it covers only those rules' pairs. Absence resolution respects pair coverage;
 presence needs only the pair's own successful execution; and there is no
 route-level wholesale replacement.
 
@@ -1244,21 +1257,31 @@ never from group-set emptiness**, because a legitimate bootstrap can
 contain zero groups and must still commit the phase transition.
 
 `POST /v1/connect/baseline` accepts `{ schema_version: 1, site_id,
-snapshot }`, with one code snapshot and the 4 MiB submission body ceiling,
+snapshot }`, with one code snapshot with project coverage and the 4 MiB submission body ceiling,
 under the approved connection token. It uses the desktop lane and the
 producer `connect:<code_id>`, with submission sequence 1. On a site with no
 `bootstrapped_at`, it imports an empty group set and the code snapshot as
-its bootstrap; on a connected site it applies that snapshot as a rotation.
+its bootstrap. Connect doesn't retain the coverage manifest or per-file
+scan records. An incomplete snapshot can't prove absence, so nothing it
+didn't read counts as clean or verified absent.
+For a rotation, Connect validates and stages the snapshot under the one-hour
+setup grant until the provisioning report commits. It can stage either
+complete or incomplete project coverage. A rotation baseline with another
+coverage kind answers `409 rotation_incomplete`.
 The response is `200 { status: "bootstrapped" | "applied", key_version, withheld_routes }`.
+A staged rotation answers `status: "applied"` before the provisioning report
+applies the snapshot and activates the new key.
 `withheld_routes` counts distinct paths omitted by the route storage policy.
-It records `baseline_at` atomically with the evidence and the key's
-completion, and writes no finding alert intent. Activity records
-`code_connected` or `connection_keys_replaced` for the approved operation.
+It records `baseline_at` atomically with applying the first baseline or
+staging the rotation and writes no finding alert intent. Activity records
+`code_connected` on every first connection, including sites already
+bootstrapped by hosted scans, and `connection_keys_replaced` when the
+provisioning report applies the rotation.
 Without a standing refusal, a second baseline is `409 baseline_recorded`.
-A mismatched commitment, incomplete project coverage, or unclaimed version is respectively
-`409 key_commitment_mismatch`, `409 rotation_incomplete`, or
-`409 unclaimed_key_version`. The snapshot must use the exact version the
-approval claimed. Erasing the site before the baseline is `401`.
+A mismatched commitment or unclaimed version is respectively
+`409 key_commitment_mismatch` or `409 unclaimed_key_version`. The snapshot
+must use the exact version the approval claimed. Erasing the site before
+the baseline is `401`.
 A standing setup refusal recorded after approval is also refused before
 applying the baseline: `409 ci_token_refused`, `409 setup_pull_request_refused`
 or `409 repository_unlinking`. Suspension takes precedence and answers
@@ -1266,7 +1289,7 @@ or `409 repository_unlinking`. Suspension takes precedence and answers
 A repeated baseline answers a standing refusal before `baseline_recorded`.
 The baseline receipt also checks the repository state it observed and refuses
 a suspended GitHub connection for the approving person and installation; a
-change during planning rolls back the baseline, key completion and receipt
+change during planning rolls back the bootstrap or staging and its receipt
 together.
 
 Bootstrap carries the group set with, for every group whose local state
@@ -1582,27 +1605,33 @@ there is no such thing as an unlisted way in.
   write revokes its minted token. Revoking this App token through the site
   token route, secret scanning or site disconnect clears `ci_token_id`,
   `ci_token_written_at` and `secrets_provisioned_at` in the same transaction;
-  after reconnect where needed, the next minute pass writes a replacement. The connection export and its passphrase are written
-  by the CLI; Connect never receives either. Provisioning completes only when
-  both the App CI token and the two connection secrets have written stamps.
+  after reconnect where needed, the next minute pass writes a replacement.
+  The CLI writes `SITECMD_CONNECTION` directly to GitHub. Provisioning
+  completes once both the App CI token and the connection secret have written stamps.
 - **Connection token.** An approved `sitecmd connect` code redeems once at
   `POST /v1/cli/token` for `{ kind: "connect", connection_token, site_id,
-site_url, key_version, repository }`. The `sitecmd_cnx_` token is stored
+site_url, key_version, rotation, repository }`. The required boolean
+  `rotation` reflects the approved decision. It is `false` for a first
+  connection and `true` for a rotation, including a rerun approved as a
+  rotation after an earlier secret write remained unrecorded. The
+  `sitecmd_cnx_` token is stored
   only as its SHA-256 hash and expires 3,600 seconds after redemption.
   It binds the approving account and person, site, repository, and claimed
   key version. It reaches only the connection doors, never account or CI
-  operations. Completion of provisioning ends it. An unknown, expired,
-  completed, erased, disconnected, superseded by a later key claim, or no longer linked
-  connection answers the uniform `401 unauthorized`.
+  operations. An accepted provisioning report closes the baseline and
+  secrets-token doors. An unknown, expired, erased, disconnected, or no
+  longer linked connection answers the uniform `401 unauthorized`. A new
+  key claim can end an unfinished connection before a rotation baseline
+  is staged.
 - **Secrets token.** After its baseline, a connection token calls
   `POST /v1/connect/secrets-token` once for `{ token, expires_at, repository }`.
   Connect rechecks repository admin access with the approving person's own
   GitHub user id. The GitHub installation token requests exactly
   `repository_ids: [<linked repository id>]` and `permissions: { secrets: "write" }`.
-  Connect stores no copy. The CLI writes `SITECMD_CONNECTION_EXPORT` and
-  `SITECMD_CONNECTION_PASSPHRASE`, revokes this token through GitHub, then
+  Connect stores no copy. The CLI writes `SITECMD_CONNECTION`,
+  revokes this token through GitHub, then
   reports `{ token_revoked: boolean }` to `POST /v1/connect/secrets-provisioned`.
-  A false records the revoke failure and still records the secrets as written.
+  A false records the revoke failure and still records the connection secret as written.
   With setup available, before the baseline issuance answers
   `409 baseline_required`; a second
   issuance answers `409 connection_spent`. The admin and connection checks
@@ -1611,8 +1640,8 @@ site_url, key_version, repository }`. The `sitecmd_cnx_` token is stored
   setup refusal is a specific `409 ci_token_refused`,
   `409 setup_pull_request_refused`, or `409 repository_unlinking` at either
   secrets door. The first two carry the existing setup permission sentences.
-  The unlinking refusal carries: "SiteCMD is unlinking this repository. Once
-  it finishes, link it again in the site's Settings, then run the command again."
+  The unlinking refusal carries: "This repository is being unlinked. Once
+  that finishes, link it again in the site's Settings, then run the command again."
   Suspension takes precedence over
   a setup refusal at lookup, approval and all three connection doors. Thus a
   repository both suspended and unlinking is installation_suspended, with the
@@ -1620,18 +1649,24 @@ site_url, key_version, repository }`. The `sitecmd_cnx_` token is stored
   in its connection view; approval refuses before claiming a key.
   A report before issuance answers `409 connection_spent`. An accepted
   report answers `200 { provisioned: boolean, workflow_state: "setup_pending" |
-"setup_pr_open" | "installed" | "setup_pr_closed" }` and ends the connection token,
-  even if the App CI token is still awaiting its write. Later calls answer
-  `401 unauthorized`. All three secrets count as provisioned once both
-  writers have recorded their writes. With an installed workflow, that
-  releases jobs awaiting setup. A rotation's report writes a fresh App CI
-  token before revoking its predecessor. A transient failed CI write or setup
-  already in progress answers `503 unavailable` and leaves the report
-  retryable. A recorded setup refusal instead answers its specific 409.
-  A lost issuance answer or an unreported secrets write is recovered by
-  running the same command again, including `--rotate` for an explicit
-  rotation. The next approved key claim ends the old run, and an unfinished
-  first connection is rotated automatically.
+"setup_pr_open" | "installed" | "setup_pr_closed" }`. The same connection token
+  can replay the saved report receipt until it expires while its connection
+  remains valid. Both secrets count as provisioned once both writers have
+  recorded their writes. With an installed workflow, that releases jobs
+  awaiting setup. A rotation report applies the staged baseline, activates
+  the new fingerprint key, and marks the CI token as awaiting replacement in
+  the same transaction. Its receipt always reports `provisioned: false`.
+  First connect also reports `false` while the CI token write is pending.
+  The repository setup pass writes `SITECMD_CI_TOKEN` and retries transient
+  failures. For a replacement, it revokes the predecessor only after GitHub
+  accepts the write. Setup already in progress answers `503 unavailable` and
+  leaves the report retryable. A recorded setup refusal answers its specific 409.
+  For a lost issuance answer or an unreported secrets write during first
+  connection, run the same command again. The approved claim rotates the key
+  for the unfinished connection automatically. While a rotation is staged,
+  another approval answers `409 rotation_in_progress`. The staged rotation
+  expires no later than one hour after code redemption. After it expires,
+  run `sitecmd connect <url> --rotate` again to recover an unfinished rotation.
 - **Minted bearer format.** Personal, CI, job, and connection tokens use
   `sitecmd_<kind>_` followed by 30 base62 body characters and a six-character
   base62 CRC32 checksum. The kinds are `pat`, `ci`, `job`, and `cnx`.
@@ -1660,12 +1695,11 @@ site_url, key_version, repository }`. The `sitecmd_cnx_` token is stored
   checks against submitted deployment facts, not an alternative scope. It
   can submit deployments, CI sync payloads, and coverage for its site. Its
   only state read is `GET /v1/sites/{site}/deployment-head`, which returns
-  the active ordering authority only when the credential's immutable
-  repository, workflow, and ref pins derive that selected authority, plus the
-  current provider deployment id and an explicit `submission_attestation`
-  capability. Workflow-pinned credentials report `github_oidc` even when they
-  do not own the selected authority, while generic credentials report
-  `unattested`. Generic and non-selected credentials see a null authority and
+  the active ordering authority only when the credential's stored authority
+  matches it, plus the current provider deployment id and an explicit
+  `submission_attestation` capability. Workflow-pinned credentials report
+  `github_oidc` even when they do not own the selected authority, while generic
+  credentials report `unattested`. Generic and non-selected credentials see a null authority and
   continue in the history-grade lane; the response returns no findings,
   groups, account data, or lifecycle state. The other read-shaped answer is
   the gate verdict: `POST /v1/sites/{site}/gate` evaluates a candidate
@@ -1748,6 +1782,15 @@ bound to one site, shown once, stored hash-only in this service's own
 store, and listed and revoked by a public handle. Every CI door checks
 subscription admission on each request and answers
 `403 entitlement_suspended` when the account cannot watch its sites.
+
+In `POST /v1/sites/{site}/tokens`, a supplied `workflow_ref` is the trusted
+GitHub workflow file path `owner/repo/.github/workflows/name.yml` or
+`owner/repo/.github/workflows/name.yaml`. It must omit the `@ref` suffix and
+name a workflow within the supplied `repository`. Supplying it requires
+`repository` and `repository_id`. A malformed or suffixed path returns
+`400 malformed_request` with detail naming `workflow_ref`. Supply an optional
+exact ref constraint in the separate `ref` member.
+
 `POST /v1/sites/{site}/gate` evaluates a candidate's code fingerprints
 against the baseline and answers with the new identities and a verdict,
 persisting nothing; a repo guardrail fails the build if that module ever
@@ -1759,9 +1802,9 @@ and 404s on every other route, because the binding is the authorization and a
 runner's secret store is readable by anyone who can edit a workflow file. The
 cursor read returns only the selected authority and current deployment id;
 every other reach is a write, and every surface describing the credential
-names all four. `sitecmd gate` builds its candidate
-through the same payload builder desktop sync uses, so the gate cannot
-disagree with sync about what a finding is, and the composite action at
+names all four. `sitecmd connect`, `sitecmd connected --submit`, and `sitecmd gate`
+share the CLI's `build_code_snapshot`
+payload builder. The composite action at
 `.github/actions/sitecmd-gate` installs the published CLI and reports a
 blocked merge as exit 1 and an unreachable service as neither. An inactive
 account's CI doors and fix-job doors answer `403 account_inactive`, and on
@@ -1843,9 +1886,9 @@ routes per source address per resource).
 | --------------------------------------- | ------------------------------------------------------------ | ---------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /v1/cli/codes`                    | The code flow; no grant before signed-in dashboard approval  | A retry starts a new code          | 15 minutes                             | Issues device and user codes; 2048-byte body limit                                                                                                 |
 | `POST /v1/cli/token`                    | The device code, with a signed-in decision before any grant  | One token delivery per code        | 15 minutes                             | Polls approval and redeems once; 2048-byte body limit                                                                                              |
-| `POST /v1/connect/baseline`             | The connection token one approved code handed over           | One baseline per connection        | One hour after code redemption         | Records the first code baseline and completes the approved key claim; 4 MiB body limit                                                             |
+| `POST /v1/connect/baseline`             | The connection token one approved code handed over           | One baseline per connection        | One hour after code redemption         | Applies the first code baseline or stages the rotation baseline; 4 MiB body limit                                                                  |
 | `POST /v1/connect/secrets-token`        | The connection token one approved code handed over           | One issuance per connection        | One hour after code redemption         | Rechecks the approving person's admin access and issues a GitHub token for secrets write in the linked repository alone                            |
-| `POST /v1/connect/secrets-provisioned`  | The connection token one approved code handed over           | One accepted report per connection | One hour after code redemption         | Records the CLI's secrets write and token revocation result, refreshes the App CI token on rotation, and ends the connection; 4096-byte body limit |
+| `POST /v1/connect/secrets-provisioned`  | The connection token one approved code handed over           | One accepted report per connection | One hour after code redemption         | Records the connection secret write and token revocation result, applies staged rotation, and saves the provisioning receipt; 4096-byte body limit |
 | `POST /v1/hooks/github-secret-scanning` | GitHub ECDSA signature over raw body                         | Revocation is idempotent           | n/a                                    | Leaked-token feedback and security notice; 1 MiB body limit                                                                                        |
 | `POST /v1/hooks/github`                 | `X-Hub-Signature-256`: HMAC-SHA256 over raw body             | No                                 | n/a                                    | GitHub App `pull_request` deliveries for setup and fix pull requests, `installation` deliveries, and `installation_repositories` deliveries        |
 | `POST /v1/fix-jobs/{id}/claim`          | `X-GitHub-OIDC-Token`, checked against the job binding       | One claim per purpose              | OIDC validity                          | Issues a purpose-scoped job token for execute or publish                                                                                           |
@@ -2037,9 +2080,8 @@ nothing else, which is the honest answer.
   from the record that a takeover does not change, so a receiver that
   deduplicates by that key sees one effect. Generic deploy hooks do not
   use the header: they deduplicate by `(site_id, event_id)` in the
-  deploy-door receipts (`site_hook_receipts`). Local precedent exists in
-  `scan_executions.idempotency_key UNIQUE`; server precedent in the
-  activation nonce and the hashed webhook event id.
+  deploy-door receipts (`site_hook_receipts`). The service also deduplicates
+  activation nonces and hashed webhook event IDs.
 - **Limits, v1 values:** request bodies are bounded per route (4 KiB
   unless the route states otherwise; restore reapplication uses this
   default. A route that takes an `Idempotency-Key` and reads no body of
@@ -2168,9 +2210,9 @@ personal tokens answer `403 signed_in_required`):
 - `GET /v1/github/connections/{installation}/repositories`
   (`github.repositories.list`) accepts a positive integer `page`, default 1,
   and returns at most 100 of this person's administered ids, ordered by id,
-  as `{ repositories: [{ repository_id, full_name, default_branch, linked_site_id }], next_page }`.
+  as `{ repositories: [{ repository_id, full_name, linked_site_id }], next_page }`.
   The erasure refusal list is excluded before counting or slicing ids.
-  Names and default branches are read live
+  Names are read from GitHub
   with one installation token restricted to exactly this page's ids and
   `metadata: read`, revoked after use. No token can cover a repository in
   the erasure refusal list. `linked_site_id` is nullable and names only a
@@ -2201,8 +2243,8 @@ tokens with `403 signed_in_required`):
   `503 unavailable`. GitHub failures during setup leave the link standing
   for the minute pass to retry.
 - `DELETE /v1/sites/{site}/repository` (`site.repository.unlink`) revokes
-  the App's CI credentials, deletes `SITECMD_CONNECTION_EXPORT`,
-  `SITECMD_CONNECTION_PASSPHRASE` and `SITECMD_CI_TOKEN`, closes an open setup
+  the App's CI credentials, deletes `SITECMD_CONNECTION` and
+  `SITECMD_CI_TOKEN`, closes an open setup
   pull request and removes the link. A ledger outage does not fail the unlink.
   `200` returns `{ secrets: deleted }`, or `{ secrets: unreachable }` when
   GitHub could not delete the secrets; either answer removes the local link.
@@ -2229,7 +2271,7 @@ The repository view returned by these writes and the existing repository read
 includes `ci_token_id`, `ci_token_written_at`, `connection_secrets_written_at`,
 `setup_refusal` (null, `ci_token`, `setup_pull_request` or `unlinking`) and
 `installation_state` (`active` or `suspended`), beside its repository ids,
-name, branch, workflow state and timestamps. Token ids and stamps are metadata,
+name, workflow state and timestamps. Token ids and stamps are metadata,
 never credentials. The minute pass attempts at most 25 unfinished links,
 with never-attempted links first and older attempts before newer attempts,
 so links that keep failing do not starve later links. Disconnected sites,
@@ -2251,8 +2293,8 @@ the stored state; both answer `503 unavailable` so redelivery re-reads GitHub.
 `unlinking`. Removing an installation or repository immediately marks the
 link `unlinking` and revokes its App CI credentials as `access_lost`; a
 redelivery finishes unlinking once setup releases its claim. The repository's
-Actions secrets remain. Activity names the two connection secrets to remove
-only when `connection_secrets_written_at` records their provisioning.
+Actions secrets remain. Activity names `SITECMD_CONNECTION` for removal
+only when `connection_secrets_written_at` records its provisioning.
 
 Setup pull-request deliveries are fenced by GitHub's `updated_at`. A merge
 records `installed` only after Connect reads a workflow on the linked default
@@ -2288,10 +2330,10 @@ The released Action commit must be a 40-character hex SHA named in
 calls the reusable workflow at that same pinned commit and runs only when
 prepare outputs `publish = true` and an immutable candidate artifact ID. The
 build job passes its verdict as a job output. Publish requires a passing verdict
-and a matching regenerated Git tree for template edits. The caller passes `SITECMD_CONNECTION_EXPORT`
-and `SITECMD_CONNECTION_PASSPHRASE` as secrets to the reusable workflow,
-which exposes them only to the `publish-job` step. The CLI decrypts the
-export for issue briefs to verify the freshly audited file against the
+and a matching regenerated Git tree for template edits. The caller passes
+`SITECMD_CONNECTION` as a secret to the reusable workflow,
+which exposes it only to the `publish-job` step. The CLI reads the
+plaintext export for issue briefs to verify the freshly audited file against the
 claimed location hash before asking for an issue token. Rejections report
 structured outcomes to Connect and keep diagnostics in the Actions log.
 
@@ -2313,10 +2355,11 @@ Site lifecycle (signed in through the dashboard):
 - `PUT /v1/sites/{site}/scope` - the scan scope (routes and expected
   check families), guarded by `scope_revision`; semantics in the
   scan-scope section.
-- `PUT /v1/sites/{site}/ordering-authority` - select or change the
-  environment's ordering authority, guarded by the current authority
-  epoch; the transition semantics live in the deployment-ordering
-  section.
+- `PUT /v1/sites/{site}/ordering-authority` selects the environment's
+  ordering authority by the public `token_id` of a live CI credential on
+  that site. Use the current `ordering_authority_epoch` from site state as
+  `based_on_epoch`. See the deployment-ordering section for the transition
+  and seed rules.
 - `POST /v1/sites/{site}/key-rotations` - claim the next fingerprint key
   version; `POST /v1/sites/{site}/key-rotations/abort` - clear a pending
   claim (see key custody).
@@ -2342,6 +2385,12 @@ State and sync:
   and occurrence summaries, the current deployment head with its
   ordering watermarks and the key-migration
   status (current version, pending claim, per-actor version watermarks).
+  The response always includes the nonnegative integer
+  `ordering_authority_epoch`. Its value starts at zero and increases on
+  each authority transition. It remains available when `ordering_authority`
+  is null.
+  The optional `current_deployment.target` is nullable and uses `production`,
+  `preview`, `staging`, or `development`.
   Entitlement is returned by `GET /v1/account`, not site state.
 - `POST /v1/sites/{site}/sync/desktop` - the desktop submission
   (signed in or a personal token with `submit`), including bootstrap.
@@ -2350,10 +2399,11 @@ State and sync:
 - `POST /v1/sites/{site}/deployments` - deployment facts without a code
   scan (CI token).
 - `GET /v1/sites/{site}/deployment-head` - the ordering authority, when the
-  CI token's mint-time workflow pins own it, and current provider deployment
+  CI credential's stored authority matches it, and current provider deployment
   id, plus `submission_attestation` (`github_oidc` for a workflow-pinned
-  credential, `unattested` for generic CI). A generic or non-selected token
-  receives a null authority.
+  credential, `unattested` for generic CI). With a selected authority and no
+  current deployment, the cursor includes `publish_sequence`. A generic or
+  non-selected token receives a null authority.
 - `POST /v1/sites/{site}/sync/ci` - the CI submission with embedded
   deployment (CI token).
 - `POST /v1/sites/{site}/gate` - the pre-merge gate verdict (CI
@@ -2972,28 +3022,40 @@ CI token:
   GitHub OIDC token alongside the `sitecmd_ci_` credential. Connect
   validates issuer, audience (the connect origin), and token
   lifetime, then binds the `repository_id`, `sha`, `ref`, and
-  `workflow_ref` claims. `provenance.kind: "exact"` is granted only
-  when the OIDC `sha` equals the submission's deployment SHA **and**
-  the claims match the constraints recorded on the CI token at
-  creation: the repository identity, and an expected `workflow_ref`
-  pattern plus ref constraint the user pins when minting the token
-  (the trusted workflow is chosen once, not inferred per request). A
-  submission whose OIDC claims fall outside the pinned constraints is
-  rejected with a visible error, not silently downgraded, because a
-  wrong-workflow submission is a misconfiguration or an attack and
-  either deserves a loud answer. The claims used are recorded on the
-  submission for audit. The shipped CLI obtains this witness from GitHub's
+  `workflow_ref` claims. For `provenance.kind: "exact"`, the OIDC `sha` equals
+  the submission's deployment SHA. The claims match the credential's mint-time
+  repository identity and workflow path, and the ref claim matches the optional
+  exact ref pin. Connect stores a lowercase HMAC-SHA256 digest of the ref and the
+  key ID used to compute it. The HMAC key is derived with HKDF-SHA256 using the
+  label `sitecmd/ref-pin/v1` and a member of Connect's content MAC keyring. Keep
+  that member while any token pinned under it is retained, including revoked
+  tokens. An unavailable keyring or key ID returns `503 unavailable`. A ref that
+  fails comparison with an available key returns `403 provenance_rejected` with
+  reason `ref_mismatch`. The audit event records repository identity, commit SHA,
+  and the workflow path before `@`. The ref claim is discarded after verification.
+  The shipped CLI obtains this witness from GitHub's
   runner-provided `ACTIONS_ID_TOKEN_REQUEST_URL` and
   `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, with the connect origin as audience; the
   job must grant `permissions: id-token: write`. A GitHub Actions submission
   that cannot obtain the witness fails visibly rather than silently entering
   the generic lane.
-- **App token pins.** The App's `SITECMD_CI_TOKEN` records the linked
-  repository's `owner/name`, immutable repository id,
-  `owner/name/.github/workflows/sitecmd.yml` as `expected_workflow_ref`,
-  and `refs/heads/<default_branch>` as `expected_ref`. The workflow prefix
-  has no `@ref` suffix; the separate exact ref pin supplies that constraint.
-  Provisioning never substitutes a generic CI credential for these pins.
+- **App token pins.** The App's `SITECMD_CI_TOKEN` pins the linked repository's
+  `owner/name`, immutable repository ID, workflow path
+  `owner/name/.github/workflows/sitecmd.yml`, and exact constraint
+  `refs/heads/<default_branch>`. Connect reads the current default branch from
+  GitHub's installation repository listing when it prepares the pin. Connect
+  stores the workflow path and the keyed digest and key ID for the ref
+  constraint. When the App replaces a credential with the same repository ID
+  and workflow path, it carries over the previous stored ordering authority
+  if both credentials omit the ref constraint or the new ref verifies against
+  the previous pin. Re-provisioning after the linked token ID is cleared
+  searches this site's CI credentials for the same repository ID and workflow
+  path, including retained revoked credentials. Connect checks credentials
+  with the site's selected authority first. The first credential whose ref
+  pin verifies against the new ref, or whose ref constraint and the new one
+  are both absent, supplies its stored authority. The replacement pin is
+  computed under the active key. When no candidate matches, Connect derives
+  the authority for the new pins. Provisioning uses a workflow-pinned CI credential.
 - **Generic CI is `unattested`, permanently non-governing and
   non-causal.** Not `compatible`: that kind carries the RFC's
   known-ancestor-with-unchanged-files predicate, which an unverified
@@ -3014,7 +3076,13 @@ CI token:
   itself: a compromised trusted workflow can lie about its own
   checkout, which is exactly the boundary every OIDC-based deploy
   trust model shares, and is stated here so nobody mistakes the
-  guarantee for more. Rotation and revocation are unchanged.
+  guarantee for more. A key rotation replaces the App's CI token in the
+  repository setup pass after the provisioning report commits. The pass
+  revokes the predecessor after GitHub accepts the replacement.
+
+Manifest publication verifies the allowlisted workflow and exact ref. Stored
+publisher provenance contains the repository identity, commit SHA, and the
+workflow path before `@`.
 
 ## Storage
 
@@ -3539,13 +3607,26 @@ respectively; the desktop does not send them to Connect.
 A deployment record is keyed
 `(site_id, provider, provider_deployment_id)` and stores the
 pipeline's deployment facts: target, provider creation time, commit SHA
-and ref, previous SHA when the submitter supplies it, and receipt time.
+as the source revision, previous SHA when the submitter supplies it, and
+receipt time.
 Rebuilds and rollbacks are ordinary records: the same SHA deployed twice
 is two records, because each publication has its own deployment identity.
 Records are created by `POST /v1/hooks/{site}/deploy`, by
 `POST /v1/sites/{site}/deployments`, or embedded in a CI submission. All
 three use the `ci` namespace in the `provider` field and converge on the
 same identity key.
+
+Each deployment object omits `ref`. A present `ref` member, including null,
+returns `400 malformed_request` with the detail `A deployment must omit ref.`
+This check precedes OIDC verification for CI submission. Deployment responses,
+site overview, and history exports omit Git refs. Deployment outage evidence
+quotes the commit SHA.
+
+When supplied, `target` is exactly one of `production`, `preview`,
+`staging`, or `development`. Both `provider_deployment_id` and
+`predecessor_deployment_id` are 1 to 128 ASCII bytes. The first character
+is a letter, digit, or underscore. The remaining characters are letters,
+digits, or one of `_ . : / + -`.
 
 Redelivery for a known deployment identity with matching facts succeeds.
 When neither deployment facts nor the head changes, the CI deployments
@@ -3556,7 +3637,7 @@ a new event id follows create-or-match.
 Optional facts omitted by one delivery can be supplied by another and
 enrich the record. Every accepted record stores `immutable_facts_hash`,
 SHA-256 over its complete known canonical fact set: provider, provider
-deployment id, commit SHA, ref, previous SHA, target, and provider creation
+deployment id, commit SHA, previous SHA, target, and provider creation
 time, including explicit nulls. Enrichment updates the hash under
 compare-and-swap. A disagreement about a mutually stated immutable fact,
 a conflicting ordering upgrade, or a causal ordering position claimed by
@@ -3601,27 +3682,57 @@ the strongest fact it carries as `ordering`:
 namespaces have independent watermarks and cannot share the head.
 The authority is a concrete identity:
 `{ "kind": "publish_attestation", "authority_id": "…", "epoch": n }`,
-where `authority_id` pins one attestation namespace and `epoch` increments
-on every transition. Exactly one authority is active per environment,
-stored as environment state independent of the deployment head, because a
-site may select its authority before its first deployment ever happens.
-The transition is its own operation,
-`PUT /v1/sites/{site}/ordering-authority`, dashboard-session authorized,
-idempotent, and guarded by the current
-epoch, and it is recorded as an event.
+where `authority_id` pins one attestation namespace. Its format is
+`github:<repository id>:<hash>`. The positive repository ID is 1 to 20
+ASCII digits with no leading zeros, and the SHA-256 hash is exactly 64
+lowercase hexadecimal digits. When minting a workflow credential without a
+previous authority to carry over, Connect computes the authority as SHA-256
+over the UTF-8 encoding of
+`sitecmd-publish-authority-v2\0<repository id>\0<workflow path>\0<ref-pin HMAC hex>`.
+Each `\0` represents one NUL byte. The last component is the stored lowercase
+HMAC hex or the empty string for an unpinned workflow. The SHA-256 output is
+lowercase hexadecimal. Equivalent App token replacements retain the stored
+authority as described in CI provenance binding. A generic CI credential has
+no authority.
+
+An environment can have one active authority, independent of its deployment
+head. To select it, a signed-in person sends `PUT /v1/sites/{site}/ordering-authority`
+with `kind: "publish_attestation"`, `based_on_epoch` from site state, and
+`token_id` from the credential's public `id` field. Token IDs use `cit_`
+followed by 16 lowercase hexadecimal digits. Connect looks up the stored
+authority ID of that site's live CI credential. An unknown token, a token from
+another site, a revoked token, or a credential without an authority returns
+`404 not_found`. A request supplying only `authority_id` in place of `token_id`
+returns `400 malformed_request`. The response reports the selected
+`authority_id` and epoch, and matching CI credentials read them through
+`GET /v1/sites/{site}/deployment-head`. The transition is idempotent, guarded by
+`based_on_epoch`, and recorded in site events.
+
+When GitHub accepts the new workflow-pinned App CI token during repository
+setup, Connect revokes the previous credential if present and selects the
+new credential's authority if no live credential holds the site's selection.
+Revocation, recording the new token write, and any selection and
+`ordering_authority_changed` event commit in the same transaction. Automatic
+selection follows the same epoch and seed rules as the PUT. A selection held
+by a live credential stays in place.
+An equivalent App credential replacement carries over the authority without
+another event. Manual and generic credentials never auto-select. Use the PUT
+to switch authorities.
 
 Facts are evaluated against the authority under which they arrive: facts
 from a non-authoritative namespace or from an earlier epoch are recorded
-as history and never move the head. A transition carries the standing
-current deployment across and freezes the old domain's watermarks, and the
-new authority starts behind an **activation barrier**, because its "first
-qualifying fact" could otherwise be a delayed pre-transition event that
-rewinds the head and applies stale evidence. Publish-attestation authority
-activates only on a fact causally rooted at the carried head (its
-predecessor reference names the carried current deployment) or on an
-explicitly seeded watermark from the transition request. Anything earlier
-stays historical; watermarks do not translate between domains, and no fact
-predating its own authority's activation may establish currency.
+as history and never move the head. A transition freezes the previous
+authority's watermarks. The PUT can supply one explicit seed to set the new
+anchor. `seed_publish_sequence` sets a nonnegative publish watermark.
+`seed_deployment` identifies a recorded deployment on the site by `provider`
+and `provider_deployment_id`. Connect uses that record as the head and its
+publish sequence, if present, as the watermark.
+
+With no seed, the transition carries the current deployment across. On a site
+with no current deployment, selection starts the publish watermark at 0 and
+the authority is active at once. Otherwise, the authority activates on the
+first qualifying fact that names the carried deployment as its predecessor.
+Earlier facts stay historical, and watermarks do not translate between authorities.
 
 A record's ordering fact may be **enriched, never downgraded**: a
 deployment first seen with creation-time metadata (`creation_sequence`)
@@ -3694,14 +3805,14 @@ deployment as if it were current.
 Deployment records share the 90-day event retention, with one deliberate
 exception: the **current deployment head** - the **complete current
 deployment record**, enumerated: provider, provider deployment id,
-target, commit SHA, ref, `previous_sha`, provider creation time,
+target, commit SHA, `previous_sha`, provider creation time,
 receipt time, its ordering fact, and the immutable-facts hash; plus the
 publish-attestation watermarks (publish ordinal and predecessor chain
 head), the active ordering
 authority `{ kind, authority_id, epoch }`, and the applied-snapshot
 markers - is durable site state, retained for the life of the connected
 site. The immutable fields are provider, provider deployment id,
-target, commit SHA, ref, `previous_sha`, and provider creation time;
+target, commit SHA, `previous_sha`, and provider creation time;
 `immutable_facts_hash` is SHA-256 over exactly those fields in the
 repository's canonical serialization (sorted keys, the catalog packer's
 convention; exact spelling in the OpenAPI document). Ordering facts,
@@ -4829,20 +4940,21 @@ form is accepted. Raw control characters remain forbidden at the command
 boundary, independently of URL normalization. The command requires a Git
 checkout with a HEAD, then resolves the repository from the flag or its GitHub `origin` (HTTPS, scp-style SSH, or SSH
 URL). The address becomes `https://<lowercased host>` with its path dropped.
-That exact key registers the project environment in a disposable audit
-database and later locates the same project's snapshot: a trailing slash or
-mixed-case hostname cannot split the audit and snapshot between projects.
 
 The CLI generates a 32-byte fingerprint key and its commitment, audits the
-checkout, requests a connection code carrying the normalized URL, repository,
-commitment and rotate flag, displays the code and verification URI, and waits
-under the same polling rules as login. On approval it builds the snapshot
-with the approved key version and the checkout's HEAD, using the original
-audit environment key, and sends `POST /v1/connect/baseline`. An applied or
+checkout, and builds a snapshot from the checkout's HEAD. If coverage is
+incomplete, it warns on stderr before requesting a code. The warning gives
+the reasons and lists up to 20 skipped file paths. It points to the audit JSON
+for the full list. Both initial setup and `--rotate` continue after the warning.
+The CLI requests a connection code carrying the normalized URL, repository,
+commitment, and rotate flag, displays the code and verification URI, and
+waits under the same polling rules as login. On approval it uses the answer's
+`rotation` for the incomplete-coverage outcome and the rotation recovery and
+success messages. It sets the approved key version and sends
+`POST /v1/connect/baseline`. An applied or
 bootstrapped receipt must name that key version. The CLI reports a nonzero
-`withheld_routes` count to stderr and accepts older receipts with the field
-absent. A refusal stops before requesting a secrets token or writing any
-repository secret. Only the approved
+`withheld_routes` count to stderr. A refusal stops before requesting a secrets
+token or writing any repository secret. Only the approved
 code-flow and connection-use details, or the signed key-epoch details, can
 supply the baseline refusal reason. The code alone selects that reason,
 without a separate HTTP-status guard. Other codes, including unauthorized and
@@ -4863,17 +4975,14 @@ recovery sentences by code, even without detail. At both secret doors only
 Connect's sanitized nonempty detail on its own. Both doors map suspension to
 the CLI sentence including the unsuspend instruction. All other codes, absent
 detail or a transport failure use "SiteCMD couldn't finish connecting
-{repository}. Run the same command again." The CLI generates a passphrase
-from 32 random bytes encoded as base64url and encrypts
-the connection export with the approved site id, key version and Connect's
-exact `site_url`, including its entry path. It reads GitHub's repository
-public key, seals each value with a libsodium-compatible sealed box, and
-writes `SITECMD_CONNECTION_EXPORT` followed by
-`SITECMD_CONNECTION_PASSPHRASE` as standard-base64 sealed values. The key,
-passphrase, export and owned token buffers use zeroizing memory, outside the
-temporary database, files and environment. Export plaintext is serialized into
-a pre-sized zeroizing buffer, with room for the authentication tag, so JSON
-growth cannot free a buffer containing the key. Received application buffers
+{repository}. Run the same command again." The versioned plaintext export contains the
+approved site ID, fingerprint key, and key version. The CLI seals it once with GitHub's repository public key in
+a libsodium-compatible sealed box and writes it to `SITECMD_CONNECTION`.
+The CLI retries transient failures fetching the secrets token, reading the
+public key, and writing the secret. The key, export, and owned token buffers
+use zeroizing memory during provisioning. The CLI measures the plaintext
+JSON length before writing the export to a pre-sized zeroizing buffer, so the
+buffer does not grow while the key is written. Received application buffers
 and formatted bearer temporaries are zeroizing; HTTP header storage and
 reqwest, hyper and TLS transport buffers can retain copies outside application
 zeroization. By-value key copies on the stack remain best effort. Repository
@@ -4881,30 +4990,38 @@ display text is printable and
 capped at 200 characters; raw response fields never become diagnostics.
 
 Every path receiving an installation token attempts its GitHub revocation,
-including preparation, public-key and secret-write failures. Only two
-successful writes allow `POST /v1/connect/secrets-provisioned`, which reports
-whether revocation succeeded. Any accepted `200` report records the CLI's two
-secrets and ends its connection token. The CLI prints the written-secrets
-confirmation and exits 0 for either boolean. When `provisioned` is false it
-also prints "SiteCMD could not write SITECMD_CI_TOKEN yet. It tries again on its
-own." It does not request a new approval or rotate otherwise valid keys.
-A `503 unavailable` report is retryable within this invocation: at most three
-attempts, waiting the `Retry-After` delay when supplied or one second otherwise.
-A delay above 30 seconds stops rather than imposing an unbounded wait. The
-report body and its actual revoke result are unchanged across retries.
+including preparation, public-key and secret-write failures. A successful
+secret write allows `POST /v1/connect/secrets-provisioned`, which reports
+whether revocation succeeded. An accepted `200` report records the CLI's
+connection secret and commits any staged rotation. The CLI prints the
+secret-write confirmation and exits 0 for either `provisioned` value. A
+`false` receipt means the repository setup pass still has to write or replace
+the CI token. The CLI also prints "SiteCMD will write SITECMD_CI_TOKEN
+automatically."
+Within this invocation the report is retryable on a transport or response-read
+failure, `409 request_in_progress`, `429`, or `5xx`. The CLI makes at most four
+attempts. It waits the `Retry-After` delay when supplied, capped at 30 seconds.
+The fallback delays for the three retries are 2, 4, and 8 seconds. Connect
+accepts one report per connection and replays the saved receipt. The report
+body and its actual revoke result are unchanged across retries.
 Provisioned-door refusals use the same six-code detail allowlist and suspension
 instruction as the secrets-token door. Everything else, including unauthorized
-and exhausted unavailable retries, uses the connection recovery sentence. A transport failure is not automatically
-retried because its delivery may already have committed.
-The final success line follows the report's `workflow_state`: `installed`
+and exhausted retries, uses the connection recovery sentence for initial setup.
+After a rotation saves `SITECMD_CONNECTION`, the fallback confirms the saved
+secret and says "SiteCMD couldn't confirm the new key. If the report didn't go
+through, SiteCMD still uses the old key and GitHub has the new value. In that case,
+CI submissions will fail until you run sitecmd connect <url> --rotate again. Wait for
+this attempt to expire before retrying. It expires within an hour."
+For a first connection, the final success line follows the report's `workflow_state`: `installed`
 confirms the workflow is in place, `setup_pr_closed` explains that fixes await
 its workflow, and `setup_pending`, `setup_pr_open` or an unknown state use the
-setup-pull-request instruction. An explicit rotation prints the
-replacement-keys confirmation.
+setup-pull-request instruction. An approved rotation confirms that the old
+`SITECMD_CONNECTION` value no longer works.
 Setup code requests and polling are public doors; no personal token or
-repository-selected credential origin enters this flow. A retry after a
-baseline accepted before a secrets refusal requests a new code and key;
-Connect may approve the next key version without an explicit rotate flag.
+repository-selected credential origin enters this flow. A retry requests a
+new code and key. After the first connection's baseline, Connect may approve
+the next key version without an explicit rotate flag. For an unfinished staged
+rotation, retry after the attempt expires.
 
 `sitecmd connect` exits 0 after an accepted provisioning report, including incomplete
 App CI-token provisioning, 1 on code denial or expiry, and 2 on parsing,
@@ -4913,62 +5030,30 @@ issuance and revocation can leave that secrets-write token live for up to one
 hour. The CLI holds it in memory only and cannot guarantee remote revocation
 after process termination.
 
-The two GitHub secret PUTs are not atomic. A refused passphrase PUT can leave a
-new export beside the old passphrase. The baseline has already advanced the
-key version, so the old pair is obsolete as well. The CLI attempts revocation,
-prints the secret-write refusal, sends no provisioning report, and recovers
-through the same command with a new code and key.
+A single GitHub PUT replaces `SITECMD_CONNECTION`. The rotation baseline
+leaves the old key active until the provisioning report commits. After the
+baseline, a failure before the secret is saved during an approved rotation
+exits 2 with "SiteCMD couldn't save the new key to GitHub. GitHub still has
+the old value and the old key is still active, so CI keeps working. Run sitecmd
+connect --rotate again after this attempt expires, which can take up to an hour."
+Suspension and GitHub disconnection keep their recovery instructions at either
+secrets door.
 
-The local producer behavior and the service's access rules are distinct:
+The CLI builds connected Code Scan snapshots in memory for `connect`,
+`connected --submit`, and `gate`. Snapshots carry the module manifest digest,
+checkout provenance, coverage, and keyed occurrence identities. The gate
+uses an unknown deployment basis. Connect and submit compare the checkout
+provenance against the commit for that baseline or deployment.
 
-1. **Release provenance.** Every persisted scan run carries the engine release,
-   capability-manifest digest, canonicalizer, crawl profile, execution profile,
-   and captured scope revision. Findings inherit those facts from their run.
-   The recorded check inventory makes added, retired, and re-contracted checks
-   distinguishable during comparisons.
-2. **Pair-precise coverage.** Coverage claims are derived from execution
-   outcomes. Verdicts prove execution, skipped checks become explicit
-   exceptions, incomplete sessions cannot prove absence, and dynamic families
-   declare their executed members. One `covers(route, check)` implementation
-   governs local reconciliation and connected submissions.
-3. **Verification provenance.** Lifecycle storage records who proved a
-   verification. A user claim maps to `claimed_fixed`; only comparable local,
-   hosted, or CI evidence can produce `verified_fixed`. Re-observation becomes
-   a regression only after evidence had proved absence.
-4. **Ordering and offline intent.** Desktop producers allocate durable,
-   local submission sequences and capture the event watermark at
-   scan start. Connect keys submissions by the sending credential's actor,
-   `user:<subject>` or `token:<token_id>`. Revision-guarded lifecycle decisions enter a transactional
-   outbox with their original basis and idempotency key. The shipped
-   desktop cannot deliver these mutations with its installation token;
-   a personal token is also refused because the route requires sign-in.
-   Pulling newer state never rebases an offline decision.
-5. **Canonical payload and inspectors.** The database builds the wire payload
-   from persisted runs, scope, lifecycle state, coverage, engine stamps, and
-   bootstrap tombstones. The desktop inspector and the standalone CLI
-   `connected --dry-run` render that exact serialization without allocating a
-   sequence or sending it. CI code-gate submissions use the same builder.
-6. **Credential custody and transfer.** The shipped desktop stores the
-   retired installation token and project fingerprint keys in the OS
-   credential store. Encrypted connection exports carry site metadata
-   and the fingerprint key, never the installation token. Connect refuses
-   that token. A direct client using personal tokens must keep them in
-   its credential store and exclude them from SQLite and connection
-   exports. Key rotation keeps a pending key until the completing snapshot
-   commits. Key-rotation mutations require a signed-in person through the
-   dashboard; the desktop cannot authorize them.
-7. **Bootstrap derivation.** Bootstrap is the union of current canonical groups
-   and stored lifecycle overrides. Last-known occurrences come from the most
-   recent complete execution that saw each group. Unknown or malformed state
-   fails closed instead of being repaired by guesswork.
-8. **Source boundaries.** The desktop submission schema carries Web and
-   Code Scan observations and bootstrap lifecycle state. Later lifecycle
-   changes use the separate signed-in mutation route. CI can submit code
-   evidence and deployment
-   provenance but cannot mutate groups or claim a desktop submission sequence.
+`sitecmd connected --submit --dry-run` prints the CI submission JSON without
+contacting Connect. It includes explicit publish ordering when the caller
+supplies the ordering flags. CI submissions carry code evidence and deployment
+facts. Connect assigns CI occurrence provenance and sequences accepted events.
 
-Changes to any of these invariants must update the shared wire types, inspector
-serialization, CLI behavior, and conformance fixtures in the same change.
+Connection exports carry plaintext site metadata and a project fingerprint
+key. During provisioning the CLI stores the export only in the repository's
+GitHub secrets as `SITECMD_CONNECTION`. CI credentials are supplied separately.
+Key rotation and lifecycle mutations are subject to the service's authorization rules.
 
 ## Disclosure contract
 
@@ -5046,12 +5131,12 @@ The implementation contract rests on these decisions:
 9. **The server never holds the fingerprint key.** Manual provisioning
    to CI, local export for second desktops, account access as
    separate authorization, rotation as a server-coordinated epoch with
-   one-way commitments, completion gated behind complete project
-   coverage, and pending claims ending only by completion, abort, or
-   72-hour expiry. Version 1 is claimed at site creation, so no
-   unclaimed window exists for a later submission to establish a
-   conflicting key.
-10. **Identity epochs migrate like key rotations.** Durable records are
+   one-way commitments, and dashboard claims ending only by completion,
+   abort, or 72-hour expiry. Dashboard completion requires complete project
+   coverage. First connection and rotation baselines can have incomplete
+   project coverage. The code approval binds the connection to the version
+   and commitment claimed for its baseline.
+10. **Identity epoch migration requires complete coverage.** Durable records are
     pinned to `(fingerprint_schema, canonicalizer)`; old-epoch records
     are never matched, are retired by complete-coverage snapshots under
     the new epoch, and groups carry across untouched because canonical
@@ -5096,15 +5181,18 @@ The implementation contract rests on these decisions:
     successful publication or an exact predecessor deployment id
     advanced by compare-and-swap. Commit SHAs never qualify because one
     SHA can deploy twice; unique-but-unordered event ids and tied
-    timestamps never break ties. Each environment has exactly one active
+    timestamps never break ties. Each environment can have one active
     ordering authority with a concrete identity
     `{ kind, authority_id, epoch }`, stored as environment state
-    independent of the head and changed only through its own
-    epoch-guarded endpoint; non-authoritative and pre-activation facts
-    are recorded history, and every transition starts behind an
-    activation barrier (publish authority requires a fact causally
-    rooted at the carried head or an explicitly seeded watermark), so a
-    delayed pre-transition event can never rewind the carried head. A
+    independent of the head. After GitHub accepts the new App CI token and
+    setup revokes the previous credential if present, setup selects the App
+    credential's authority when no live credential holds the selection. A signed-in
+    person can switch it through the epoch-guarded endpoint and supply a
+    watermark or deployment as the new anchor. For an unseeded selection,
+    the authority starts active with a watermark of 0 when the site has no
+    current deployment. When the site has a current deployment, the authority
+    activates on the first qualifying fact that names the carried head as
+    predecessor. Non-authoritative and pre-activation facts are recorded as history. A
     failed compare-and-swap stores the predecessor edge for
     reevaluation when the chain heals rather than degrading
     permanently; canonical snapshots are per deployment and coverage
@@ -5143,8 +5231,8 @@ The implementation contract rests on these decisions:
     invalid credentials receive uniform `401` responses.
 23. **`exact` provenance is earned, not asserted**: GitHub Actions
     submissions bind OIDC claims against constraints pinned on the CI
-    token at creation (repository, workflow ref pattern, audience,
-    lifetime), out-of-constraint claims reject loudly, and generic CI
+    token at creation (repository, workflow path, and optional exact ref),
+    check audience and lifetime, reject out-of-constraint claims, and generic CI
     is `unattested`, permanently and non-governing - a SHA
     corroboration proves a deployment exists, not that submitted
     fingerprints came from its checkout, so it upgrades nothing. The

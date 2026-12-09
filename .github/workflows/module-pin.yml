@@ -33,13 +33,17 @@ jobs:
           - os: macos-26
             prefix: engine-pin-macos-26
           - os: ubuntu-22.04
-            prefix: engine-pin-ubuntu-22.04
+            prefix: engine-pin-ubuntu-22.04-musl
+            rust_target: x86_64-unknown-linux-musl
           - os: ubuntu-22.04-arm
-            prefix: engine-pin-ubuntu-22.04-arm
+            prefix: engine-pin-ubuntu-22.04-arm-musl
+            rust_target: aarch64-unknown-linux-musl
           - os: windows-2025-vs2026
             prefix: engine-pin-windows-2025-vs2026
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      RUST_TARGET: ${{ matrix.rust_target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,12 +67,26 @@ jobs:
         run: echo "CARGO_BUILD_JOBS=$(node -p 'require("node:os").availableParallelism()')" >> "$GITHUB_ENV"
       - name: Fetch the pinned engine
         run: node tools/scripts/fetch-engine.mjs
+      - name: Install musl build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
       - name: Build the pinned CLI
         working-directory: apps/desktop/src-tauri
-        run: cargo build --release --locked --manifest-path crates/cli/Cargo.toml
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            export "CC_${RUST_TARGET//-/_}=musl-gcc"
+            set -- --target "$RUST_TARGET"
+          fi
+          cargo build --release --locked --manifest-path crates/cli/Cargo.toml "$@"
       - name: Verify the embedded pin and log the engine load time
         run: |
-          binary=apps/desktop/src-tauri/target/release/sitecmd_cli
+          binary=apps/desktop/src-tauri/target
+          if [ "$RUNNER_OS" = Linux ]; then
+            binary+="/$RUST_TARGET"
+          fi
+          binary+=/release/sitecmd_cli
           if [ "$RUNNER_OS" = Windows ]; then
             binary+=.exe
           fi

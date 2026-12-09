@@ -25,8 +25,9 @@ release workflow publishes; in Git every package stays on the `0.0.0-dev` placeh
 At publish time the script verifies each release archive against its `SHA256SUMS`, extracts the
 binary and license files into the platform package, stamps the release version into every
 package and into the launcher's `optionalDependencies`, and publishes with provenance. A version
-npm already has is skipped, so a rerun repairs a partial publication. npm installs only the
-platform package whose `os` and `cpu` match, and the launcher has no install scripts and
+npm already has is skipped only when its published integrity matches the packed package, so a
+rerun repairs a partial publication and fails on different bytes. npm installs only the platform
+package whose `os` and `cpu` match, and the launcher has no install scripts and
 downloads nothing.
 
 ## Invariants
@@ -37,6 +38,8 @@ downloads nothing.
 - Every package's `license` is `SEE LICENSE IN LICENSE`:
   `/tools/scripts/lib/guardrail-npm-cli-rules.mjs`, tested by
   `/tools/scripts/guardrail-npm-cli-rules.test.mjs`.
+- Package README copy uses public-site wording, checked by
+  `/tools/scripts/lib/guardrail-public-face-rules.mjs`.
 - Only the release workflow's npm job may publish, through npm trusted publishing with no stored
   token: `/tools/scripts/lib/guardrail-release-rules.mjs`.
 

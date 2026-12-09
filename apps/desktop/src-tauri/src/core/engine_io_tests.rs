@@ -17,6 +17,87 @@ fn database_offers(content: &str, enabled: bool) -> Vec<DatabaseTargetOffer> {
 }
 
 #[test]
+fn sqlite_discovery_does_not_offer_an_oversized_database() {
+    use crate::constants::SQLITE_INSPECTION_MAX_BYTES;
+
+    let root = tempdir().unwrap();
+    fs::write(
+        root.path().join(".env"),
+        "DATABASE_URL=sqlite:bounded.db\nSHADOW_DATABASE_URL=sqlite:oversized.db\n",
+    )
+    .unwrap();
+    for (name, size) in [
+        ("bounded.db", SQLITE_INSPECTION_MAX_BYTES),
+        ("oversized.db", SQLITE_INSPECTION_MAX_BYTES + 1),
+    ] {
+        fs::File::create(root.path().join(name))
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+    }
+
+    let listing = list_project(root.path()).unwrap();
+    let inputs =
+        crate::core::engine_facts::session_request(&listing, true, 0, &|| false, root.path(), 1024)
+            .unwrap();
+    assert_eq!(inputs.request.options.databases.len(), 1);
+    assert!(matches!(
+        inputs.databases.targets.values().next(),
+        Some(Target::Sqlite { relative_path, size })
+            if relative_path == std::path::Path::new("bounded.db")
+                && *size == SQLITE_INSPECTION_MAX_BYTES
+    ));
+}
+
+#[test]
+fn npm_lockfile_offers_obey_the_dependency_byte_limit() {
+    use sitecmd_engine_host::wants::MAX_DEPENDENCY_FILE_BYTES;
+    use sitecmd_protocol::engine_abi::AuditFileKind;
+
+    let parent = tempdir().unwrap();
+    let root = parent.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("package.json"), b"{}").unwrap();
+    let lockfile = parent.path().join("package-lock.json");
+    fs::File::create(&lockfile)
+        .unwrap()
+        .set_len(MAX_DEPENDENCY_FILE_BYTES + 1)
+        .unwrap();
+    let listing = list_project(&root).unwrap();
+    let inputs =
+        crate::core::engine_facts::session_request(&listing, false, 0, &|| false, &root, 1024)
+            .unwrap();
+    let offer = inputs
+        .request
+        .host
+        .files
+        .iter()
+        .find(|offer| offer.path.as_str() == "../package-lock.json")
+        .unwrap();
+    assert_eq!(offer.kind, AuditFileKind::Dependency {});
+    assert_eq!(offer.size, MAX_DEPENDENCY_FILE_BYTES + 1);
+
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
+    assert_eq!(io.read_offer(offer.id, 4).unwrap(), [0; 5]);
+    let mut budget = ReadBudget::new(1024, 1024);
+    assert_eq!(
+        answer(
+            &inputs.request,
+            &mut budget,
+            &io,
+            &Want::OfferedFile { id: offer.id },
+        )
+        .into_parts(),
+        (
+            WantAnswer::Refused {
+                reason: Refusal::TooLarge
+            },
+            vec![]
+        )
+    );
+}
+
+#[test]
 fn dotenv_reads_stop_at_the_shared_scan_text_budget() {
     let root = tempdir().unwrap();
     for name in [".env.local", ".env.development"] {
@@ -305,7 +386,7 @@ fn database_offer_from_an_ignored_env_file_is_answered() {
         100,
     )
     .unwrap();
-    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases);
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
     let path = RelPath::parse(".env").unwrap();
     assert!(listing.wire().get(&path).unwrap().ignored);
     assert_eq!(
@@ -346,6 +427,56 @@ fn database_offer_from_an_ignored_env_file_is_answered() {
     assert_eq!(snapshot.columns.len(), 1);
     assert_eq!(snapshot.columns[0].name, "id");
     assert_eq!(snapshot.source.unwrap().relative_path, "local.db");
+}
+
+#[cfg(unix)]
+#[test]
+fn sqlite_inspection_reads_the_verified_file_not_a_swapped_link() {
+    let project = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    fs::write(
+        project.path().join(".env"),
+        "DATABASE_URL=sqlite:data/local.db\n",
+    )
+    .unwrap();
+    let data = project.path().join("data");
+    fs::create_dir(&data).unwrap();
+    let path = data.join("local.db");
+    for (path, table) in [
+        (&path, "verified_table"),
+        (&outside.path().join("local.db"), "outside_table"),
+    ] {
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .execute(&format!("CREATE TABLE {table} (id INTEGER)"), [])
+            .unwrap();
+    }
+    let listing = list_project(project.path()).unwrap();
+    let inputs = crate::core::engine_facts::session_request(
+        &listing,
+        true,
+        0,
+        &|| false,
+        listing.root(),
+        1024,
+    )
+    .unwrap();
+    let [offer] = inputs.request.options.databases.as_slice() else {
+        panic!("expected one verified SQLite offer");
+    };
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
+    assert_eq!(
+        io.database_schema(offer).unwrap().tables,
+        ["verified_table"]
+    );
+    fs::rename(&data, project.path().join("old-data")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &data).unwrap();
+
+    let tables = io.database_schema(offer).map(|snapshot| snapshot.tables);
+    assert_eq!(
+        tables, None,
+        "SQLite followed a parent link swapped in after discovery"
+    );
 }
 
 #[test]
@@ -499,7 +630,7 @@ fn requested_database_snapshot(
     let [offer] = inputs.request.options.databases.as_slice() else {
         panic!("expected a single database offer");
     };
-    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases);
+    let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
     let target = offer.id.clone();
     let want = if index_facts {
         Want::DatabaseSchemaWithIndexFacts { target }
@@ -606,7 +737,7 @@ fn postgres_live_host_answers_an_opaque_schema_request() {
             .unwrap()
             .contains(database_url));
 
-        let io = super::ProjectIo::with_offers(&project, &inputs.files, &inputs.databases);
+        let io = super::ProjectIo::with_offers(&project, &inputs.files, &inputs.databases, None);
         let want = Want::DatabaseSchema {
             target: offer.id.clone(),
         };

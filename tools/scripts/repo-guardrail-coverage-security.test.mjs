@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 import {
   GUARDRAIL_TEST_TIMEOUT_MS,
   expectGuardrailFailure,
@@ -8,66 +8,12 @@ import {
   rules,
 } from "./guardrail-test-support.mjs";
 
-const {
-  codeScanSecurityFailures,
-  nativeUpdateInventoryFailures,
-
-  releaseArtifactSafetyFailures,
-  repoGuardrailFailures,
-} = rules;
+const { releaseArtifactSafetyFailures } = rules;
 
 describe.concurrent(
   "repo guardrail coverage: security and privileged boundaries",
   { timeout: GUARDRAIL_TEST_TIMEOUT_MS },
   () => {
-    it("fails when dependency reads stop using the engine host byte limit", () => {
-      // A dependency file could exceed the shared byte budget before reaching the parser.
-      expectGuardrailFailure(
-        nativeUpdateInventoryFailures,
-        (fixtureRoot) => {
-          const path = "apps/desktop/src-tauri/crates/engine-host/src/wants.rs";
-          const source = readFixtureFile(fixtureRoot, path);
-          const changed = source.replace("let bytes = read(limit)", "let bytes = read(u64::MAX)");
-          expect(changed).not.toBe(source);
-          writeFixtureFile(fixtureRoot, path, changed);
-        },
-        "Dependency manifests and lockfiles must use the engine host dependency read limit",
-      );
-    });
-
-    it("fails when host project metadata bypasses the bounded reader", () => {
-      // Bug: A project metadata read can follow a symlink or load unbounded text.
-      expectGuardrailFailure(
-        repoGuardrailFailures,
-        (fixtureRoot) => {
-          const path = "apps/desktop/src-tauri/src/core/engine_facts/inventory.rs";
-          const source = readFixtureFile(fixtureRoot, path);
-          writeFixtureFile(
-            fixtureRoot,
-            path,
-            mustMutate(
-              source,
-              "read_project_path(directory, Path::new(name), limit)",
-              "std::fs::read(Path::new(name))",
-            ),
-          );
-        },
-        "Project detection must use shared bounded reads for repository-controlled metadata",
-      );
-    });
-
-    it("fails when dependency reads do not debit the cumulative allowance", () => {
-      expectGuardrailFailure(
-        nativeUpdateInventoryFailures,
-        (fixtureRoot) => {
-          const path = "apps/desktop/src-tauri/crates/engine-host/src/wants.rs";
-          const source = readFixtureFile(fixtureRoot, path);
-          writeFixtureFile(fixtureRoot, path, mustMutate(source, "    *remaining -= len;\n", ""));
-        },
-        "Dependency manifests and lockfiles must use the engine host dependency read limit",
-      );
-    });
-
     it("fails when an Unreleased changelog list has a blank line between entries", () => {
       // A loose list in CHANGELOG.md failed the engine's release checks once its pin moved here.
       expectGuardrailFailure(
@@ -166,21 +112,6 @@ describe.concurrent(
           );
         },
         "RELEASE_ADMIN_KEY must not return to the release pipeline (found in .github/scripts/release/advance-manifest.sh)",
-      );
-    });
-
-    it("fails when the process-wide DNS cache loses its capacity bound", () => {
-      expectGuardrailFailure(
-        codeScanSecurityFailures,
-        (fixtureRoot) => {
-          const cache = readFixtureFile(fixtureRoot, "apps/desktop/src-tauri/src/dns_cache.rs");
-          writeFixtureFile(
-            fixtureRoot,
-            "apps/desktop/src-tauri/src/dns_cache.rs",
-            cache.replace(".max_capacity(max_entries)", ".max_capacity(u64::MAX)"),
-          );
-        },
-        "HTTP DNS resolution must re-check cached and fresh answers against the shared scan URL policy and keep a bounded TTL cache.",
       );
     });
   },

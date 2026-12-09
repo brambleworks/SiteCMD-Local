@@ -8,15 +8,132 @@ fn token() -> StoredToken {
 }
 
 #[test]
-fn file_round_trip_is_private_and_delete_removes_it() {
+fn concurrent_saves_keep_both_origins() {
+    use std::sync::{mpsc, Barrier};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("credentials.json");
+    let lock = std::fs::File::create(dir.path().join("credentials.lock")).unwrap();
+    lock.lock().unwrap();
+    let origins = ["https://one.example", "https://two.example"];
+    let ready = Barrier::new(origins.len() + 1);
+    let (committed, commits) = mpsc::channel();
+    let committed_while_locked = std::thread::scope(|scope| {
+        let handles = origins.map(|origin| {
+            let store = CredentialStore::with_store(origin, None, Some(path.clone()));
+            let committed = committed.clone();
+            let ready = &ready;
+            scope.spawn(move || {
+                ready.wait();
+                store
+                    .save(&token(), &|_| committed.send(()).unwrap())
+                    .unwrap();
+            })
+        });
+        ready.wait();
+        let early = commits.recv_timeout(crate::constants::CREDENTIAL_LOCK_TEST_WAIT);
+        drop(lock);
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        early
+    });
+    assert_eq!(
+        committed_while_locked,
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "a fallback save committed while another handle held credentials.lock"
+    );
+    for origin in origins {
+        let store = CredentialStore::with_store(origin, None, Some(path.clone()));
+        assert_eq!(store.read_stored().unwrap().unwrap().token_id, "id-fixture");
+    }
+}
+
+#[test]
+fn removing_one_origin_holds_the_credential_lock_for_the_shared_file() {
+    use std::sync::{mpsc, Barrier};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("credentials.json");
+    let removed = CredentialStore::with_store("https://old.example", None, Some(path.clone()));
+    let saved = CredentialStore::with_store("https://new.example", None, Some(path));
+    let expected = token();
+    let location = removed.save(&expected, &|_| {}).unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .open(dir.path().join("credentials.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let ready = Barrier::new(2);
+    let (finished, removal) = mpsc::channel();
+
+    let early = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            ready.wait();
+            let result = removed.remove_stored_location(&location, &expected);
+            finished
+                .send(matches!(result, Ok(Removal::Removed)))
+                .unwrap();
+        });
+        ready.wait();
+        let early = removal.recv_timeout(crate::constants::CREDENTIAL_LOCK_TEST_WAIT);
+        drop(lock);
+        saved.save(&token(), &|_| {}).unwrap();
+        early
+    });
+    assert_eq!(
+        early,
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "a removal completed while another handle held credentials.lock"
+    );
+    assert!(removal.recv().unwrap());
+    assert!(removed.read_stored().unwrap().is_none());
+    assert_eq!(saved.read_stored().unwrap().unwrap().token_id, "id-fixture");
+}
+
+#[test]
+fn logout_comparison_and_removal_wait_for_the_credential_lock() {
+    use std::sync::{mpsc, Barrier};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("credentials.json");
+    let store = CredentialStore::with_store("https://connect.example", None, Some(path.clone()));
+    let expected = token();
+    let location = store.save(&expected, &|_| {}).unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .open(dir.path().join("credentials.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let ready = Barrier::new(2);
+    let (finished, removal) = mpsc::channel();
+
+    let early = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            ready.wait();
+            let result = store.remove_stored_location(&location, &expected);
+            finished
+                .send(matches!(result, Ok(Removal::Removed)))
+                .unwrap();
+        });
+        ready.wait();
+        let early = removal.recv_timeout(crate::constants::CREDENTIAL_LOCK_TEST_WAIT);
+        drop(lock);
+        early
+    });
+    assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+    assert!(removal.recv().unwrap());
+    assert!(!path.exists());
+}
+
+#[test]
+fn file_round_trip_is_private_and_removes_the_matching_record() {
     // Bug: a saved CLI token can be readable by other users.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("credentials.json");
     let store = CredentialStore::with_store("https://connect.example", None, Some(path.clone()));
-    assert_eq!(
-        store.save(&token(), &|_| {}).unwrap(),
-        StoreLocation::File(path.clone())
-    );
+    let location = store.save(&token(), &|_| {}).unwrap();
+    assert_eq!(location, StoreLocation::File(path.clone()));
     let saved = store.read_stored().unwrap().unwrap();
     assert_eq!(saved.token_id, "id-fixture");
     assert_eq!(saved.token.as_str(), "private-fixture");
@@ -28,13 +145,16 @@ fn file_round_trip_is_private_and_delete_removes_it() {
             0o600
         );
     }
-    assert_eq!(
-        store.delete().unwrap(),
-        Some(StoreLocation::File(path.clone()))
-    );
+    assert!(matches!(
+        store.remove_stored_location(&location, &saved),
+        Ok(Removal::Removed)
+    ));
     assert!(!path.exists());
     assert!(store.read_stored().unwrap().is_none());
-    assert_eq!(store.delete().unwrap(), None);
+    assert!(matches!(
+        store.remove_stored_location(&location, &saved),
+        Ok(Removal::Missing)
+    ));
 }
 
 #[test]
@@ -59,7 +179,10 @@ fn keyring_round_trips_through_core_mock_without_plaintext_copy() {
         "private-fixture"
     );
     assert!(!path.exists());
-    assert_eq!(reopened.delete().unwrap(), Some(StoreLocation::Keyring));
+    assert!(matches!(
+        reopened.remove_stored_location(&StoreLocation::Keyring, &token()),
+        Ok(Removal::Removed)
+    ));
     assert!(store.read_stored().unwrap().is_none());
 }
 
@@ -71,7 +194,7 @@ fn environment_precedes_storage_but_read_stored_ignores_it() {
         let mut store =
             CredentialStore::with_store("https://connect.example", None, Some(path.into()));
         store.origin_source = OriginSource::Command;
-        store.save(&token(), &|_| {}).unwrap();
+        let location = store.save(&token(), &|_| {}).unwrap();
         assert_eq!(
             store.read().unwrap().unwrap().token.as_str(),
             "environment-fixture"
@@ -80,7 +203,10 @@ fn environment_precedes_storage_but_read_stored_ignores_it() {
             store.read_stored().unwrap().unwrap().token.as_str(),
             "private-fixture"
         );
-        store.delete().unwrap();
+        assert!(matches!(
+            store.remove_stored_location(&location, &token()),
+            Ok(Removal::Removed)
+        ));
         assert_eq!(
             store.read().unwrap().unwrap().token.as_str(),
             "environment-fixture"
@@ -171,10 +297,13 @@ fn file_credentials_are_scoped_to_connect_origin_and_errors_are_redacted() {
     let path = dir.path().join("credentials.json");
     let first = CredentialStore::with_store("https://one.example", None, Some(path.clone()));
     let second = CredentialStore::with_store("https://two.example", None, Some(path.clone()));
-    first.save(&token(), &|_| {}).unwrap();
+    let location = first.save(&token(), &|_| {}).unwrap();
     assert!(second.read_stored().unwrap().is_none());
     second.save(&token(), &|_| {}).unwrap();
-    first.delete().unwrap();
+    assert!(matches!(
+        first.remove_stored_location(&location, &token()),
+        Ok(Removal::Removed)
+    ));
     assert!(second.read_stored().unwrap().is_some());
     std::fs::write(path, "private-fixture").unwrap();
     assert!(!second
@@ -208,17 +337,15 @@ fn logout_removes_file_token_after_the_keychain_unlocks() {
         Some(mock.clone()),
         Some(path.clone()),
     );
-    assert_eq!(
-        locked.save(&token(), &|_| {}).unwrap(),
-        StoreLocation::File(path.clone())
-    );
+    let location = locked.save(&token(), &|_| {}).unwrap();
+    assert_eq!(location, StoreLocation::File(path.clone()));
     let unlocked =
         CredentialStore::with_store("https://connect.example", Some(mock), Some(path.clone()));
     assert!(unlocked.read_stored().unwrap().is_some());
-    assert_eq!(
-        unlocked.delete().unwrap(),
-        Some(StoreLocation::File(path.clone()))
-    );
+    assert!(matches!(
+        unlocked.remove_stored_location(&location, &token()),
+        Ok(Removal::Removed)
+    ));
     assert!(!path.exists());
     assert!(locked.read_stored().unwrap().is_none());
 }
@@ -237,10 +364,15 @@ fn keychain_save_removes_the_older_file_copy_and_logout_clears_both() {
         Some(mock.clone()),
         Some(path.clone()),
     );
-    keychain.save(&token(), &|_| {}).unwrap();
+    let keychain_location = keychain.save(&token(), &|_| {}).unwrap();
     assert!(!path.exists());
-    file.save(&token(), &|_| {}).unwrap();
-    keychain.delete().unwrap();
+    let file_location = file.save(&token(), &|_| {}).unwrap();
+    for location in [keychain_location, file_location] {
+        assert!(matches!(
+            keychain.remove_stored_location(&location, &token()),
+            Ok(Removal::Removed)
+        ));
+    }
     assert!(!path.exists());
     assert!(matches!(
         mock.build("sitecmd", "https://connect.example", None)
@@ -275,7 +407,10 @@ fn keychain_origins_are_normalized_and_distinct_hosts_and_ports_stay_separate() 
                 .is_none()
         );
     }
-    equivalent.delete().unwrap();
+    assert!(matches!(
+        equivalent.remove_stored_location(&StoreLocation::Keyring, &token()),
+        Ok(Removal::Removed)
+    ));
     assert!(first.read_stored().unwrap().is_none());
 }
 
@@ -299,7 +434,19 @@ fn saving_a_file_replaces_the_inode_instead_of_truncating_it() {
         "previous inode was truncated"
     );
     assert_eq!(store.read_stored().unwrap().unwrap().token_id, "new-id");
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    let mut names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "credentials.json",
+            "credentials.lock",
+            "previous-inode.json"
+        ]
+    );
 }
 
 #[test]
@@ -341,10 +488,12 @@ fn credential_reads_refuse_symlinks() {
     std::os::unix::fs::symlink(&target, &link).unwrap();
     #[cfg(windows)]
     std::os::windows::fs::symlink_file(&target, &link).unwrap();
-    let store = CredentialStore::with_store("https://connect.example", None, Some(link));
+    let store = CredentialStore::with_store("https://connect.example", None, Some(link.clone()));
     assert!(store.read_stored().is_err());
     assert!(store.save(&token(), &|_| {}).is_err());
-    assert!(store.delete().is_err());
+    assert!(store
+        .remove_stored_location(&StoreLocation::File(link), &token())
+        .is_err());
     assert!(target_store.read_stored().unwrap().is_some());
 }
 
@@ -394,7 +543,7 @@ fn private_constructor_defaults_to_repository_origin() {
 }
 
 #[test]
-fn origins_with_userinfo_cannot_read_save_or_delete_credentials() {
+fn origins_with_userinfo_cannot_read_save_or_remove_credentials() {
     // Bug: accepting userinfo can associate a credential with the wrong authority.
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("credentials.json");
@@ -409,7 +558,9 @@ fn origins_with_userinfo_cannot_read_save_or_delete_credentials() {
         assert!(store.read_stored().is_err());
         assert!(store.read_stored_all().is_err());
         assert!(store.save(&token(), &|_| {}).is_err());
-        assert!(store.delete().is_err());
+        assert!(store
+            .remove_stored_location(&StoreLocation::File(path.clone()), &token())
+            .is_err());
         assert!(store.entry.is_none());
         assert!(!path.exists());
     }

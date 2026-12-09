@@ -1,4 +1,5 @@
 use super::*;
+use crate::sync::{ProjectFingerprintKey, FINGERPRINT_KEY_LEN};
 use serde_json::json;
 
 #[test]
@@ -130,4 +131,83 @@ fn measurement_units_accept_only_the_manifest_vocabulary() {
         )
         .is_err());
     }
+}
+
+#[test]
+fn a_desktop_cannot_assert_attested_provenance() {
+    for kind in ["exact", "unattested"] {
+        let parsed: Result<DesktopProvenanceKind, _> = serde_json::from_value(json!(kind));
+        assert!(parsed.is_err(), "{kind} must not be desktop-assertable");
+    }
+}
+
+#[test]
+fn no_finding_content_survives_into_a_code_snapshot() {
+    // Leak markers represent local finding text that the wire shape must exclude.
+    const PRIVATE_TEXT: [&str; 8] = [
+        "AKIAIOSFODNN7EXAMPLE",
+        "/Users/example/project/src/lib/render.ts",
+        "eval(userInput)",
+        "Remove the eval call and parse the value instead",
+        "Content-Security-Policy header is missing",
+        "line 42",
+        "detail_json",
+        "C:\\Users\\example\\secret.env",
+    ];
+
+    // A fresh key: the test checks what leaves the payload, not a known fingerprint.
+    let mut key_bytes = [0u8; FINGERPRINT_KEY_LEN];
+    getrandom::fill(&mut key_bytes).expect("test randomness");
+    let key = ProjectFingerprintKey::from_bytes(key_bytes);
+    let snapshot = CodeSnapshot {
+        observed_at: 1_754_780_400_000,
+        based_on_event_sequence: 0,
+        versions: CodeVersions {
+            fingerprint_schema: 1,
+            fingerprint_key_version: 1,
+            canonicalizer: 1,
+        },
+        manifest_digest: "9e4b".repeat(4).parse().expect("fixture identifier"),
+
+        key_commitment: key.commitment().parse().unwrap(),
+        code_basis: CodeBasis {
+            commit_sha: Some("45822983".parse().expect("fixture identifier")),
+            kind: CodeBasisKind::Compatible,
+            unvouched: vec![],
+        },
+        coverage: WireCoverage {
+            kind: ScanCoverageKind::Project,
+            complete: true,
+            routes: vec![],
+            checks: vec![],
+            exceptions: vec![],
+        },
+        occurrences: vec![CodeOccurrence {
+            check: "code_scan.security".parse().expect("fixture identifier"),
+            // The location the finding came from reaches the wire only as this
+            // keyed hash. The path itself is one of the markers below.
+            location_hash: key
+                .location_hash("no-eval", "src/lib/render.ts")
+                .parse()
+                .unwrap(),
+            instance_count: 1,
+            severity: Severity::Critical,
+            confidence: Some(IssueConfidence::NeedsReview),
+            provenance: CodeProvenance {
+                commit_sha: Some("45822983".parse().expect("fixture identifier")),
+                kind: DesktopProvenanceKind::Compatible,
+            },
+        }],
+    };
+
+    let wire = serde_json::to_string(&snapshot).expect("serialize");
+    for private_text in PRIVATE_TEXT {
+        assert!(
+            !wire.contains(private_text),
+            "payload leaked {private_text}:\n{wire}"
+        );
+    }
+    // And the part that does travel is unresolvable without the key.
+    assert!(!wire.contains("render.ts"), "{wire}");
+    assert!(wire.contains(&key.location_hash("no-eval", "src/lib/render.ts")));
 }

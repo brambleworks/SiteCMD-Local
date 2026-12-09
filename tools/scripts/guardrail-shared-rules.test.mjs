@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 import { packageCommand } from "./lib/ci-step-pins.mjs";
 import { SCAN_TYPES, cliDependencyFailures } from "./lib/guardrail-cli-surface-rules.mjs";
-import { usesGuardedMetadataReads } from "./lib/guardrail-project-metadata-rules.mjs";
 import { storageGateFailures } from "./lib/guardrail-protocol-contents-rules.mjs";
 import { connectedSpecFailures } from "./lib/guardrail-public-face-rules.mjs";
 import { rustVersionFailures } from "./lib/guardrail-version-sync-rules.mjs";
@@ -28,12 +27,6 @@ it("checks package aliases as well as direct CLI dependency names", () => {
       () => true,
     ).join("\n"),
   ).toContain("must not depend on headless_chrome");
-});
-
-it("allows guarded metadata calls and rejects raw file reads", () => {
-  // Bug: Project metadata can bypass the bounded reader.
-  expect(usesGuardedMetadataReads("read_bounded_text_under_root(root, relative, max)")).toBe(true);
-  expect(usesGuardedMetadataReads("fs::read_to_string(path)")).toBe(false);
 });
 
 it("rejects access to protocol storage from a runtime file", () => {

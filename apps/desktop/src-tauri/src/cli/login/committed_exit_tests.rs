@@ -31,7 +31,11 @@ impl LoginStore for CommittingSave {
         }
         Ok(location)
     }
-    fn delete(&self) -> Result<Option<StoreLocation>, String> {
+    fn remove_stored_location(
+        &self,
+        _: &StoreLocation,
+        _: &StoredToken,
+    ) -> Result<Removal, String> {
         panic!("forced exit must leave the committed record available")
     }
 }

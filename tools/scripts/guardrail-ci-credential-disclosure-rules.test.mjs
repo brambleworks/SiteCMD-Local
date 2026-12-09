@@ -6,8 +6,8 @@ const ACTION = ".github/actions/sitecmd-gate/action.yml";
 
 const ACTION_BASE = [
   "inputs:",
-  "  connection-export:",
-  "    description: The encrypted connection export.",
+  "  connection:",
+  "    description: The SITECMD_CONNECTION secret.",
   "  ci-token:",
   "    description: >-",
   "      The CI token minted for this site in SiteCMD. Bound to one site,",

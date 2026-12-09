@@ -64,7 +64,9 @@ fn only_actionable_results_count_in_cli_output() {
             CheckStatus::Pass,
         ),
     ]);
-    assert_eq!(failing_check_ids(&current), [detail].into_iter().collect());
+    let diff = hosted::report::local_diff(&current, &previous);
+    assert_eq!(diff.introduced.len(), 1);
+    assert_eq!(diff.introduced[0].check_id, detail);
     assert_eq!(introduced_critical_count(&previous, &current), 1);
     let ranked = crate::cli::impact::rank_issues(&current.issues, None);
     assert_eq!(ranked.len(), 1);
@@ -257,7 +259,8 @@ fn diff_cache_with_retired_categories_explains_how_to_refresh() {
             "issuesCritical": 0, "issuesHigh": 1, "issuesMedium": 0, "issuesLow": 0, "issuesPassed": 0}],
         "issues": [], "durationMs": 1, "timestamp": "2026-11-14T00:00:00Z"
     }).to_string()).unwrap();
-    let error = load_diff_baseline(dir.path()).unwrap_err();
+    let url = url::Url::parse("http://127.0.0.1/").unwrap();
+    let error = load_diff_baseline(dir.path(), &url).unwrap_err();
     assert!(error.contains("unknown variant"));
     assert!(error.contains("last-scan.json"));
     assert!(error.contains("Run `sitecmd scan` to refresh the cache."));
@@ -271,6 +274,17 @@ fn scan_diff_baseline_refuses_oversized_regular_files() {
         .set_len(crate::constants::MAX_CLI_SCAN_BYTES + 1)
         .unwrap();
 
-    let error = load_diff_baseline(dir.path()).unwrap_err();
+    let url = url::Url::parse("http://127.0.0.1/").unwrap();
+    let error = load_diff_baseline(dir.path(), &url).unwrap_err();
     assert!(error.contains("too large"), "{error}");
+}
+
+#[test]
+fn local_titles_and_stack_summaries_cannot_write_terminal_controls() {
+    let text = "before\u{1b}after";
+    assert_eq!(
+        issue_line(&Severity::High, "fixture", text),
+        "  HIGH fixture - beforeafter"
+    );
+    assert_eq!(stack_line(text), "Stack: beforeafter");
 }

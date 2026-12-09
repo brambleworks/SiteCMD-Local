@@ -14,7 +14,7 @@ fn fixture() -> (tempfile::TempDir, crate::core::audit::CodeScanReport) {
         r#"{"name":"fixture","dependencies":{"react":"*"}}"#,
     )
     .unwrap();
-    let report = audit_project(root.path()).unwrap();
+    let report = audit_project(root.path(), Default::default()).unwrap();
     assert!(!report.issues.is_empty());
     (root, report)
 }
@@ -113,7 +113,7 @@ fn local_audit_summary_with_source_controls() -> String {
     std::fs::write(root.path().join("app/api/signin/fixture-evidence.txt"), format!(
         "export function GET(request: Request) {{\n const returnTo = new URL(request.url).searchParams.get('returnTo');\n return Response.redirect(new URL(returnTo, request.url), 302); // {marker}\u{1b}]52;c;Y2xpcGJvYXJk\u{7}\n}}\n"
     )).unwrap();
-    let report = audit_project(root.path()).unwrap();
+    let report = audit_project(root.path(), Default::default()).unwrap();
     assert!(report
         .issues
         .iter()
@@ -207,7 +207,7 @@ fn standin_terminal_summary_does_not_emit_source_control_sequences() {
             assert!(!rendered.contains('\u{85}'));
         }
     }
-    let mut report = audit_project(root.path()).unwrap();
+    let mut report = audit_project(root.path(), Default::default()).unwrap();
     report.checked_at = format!("Checked {controls}");
     report.framework = Some(format!("Framework {controls}"));
     for issue in &mut report.issues {
@@ -405,34 +405,6 @@ fn suppression_counts_detect_extra_and_missing_lineless_findings() {
         assert_eq!(audit.ignored_findings.len(), ignored);
         assert_eq!(audit.report.issues.len(), count - ignored);
         assert_eq!(audit.stale_suppression_count(), stale);
-    }
-}
-
-#[test]
-fn persisted_metadata_keeps_ordinals_before_suppression_filtering() {
-    // Bug M1: filtered desktop and MCP rows must retain their original group position.
-    let (_, mut report) = fixture();
-    let mut first = report.issues.remove(0);
-    first.line = Some(10);
-    let mut second = first.clone();
-    second.line = Some(20);
-    report.issues = vec![second, first];
-    let batch = crate::core::normalized_scan::normalize_code_scan_with_provenance(
-        &report,
-        1,
-        1,
-        None,
-        "https://example.com".into(),
-        "/tmp/project".into(),
-        1,
-        1,
-        Some(crate::core::code_provenance::CodeCheckoutProvenance::default()),
-    )
-    .unwrap();
-    for (index, expected) in [(0, 2), (1, 1)] {
-        let detail: serde_json::Value =
-            serde_json::from_str(batch.findings[index].detail_json.as_deref().unwrap()).unwrap();
-        assert_eq!(detail["suppressionOrdinal"], expected);
     }
 }
 

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { releaseCliFixture } from "./lib/release-cli-test-fixture.mjs";
 
@@ -17,9 +17,30 @@ afterEach(() => {
 });
 
 describe("CLI release notarization", () => {
+  let unsigned;
+
+  beforeAll(() => {
+    unsigned = releaseCliFixture();
+    const result = unsigned.build();
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  afterAll(() => unsigned?.clean());
+
+  function sign(created, env) {
+    fs.cpSync(
+      path.join(unsigned.runnerTemp, "cli-dist"),
+      path.join(created.runnerTemp, "cli-dist"),
+      {
+        recursive: true,
+      },
+    );
+    return created.run("sign-cli.sh", env);
+  }
+
   it("submits the signed universal bytes and packages them only after acceptance", () => {
     const created = fixture();
-    const result = created.buildAndSign();
+    const result = sign(created);
     expect(result.status, result.stderr).toBe(0);
     const calls = created.calls();
     const submit = calls.find((call) => call.name === "xcrun" && call.args[1] === "submit");
@@ -61,25 +82,32 @@ describe("CLI release notarization", () => {
     expect(calls.some((call) => call.args.includes("stapler"))).toBe(false);
   });
 
-  it.each([
-    ["Invalid", { status: "Invalid" }],
+  // The signing script starts keychain, signature, archive, and notary subprocesses.
+  for (const [reason, options, timeout] of [
+    ["Invalid", { status: "Invalid" }, 6_000],
     ["In Progress", { status: "In Progress" }],
     ["missing status", { status: null }],
-    ["missing submission id", { id: null }],
-    ["transport failure", { submitExit: 1 }],
+    ["missing submission id", { id: null }, 8_000],
+    ["transport failure", { submitExit: 1 }, 7_000],
     ["unavailable notary log", { logFailure: true }],
-  ])("refuses to package a CLI with %s", (_name, options) => {
-    const created = fixture(options);
-    const result = created.buildAndSign();
-    expect(result.status, result.stderr).not.toBe(0);
-    expect(
-      fs.existsSync(path.join(created.root, "sitecmd-cli_1.5.0_darwin-universal.tar.gz")),
-    ).toBe(false);
-  });
+  ]) {
+    it(
+      `refuses to package a CLI with ${reason}`,
+      () => {
+        const created = fixture(options);
+        const result = sign(created);
+        expect(result.status, result.stderr).toBe(1);
+        expect(
+          fs.existsSync(path.join(created.root, "sitecmd-cli_1.5.0_darwin-universal.tar.gz")),
+        ).toBe(false);
+      },
+      timeout,
+    );
+  }
 
   it("assesses the standalone CLI's online notarization beside its signature", () => {
     const created = fixture();
-    expect(created.buildAndSign().status).toBe(0);
+    expect(sign(created).status).toBe(0);
     created.prepareVerification();
     const result = created.run("verify-unix-artifacts.sh", { EXPECTED_VERSION: "1.5.0" });
     expect(result.status, result.stderr).toBe(0);
@@ -90,11 +118,12 @@ describe("CLI release notarization", () => {
     });
   });
 
+  // The signing script prepares the keychain and invokes codesign twice before comparing teams.
   it("rejects a CLI signed by another macOS team before notarization", () => {
     // The builder can submit a CLI signed by the wrong Developer ID team.
     const created = fixture();
-    const result = created.buildAndSign({ APPLE_TEAM_ID: "OTHERTEAM" });
-    expect(result.status, result.stderr).not.toBe(0);
+    const result = sign(created, { APPLE_TEAM_ID: "OTHERTEAM" });
+    expect(result.status, result.stderr).toBe(1);
     expect(
       created.calls().some((call) => call.name === "codesign" && call.args.includes("-dv")),
     ).toBe(true);
@@ -102,26 +131,28 @@ describe("CLI release notarization", () => {
     expect(
       fs.existsSync(path.join(created.root, "sitecmd-cli_1.5.0_darwin-universal.tar.gz")),
     ).toBe(false);
-  });
+  }, 7_000);
 
+  // This case signs and notarizes the binary, then extracts it and runs three signature checks.
   it("rejects a signed macOS archive whose team differs from its fragment", () => {
     // Valid macOS signatures can belong to a team other than the one recorded for the release.
     const created = fixture();
-    expect(created.buildAndSign().status).toBe(0);
+    expect(sign(created).status).toBe(0);
     created.prepareVerification("OTHERTEAM");
     const result = created.run("verify-unix-artifacts.sh", { EXPECTED_VERSION: "1.5.0" });
-    expect(result.status, result.stderr).not.toBe(0);
+    expect(result.status, result.stderr).toBe(1);
     expect(created.calls()).toContainEqual({
       name: "codesign",
       args: ["-dv", "--verbose=4", "cli-check/sitecmd"],
     });
-  });
+  }, 7_000);
 
+  // This case signs, notarizes, and then runs the archive and signature verifier.
   it("fails artifact verification when the CLI's online notarization is refused", () => {
     const created = fixture({ assessmentFailure: true });
-    expect(created.buildAndSign().status).toBe(0);
+    expect(sign(created).status).toBe(0);
     created.prepareVerification();
     const result = created.run("verify-unix-artifacts.sh", { EXPECTED_VERSION: "1.5.0" });
-    expect(result.status, result.stderr).not.toBe(0);
-  });
+    expect(result.status, result.stderr).toBe(1);
+  }, 7_000);
 });

@@ -1,24 +1,41 @@
 //! Bounded authenticated HTTP contract for the connected service.
 
+use std::future::Future;
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, Request, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use sitecmd_protocol::sync::wire::{Digest, Identifier, SeverityThreshold};
+use sitecmd_protocol::vocab::Severity;
 use zeroize::Zeroizing;
+
+use crate::constants::{
+    API_TIMEOUT_SHORT, CONNECTED_RETRY_BASE_DELAY, CONNECTED_RETRY_MAX_ATTEMPTS,
+    CONNECTED_RETRY_MAX_DELAY, CONNECTED_SUBMIT_TIMEOUT,
+};
+use crate::http_client::{
+    credentialed_transport_for_url, CredentialedTransport, CredentialedTransportError,
+};
 
 pub(crate) mod autofix_jobs;
 pub(crate) mod deployment_ordering;
 mod problem;
+#[cfg(test)]
+mod proxy_tests;
 mod request_body;
 mod request_url;
-pub(crate) use request_body::{EmptyRequest, WireRequest, NO_BODY};
+pub(crate) use request_body::{
+    encode as encode_request_body, EmptyRequest, EncodedBody, WireRequest, NO_BODY,
+};
 use request_url::RequestUrl;
 #[cfg(test)]
 pub(crate) mod test_double;
 
-pub(crate) use problem::local_error;
 use problem::parse_response;
+pub(crate) use problem::{local_error, retry_after};
 
 pub use autofix_jobs::{
     ClaimedFinding, ClaimedJob, FindingOutcomeReport, PullRequestReport, ResultReport,
@@ -27,6 +44,8 @@ pub use deployment_ordering::CiDeploymentHead;
 
 const CONNECTED_ENDPOINT: Option<&str> = option_env!("SITECMD_CONNECTED_ENDPOINT");
 const MAX_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
+const CONNECTED_UNREACHABLE: &str = "the connected service could not be reached";
+pub(crate) const INVALID_PROXY_CONFIGURATION: &str = "invalid_proxy_configuration";
 
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -46,6 +65,43 @@ pub struct ConnectedServiceError {
     /// The seconds a refusal's `Retry-After` header names, such as the lease
     /// left on a `request_in_progress` key.
     pub retry_after: Option<u64>,
+}
+
+impl ConnectedServiceError {
+    pub(crate) fn is_transient(&self) -> bool {
+        matches!(
+            (self.status, self.code.as_str()),
+            (0, "transport_failed" | "response_failed")
+                | (409, "request_in_progress")
+                | (429 | 500..=599, _)
+        )
+    }
+
+    pub(crate) fn retry_delay(&self, fallback: Duration) -> Duration {
+        // allow-inline-duration: Retry-After supplies whole protocol seconds.
+        self.retry_after
+            .map(Duration::from_secs)
+            .unwrap_or(fallback)
+            .min(CONNECTED_RETRY_MAX_DELAY)
+    }
+}
+
+pub(crate) async fn retry_transient<T, Fut>(
+    sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
+    mut op: impl FnMut() -> Fut,
+) -> Result<T, ConnectedServiceError>
+where
+    Fut: Future<Output = Result<T, ConnectedServiceError>>,
+{
+    let mut delay = CONNECTED_RETRY_BASE_DELAY;
+    for _ in 1..CONNECTED_RETRY_MAX_ATTEMPTS {
+        match op().await {
+            Err(error) if error.is_transient() => sleep(error.retry_delay(delay)).await,
+            result => return result,
+        }
+        delay = delay.saturating_mul(2).min(CONNECTED_RETRY_MAX_DELAY);
+    }
+    op().await
 }
 
 impl std::fmt::Display for ConnectedServiceError {
@@ -121,7 +177,7 @@ pub struct GateRequest {
 pub struct GateFinding {
     pub check: String,
     pub identity: String,
-    pub severity: String,
+    pub severity: Severity,
     #[serde(default)]
     pub warned_because: Option<String>,
 }
@@ -134,9 +190,16 @@ pub struct GateCounts {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GateOutcome {
+    Pass,
+    Fail,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct GateVerdict {
-    pub verdict: String,
-    pub threshold: String,
+    pub verdict: GateOutcome,
+    pub threshold: Severity,
     pub counts: GateCounts,
     #[serde(default)]
     pub new_findings: Vec<GateFinding>,
@@ -149,7 +212,7 @@ impl GateVerdict {
     /// rather than recomputed from the counts: two implementations of one
     /// verdict is two chances to disagree about whether a build passes.
     pub fn failed(&self) -> bool {
-        self.verdict == "fail"
+        self.verdict == GateOutcome::Fail
     }
 }
 
@@ -376,7 +439,58 @@ impl ConnectedServiceClient {
             .check_status(|| Some(jiff::Timestamp::now()))
     }
 
-    /// One bounded wire exchange with the configured origin.
+    pub(crate) async fn post_retrying<T: DeserializeOwned>(
+        &self,
+        url: RequestUrl,
+        idempotency_key: Option<&Digest>,
+        body: &impl WireRequest,
+        github_oidc_token: Option<&str>,
+        timeout: Duration,
+        sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
+    ) -> Result<T, ConnectedServiceError> {
+        let body = encode_body(body)?;
+        self.post_encoded_retrying(
+            url,
+            idempotency_key,
+            body,
+            github_oidc_token,
+            timeout,
+            sleep,
+        )
+        .await
+    }
+
+    pub(crate) async fn post_encoded_retrying<T: DeserializeOwned>(
+        &self,
+        url: RequestUrl,
+        idempotency_key: Option<&Digest>,
+        body: EncodedBody,
+        github_oidc_token: Option<&str>,
+        timeout: Duration,
+        sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
+    ) -> Result<T, ConnectedServiceError> {
+        let (transport, mut request) = self.prepare_request(
+            Method::POST,
+            url,
+            idempotency_key,
+            Some(body),
+            github_oidc_token,
+        )?;
+        *request.timeout_mut() = Some(timeout);
+        retry_transient(sleep, || async {
+            let request = request.try_clone().ok_or_else(|| {
+                local_error(
+                    "serialization_failed",
+                    "connected request could not be replayed",
+                )
+            })?;
+            self.send_prepared(&transport, request, |_| {})
+                .await?
+                .parse()
+        })
+        .await
+    }
+
     async fn send(
         &self,
         method: Method,
@@ -386,29 +500,32 @@ impl ConnectedServiceClient {
         github_oidc_token: Option<&str>,
         observe_headers: impl FnOnce(&HeaderMap),
     ) -> Result<WireResponse, ConnectedServiceError> {
-        let url = url.0;
-        #[cfg(test)]
-        let url_policy =
-            if self.allow_http_loopback && crate::core::localhost::is_strict_localhost(&url) {
-                crate::network_policy::UrlPolicy::Scan
-            } else {
-                crate::network_policy::UrlPolicy::ExternalCallback
-            };
-        #[cfg(not(test))]
-        let url_policy = crate::network_policy::UrlPolicy::ExternalCallback;
-        crate::network_policy::validate_url(url.as_str(), url_policy)
+        let body = body.map(encode_body).transpose()?;
+        let (transport, request) =
+            self.prepare_request(method, url, idempotency_key, body, github_oidc_token)?;
+        self.send_prepared(&transport, request, observe_headers)
             .await
-            .map_err(|_| {
-                local_error("unsafe_endpoint", "connected-service endpoint was refused")
-            })?;
-        let is_local = crate::core::localhost::is_strict_localhost(&url);
-        let mut request = if is_local {
-            crate::http_client::credentialed_loopback_client()
-        } else {
-            crate::http_client::credentialed_service_client()
-        }
-        .request(method, url)
-        .header(CACHE_CONTROL, "no-store");
+    }
+
+    fn prepare_request(
+        &self,
+        method: Method,
+        url: RequestUrl,
+        idempotency_key: Option<&Digest>,
+        body: Option<EncodedBody>,
+        github_oidc_token: Option<&str>,
+    ) -> Result<(CredentialedTransport, Request), ConnectedServiceError> {
+        let transport = credentialed_transport_for_url(&url.0).map_err(|error| {
+            let code = match error {
+                CredentialedTransportError::InvalidProxy(_) => INVALID_PROXY_CONFIGURATION,
+                CredentialedTransportError::ClientUnavailable => "transport_failed",
+            };
+            local_error(code, &error.message(CONNECTED_UNREACHABLE))
+        })?;
+        let mut request = transport
+            .client
+            .request(method, url.0)
+            .header(CACHE_CONTROL, "no-store");
         if let Some(authorization) = &self.authorization {
             request = request.header(AUTHORIZATION, authorization.clone());
         }
@@ -426,38 +543,57 @@ impl ConnectedServiceClient {
             request = request.header("X-GitHub-OIDC-Token", token);
         }
         if let Some(body) = body {
-            let encoded = request_body::encode(body).map_err(|error| {
-                local_error(
-                    "serialization_failed",
-                    &format!("connected request could not be encoded: {error}"),
-                )
-            })?;
             request = request
                 .header(CONTENT_TYPE, "application/json")
-                .body(encoded);
+                .body(body.into_string());
         }
-        let response = request.send().await.map_err(|_| {
+        let request = request.build().map_err(|_| {
             local_error(
-                "transport_failed",
-                "the connected service could not be reached",
+                "serialization_failed",
+                "connected request could not be built",
             )
         })?;
+        Ok((transport, request))
+    }
+
+    /// One bounded wire exchange with the configured origin.
+    async fn send_prepared(
+        &self,
+        transport: &CredentialedTransport,
+        request: Request,
+        observe_headers: impl FnOnce(&HeaderMap),
+    ) -> Result<WireResponse, ConnectedServiceError> {
+        let url = request.url();
+        #[cfg(test)]
+        let url_policy =
+            if self.allow_http_loopback && crate::core::localhost::is_strict_localhost(url) {
+                crate::network_policy::UrlPolicy::Scan
+            } else {
+                crate::network_policy::UrlPolicy::ExternalCallback
+            };
+        #[cfg(not(test))]
+        let url_policy = crate::network_policy::UrlPolicy::ExternalCallback;
+        transport.validate_url(url, url_policy).await.map_err(|_| {
+            local_error("unsafe_endpoint", "connected-service endpoint was refused")
+        })?;
+        let timeout = request.timeout().copied().unwrap_or(API_TIMEOUT_SHORT);
+        let response = transport
+            .client
+            .execute(request)
+            .await
+            .map_err(|_| local_error("transport_failed", CONNECTED_UNREACHABLE))?;
         let status = response.status();
         observe_headers(response.headers());
         let headers = response.headers().clone();
         let bytes = Zeroizing::new(
-            crate::http_client::read_body_limited(
-                response,
-                MAX_RESPONSE_BYTES,
-                crate::constants::API_TIMEOUT_SHORT,
-            )
-            .await
-            .map_err(|_| {
-                local_error(
-                    "response_failed",
-                    "the connected service response could not be read",
-                )
-            })?,
+            crate::http_client::read_body_limited(response, MAX_RESPONSE_BYTES, timeout)
+                .await
+                .map_err(|_| {
+                    local_error(
+                        "response_failed",
+                        "the connected service response could not be read",
+                    )
+                })?,
         );
         Ok(WireResponse {
             status,
@@ -470,15 +606,26 @@ impl ConnectedServiceClient {
         &self,
         site_id: &str,
         request: &GateRequest,
+        sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
     ) -> Result<GateVerdict, ConnectedServiceError> {
         let url = self.url(&["v1", "sites", site_id, "gate"])?;
-        self.request(Method::POST, url, None, Some(request)).await
+        self.post_retrying(url, None, request, None, CONNECTED_SUBMIT_TIMEOUT, sleep)
+            .await
     }
 }
 
 #[cfg(test)]
 #[path = "connected_service_tests.rs"]
 mod tests;
+
+fn encode_body(body: &impl WireRequest) -> Result<EncodedBody, ConnectedServiceError> {
+    encode_request_body(body).map_err(|error| {
+        local_error(
+            "serialization_failed",
+            &format!("connected request could not be encoded: {error}"),
+        )
+    })
+}
 
 pub(crate) fn normalize_origin_host(url: &mut url::Url) -> Result<(), String> {
     if let Some(url::Host::Domain(host)) = url.host() {

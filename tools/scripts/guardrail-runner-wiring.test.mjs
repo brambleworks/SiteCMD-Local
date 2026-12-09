@@ -75,7 +75,6 @@ describe("runnerWiringFailures", () => {
       (name) => !/^export (?:async )?function \w+Failures/m.test(sources.get(name)),
     );
     expect(unchecked).toEqual([
-      "guardrail-rust-function.mjs",
       "guardrail-rust-wire-index.mjs",
       "guardrail-script-budgets.mjs",
       "guardrail-source-regex.mjs",

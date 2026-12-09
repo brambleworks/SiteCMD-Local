@@ -108,6 +108,3 @@ strip = true
 
 [profile.wasm-release.package.sitecmd-protocol]
 opt-level = "s"
-
-[profile.wasm-release.package.psl]
-opt-level = "s"

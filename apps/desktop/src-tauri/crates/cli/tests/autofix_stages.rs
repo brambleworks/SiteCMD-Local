@@ -32,12 +32,7 @@ fn refuses_credential_before_reading_artifacts(name: &str) {
 
 #[test]
 fn build_refuses_connection_export() {
-    refuses_credential_before_reading_artifacts("SITECMD_CONNECTION_EXPORT");
-}
-
-#[test]
-fn build_refuses_connection_passphrase() {
-    refuses_credential_before_reading_artifacts("SITECMD_CONNECTION_PASSPHRASE");
+    refuses_credential_before_reading_artifacts("SITECMD_CONNECTION");
 }
 
 #[test]

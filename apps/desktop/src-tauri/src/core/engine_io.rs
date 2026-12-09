@@ -8,11 +8,13 @@ use crate::core::project_listing::ProjectListing;
 use sitecmd_engine_host::wants::{HostIo, PathPresence};
 use sitecmd_protocol::engine_abi::{DatabaseTargetOffer, FileOfferId, RelPath, SchemaSnapshot};
 use std::io;
+use std::time::Instant;
 
 pub struct ProjectIo<'a> {
     project: &'a ProjectListing,
     offers: &'a [OfferedFile<'a>],
     databases: Option<&'a OfferedDatabases>,
+    deadline: Option<Instant>,
 }
 
 impl<'a> ProjectIo<'a> {
@@ -22,6 +24,7 @@ impl<'a> ProjectIo<'a> {
             project,
             offers: &[],
             databases: None,
+            deadline: None,
         }
     }
 
@@ -29,11 +32,13 @@ impl<'a> ProjectIo<'a> {
         project: &'a ProjectListing,
         offers: &'a [OfferedFile<'a>],
         databases: &'a OfferedDatabases,
+        deadline: Option<Instant>,
     ) -> Self {
         Self {
             project,
             offers,
             databases: Some(databases),
+            deadline,
         }
     }
 }
@@ -95,10 +100,12 @@ impl HostIo for ProjectIo<'_> {
             return None;
         }
         match target {
-            Target::Sqlite(path) => {
-                inspect_local_sqlite_file(self.project.root(), path, &databases.drizzle)
+            Target::Sqlite { relative_path, .. } => {
+                inspect_local_sqlite_file(self.project, relative_path, &databases.drizzle)
             }
-            Target::Postgres(target) => inspect_local_postgres_database(target, &databases.drizzle),
+            Target::Postgres(target) => {
+                inspect_local_postgres_database(target, &databases.drizzle, self.deadline)
+            }
         }
     }
 }

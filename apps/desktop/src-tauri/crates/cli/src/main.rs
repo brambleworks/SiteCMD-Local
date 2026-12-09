@@ -1,12 +1,16 @@
 //! SiteCMD CLI for local scanning and connected CI/CD pipelines.
 
+use sitecmd_runtime::cli::arguments::{
+    next_value, parse_fail_on, unexpected_argument, unknown_command_or_option,
+};
 use sitecmd_runtime::cli::check::{self, CheckArgs};
-use sitecmd_runtime::cli::connected::{self, ConnectedArgs, GateArgs};
+use sitecmd_runtime::cli::connected::{self, GateArgs};
 use sitecmd_runtime::cli::connected_submit::{self, DeployArgs, SubmitArgs};
 use sitecmd_runtime::cli::fix::{self, FixArgs};
 use sitecmd_runtime::cli::init::{self, InitArgs};
 use sitecmd_runtime::cli::scan::{self, ScanArgs};
 use sitecmd_runtime::cli::watch::{self, WatchArgs};
+use sitecmd_runtime::connected_export::{validate_env_name, ExportSource};
 use sitecmd_runtime::core::scan_types::{Category, Severity};
 use sitecmd_runtime::deployment_input::{DeploymentInput, PublishOrderingInput};
 use std::process::ExitCode;
@@ -23,7 +27,7 @@ mod validators;
 use audit_dispatch::dispatch_audit;
 use autofix_dispatch::dispatch_autofix;
 use help::*;
-use validators::{parse_categories, parse_category, parse_fail_on, parse_positive_seconds};
+use validators::{parse_categories, parse_category, parse_positive_seconds};
 
 fn parse_init_args(mut args: impl Iterator<Item = String>) -> Result<InitArgs, String> {
     let mut url: Option<String> = None;
@@ -42,16 +46,8 @@ fn parse_init_args(mut args: impl Iterator<Item = String>) -> Result<InitArgs, S
             "--yes" | "-y" => {
                 yes = true;
             }
-            t if t.starts_with('-') => {
-                return Err(format!("Unknown option: {}", t));
-            }
-            t => {
-                if url.is_none() {
-                    url = Some(t.to_string());
-                } else {
-                    return Err(format!("Unexpected argument: {}", t));
-                }
-            }
+            t if !t.starts_with('-') && url.is_none() => url = Some(token),
+            t => return Err(unexpected_argument(t)),
         }
     }
 
@@ -89,7 +85,7 @@ fn parse_scan_args(mut args: impl Iterator<Item = String>) -> Result<ScanArgs, S
                 match value.as_str() {
                     "json" => json = true,
                     "text" => json = false,
-                    _ => return Err(format!("Unknown output format: {}. Use: text, json", value)),
+                    _ => return Err("--output must be text or json.".into()),
                 }
             }
             "--timeout" => {
@@ -113,13 +109,13 @@ fn parse_scan_args(mut args: impl Iterator<Item = String>) -> Result<ScanArgs, S
                 connect_origin = Some(next_value(&mut args, "--connect-origin")?);
             }
             t if t.starts_with('-') => {
-                return Err(format!("Unknown option: {}", t));
+                return Err(unexpected_argument(t));
             }
             t => {
                 return Err(format!(
-                    "Unexpected argument: {}. Did you mean --url {}?",
-                    t, t
-                ));
+                    "{} Use --url to set the scan URL.",
+                    unexpected_argument(t)
+                ))
             }
         }
     }
@@ -159,14 +155,12 @@ fn parse_fix_args(mut args: impl Iterator<Item = String>) -> Result<FixArgs, Str
                 type_filter = Some(next_value(&mut args, "--type")?);
             }
             "--category" => {
-                category = Some(parse_category(&next_value(&mut args, "--category")?)?);
+                category = Some(parse_category(
+                    &next_value(&mut args, "--category")?,
+                    "--category",
+                )?);
             }
-            t if t.starts_with('-') => {
-                return Err(format!("Unknown option: {}", t));
-            }
-            t => {
-                return Err(format!("Unexpected argument: {}", t));
-            }
+            t => return Err(unexpected_argument(t)),
         }
     }
 
@@ -199,12 +193,7 @@ fn parse_watch_args(mut args: impl Iterator<Item = String>) -> Result<WatchArgs,
             "--env" => {
                 env_name = Some(next_value(&mut args, "--env")?);
             }
-            t if t.starts_with('-') => {
-                return Err(format!("Unknown option: {}", t));
-            }
-            t => {
-                return Err(format!("Unexpected argument: {}", t));
-            }
+            t => return Err(unexpected_argument(t)),
         }
     }
 
@@ -235,12 +224,7 @@ fn parse_check_args(mut args: impl Iterator<Item = String>) -> Result<CheckArgs,
             "--fail-on" => {
                 fail_on = Some(parse_fail_on(&next_value(&mut args, "--fail-on")?)?);
             }
-            t if t.starts_with('-') => {
-                return Err(format!("Unknown option: {}", t));
-            }
-            t => {
-                return Err(format!("Unexpected argument: {}", t));
-            }
+            t => return Err(unexpected_argument(t)),
         }
     }
 
@@ -249,12 +233,6 @@ fn parse_check_args(mut args: impl Iterator<Item = String>) -> Result<CheckArgs,
         strict,
         fail_on,
     })
-}
-
-/// Parsed `connected` invocation.
-enum ConnectedInvocation {
-    Preview(ConnectedArgs),
-    Submit(Box<SubmitArgs>),
 }
 
 /// The deployment flags both writing commands share, collected as they are
@@ -273,7 +251,6 @@ fn take_deployment_flag(
     match token {
         "--deployment-id" => facts.provider_deployment_id = next_value(args, "--deployment-id")?,
         "--commit" => facts.commit_sha = next_value(args, "--commit")?,
-        "--ref" => facts.git_ref = Some(next_value(args, "--ref")?),
         "--previous-sha" => facts.previous_sha = Some(next_value(args, "--previous-sha")?),
         "--target" => facts.target = Some(next_value(args, "--target")?),
         "--deployed-at" => facts.provider_created_at = Some(next_value(args, "--deployed-at")?),
@@ -285,14 +262,14 @@ fn take_deployment_flag(
             let value = next_value(args, "--ordering-epoch")?;
             ordering(facts).epoch = value
                 .parse::<u64>()
-                .map_err(|_| format!("Invalid number for --ordering-epoch: {value}"))?;
+                .map_err(|_| "--ordering-epoch must be a nonnegative whole number.")?;
         }
         "--publish-sequence" => {
             let value = next_value(args, "--publish-sequence")?;
             ordering(facts).publish_sequence = Some(
                 value
                     .parse::<u64>()
-                    .map_err(|_| format!("Invalid number for --publish-sequence: {value}"))?,
+                    .map_err(|_| "--publish-sequence must be a nonnegative whole number.")?,
             );
         }
         "--predecessor-deployment-id" => {
@@ -304,15 +281,11 @@ fn take_deployment_flag(
     Ok(true)
 }
 
-fn parse_connected_args(
-    mut args: impl Iterator<Item = String>,
-) -> Result<ConnectedInvocation, String> {
+fn parse_connected_args(mut args: impl Iterator<Item = String>) -> Result<SubmitArgs, String> {
     let mut dry_run = false;
     let mut submit = false;
-    let mut connection_export = None;
-    let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".to_string();
+    let mut connection_export = ExportSource::default();
     let mut token_env = "SITECMD_CI_TOKEN".to_string();
-    let mut db_path = None;
     let mut project_path = None;
     let mut deployment = DeploymentInput::default();
 
@@ -328,76 +301,41 @@ fn parse_connected_args(
             "--dry-run" => dry_run = true,
             "--submit" => submit = true,
             "--connection-export" => {
-                connection_export = Some(next_value(&mut args, "--connection-export")?.into());
+                connection_export =
+                    ExportSource::for_file(next_value(&mut args, "--connection-export")?.into())?;
             }
-            "--passphrase-env" => {
-                passphrase_env = next_value(&mut args, "--passphrase-env")?;
-                if passphrase_env.trim().is_empty() {
-                    return Err("--passphrase-env cannot be empty".into());
-                }
+            "--connection-env" => {
+                connection_export =
+                    ExportSource::for_env(next_value(&mut args, "--connection-env")?)?;
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;
-                if token_env.trim().is_empty() {
-                    return Err("--token-env cannot be empty".into());
-                }
+                validate_env_name(&token_env, "--token-env")?;
             }
             "--path" => {
                 project_path = Some(next_value(&mut args, "--path")?.into());
             }
-            "--db" => {
-                db_path = Some(next_value(&mut args, "--db")?.into());
-            }
-            t if t.starts_with('-') => return Err(format!("Unknown option: {}", t)),
-            t => return Err(format!("Unexpected argument: {}", t)),
+            t => return Err(unexpected_argument(t)),
         }
     }
-    if dry_run && submit {
-        return Err("use --dry-run to preview or --submit to send, not both".into());
-    }
-    if !dry_run && !submit {
-        return Err("--dry-run or --submit is required".into());
-    }
-    let connection_export =
-        connection_export.ok_or_else(|| "--connection-export is required".to_string())?;
-
-    let named_deployment = !deployment.provider_deployment_id.is_empty()
-        || !deployment.commit_sha.is_empty()
-        || deployment.git_ref.is_some()
-        || deployment.previous_sha.is_some()
-        || deployment.target.is_some()
-        || deployment.provider_created_at.is_some()
-        || deployment.published
-        || deployment.ordering.is_some();
-    if submit && !named_deployment {
+    if !submit {
         return Err(
-            "--submit needs the deployment its evidence is about: pass --deployment-id and --commit"
-                .into(),
+            "--submit is required. Use `sitecmd connected --submit --dry-run` to preview.".into(),
         );
     }
-    if !named_deployment {
-        return Ok(ConnectedInvocation::Preview(ConnectedArgs {
-            dry_run,
-            connection_export,
-            passphrase_env,
-            db_path,
-        }));
-    }
-    Ok(ConnectedInvocation::Submit(Box::new(SubmitArgs {
+
+    Ok(SubmitArgs {
         connection_export,
-        passphrase_env,
         token_env,
-        db_path,
         project_path,
         deployment: deployment.finish()?,
         dry_run,
-    })))
+    })
 }
 
 fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArgs, String> {
     let mut site_id = None;
-    let mut connection_export = None;
-    let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".to_string();
+    let mut connection_export = ExportSource::default();
     let mut token_env = "SITECMD_CI_TOKEN".to_string();
     let mut deployment = DeploymentInput::default();
 
@@ -412,41 +350,30 @@ fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArg
             }
             "--site" => site_id = Some(next_value(&mut args, "--site")?),
             "--connection-export" => {
-                connection_export = Some(next_value(&mut args, "--connection-export")?.into());
+                connection_export =
+                    ExportSource::for_file(next_value(&mut args, "--connection-export")?.into())?;
             }
-            "--passphrase-env" => {
-                passphrase_env = next_value(&mut args, "--passphrase-env")?;
-                if passphrase_env.trim().is_empty() {
-                    return Err("--passphrase-env cannot be empty".into());
-                }
+            "--connection-env" => {
+                connection_export =
+                    ExportSource::for_env(next_value(&mut args, "--connection-env")?)?;
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;
-                if token_env.trim().is_empty() {
-                    return Err("--token-env cannot be empty".into());
-                }
+                validate_env_name(&token_env, "--token-env")?;
             }
-            t if t.starts_with('-') => return Err(format!("Unknown option: {}", t)),
-            t => return Err(format!("Unexpected argument: {}", t)),
+            t => return Err(unexpected_argument(t)),
         }
     }
     Ok(DeployArgs {
         site_id,
         connection_export,
-        passphrase_env,
         token_env,
         deployment: deployment.finish()?,
     })
 }
 
-fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
-    args.next()
-        .ok_or_else(|| format!("Missing value for {}", flag))
-}
-
 fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, String> {
-    let mut connection_export = None;
-    let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".to_string();
+    let mut connection_export = ExportSource::default();
     let mut token_env = "SITECMD_CI_TOKEN".to_string();
     let mut project_path = None;
     let mut threshold = "high".to_string();
@@ -460,19 +387,16 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
                 std::process::exit(0);
             }
             "--connection-export" => {
-                connection_export = Some(next_value(&mut args, "--connection-export")?.into());
+                connection_export =
+                    ExportSource::for_file(next_value(&mut args, "--connection-export")?.into())?;
             }
-            "--passphrase-env" => {
-                passphrase_env = next_value(&mut args, "--passphrase-env")?;
-                if passphrase_env.trim().is_empty() {
-                    return Err("--passphrase-env cannot be empty".into());
-                }
+            "--connection-env" => {
+                connection_export =
+                    ExportSource::for_env(next_value(&mut args, "--connection-env")?)?;
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;
-                if token_env.trim().is_empty() {
-                    return Err("--token-env cannot be empty".into());
-                }
+                validate_env_name(&token_env, "--token-env")?;
             }
             "--fail-on" => {
                 threshold = next_value(&mut args, "--fail-on")?;
@@ -487,14 +411,11 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
             "--outputs" => {
                 outputs = Some(next_value(&mut args, "--outputs")?.into());
             }
-            t if t.starts_with('-') => return Err(format!("Unknown option: {}", t)),
-            t => return Err(format!("Unexpected argument: {}", t)),
+            t => return Err(unexpected_argument(t)),
         }
     }
     Ok(GateArgs {
-        connection_export: connection_export
-            .ok_or_else(|| "--connection-export is required".to_string())?,
-        passphrase_env,
+        connection_export,
         project_path,
         strict,
         threshold,
@@ -527,6 +448,7 @@ fn report_preview(outcome: Result<String, String>) -> ExitCode {
         Ok(body) => match std::io::Write::write_all(&mut std::io::stdout().lock(), body.as_bytes())
         {
             Ok(()) => ExitCode::SUCCESS,
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::from(1),
             Err(error) => report(Err(error.to_string())),
         },
         Err(error) => report(Err(error)),
@@ -534,11 +456,23 @@ fn report_preview(outcome: Result<String, String>) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    sitecmd_runtime::cli::exit_on_broken_standard_stream();
+
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
         .target(env_logger::Target::Stderr)
         .init();
 
-    let mut argv = std::env::args().skip(1).peekable();
+    let Ok(args) = std::env::args_os()
+        .skip(1)
+        .map(std::ffi::OsString::into_string)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return report(Err(
+            "Command-line arguments must be valid Unicode.".to_string()
+        ));
+    };
+    let mut argv = args.into_iter();
 
     // No arguments → print help
     let Some(first) = argv.next() else {
@@ -659,10 +593,9 @@ fn main() -> ExitCode {
         },
 
         "connected" => match parse_connected_args(argv) {
-            Ok(ConnectedInvocation::Preview(args)) => report_preview(connected::run(args)),
-            Ok(ConnectedInvocation::Submit(args)) => {
+            Ok(args) => {
                 let dry_run = args.dry_run;
-                let outcome = build_runtime().block_on(connected_submit::run_submit(*args));
+                let outcome = build_runtime().block_on(connected_submit::run_submit(args));
                 if dry_run {
                     report_preview(outcome)
                 } else {
@@ -705,10 +638,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
 
-        unknown => {
+        t => {
             eprintln!(
-                "Error: Unknown command: {}\nRun `sitecmd --help` for available commands.",
-                unknown
+                "Error: {}\nRun `sitecmd --help` for available commands.",
+                unknown_command_or_option(t)
             );
             ExitCode::from(2)
         }
@@ -729,7 +662,12 @@ fn dispatch_scan_with(
             match run(scan_args) {
                 Ok(code) => ExitCode::from(code),
                 Err(scan::ScanFailure::Hosted(error)) => {
-                    if json {
+                    if json
+                        && !matches!(
+                            error,
+                            sitecmd_runtime::cli::hosted::HostedError::ReportPrinted(_)
+                        )
+                    {
                         println!("{}", error.json());
                     } else {
                         eprintln!("{error}");

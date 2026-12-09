@@ -64,16 +64,17 @@ fn category_options_accept_exactly_the_ten_keys() {
         "",
         "seo,email",
     ] {
-        let expected = format!(
-            "Unknown category: {}. Use: {keys}",
-            if key.is_empty() { "<empty>" } else { key }
-        );
+        let expected = format!("--category must be a category key. Choose from {keys}.");
         let fix_error = parse_fix_args(["--category", key].into_iter().map(str::to_string)).err();
         assert_eq!(fix_error, Some(expected.clone()), "fix accepts {key}");
         if key != "seo,email" {
             let scan_error =
                 parse_scan_args(["--categories", key].into_iter().map(str::to_string)).err();
-            assert_eq!(scan_error, Some(expected), "scan accepts {key}");
+            assert_eq!(
+                scan_error,
+                Some(format!("--categories must be a comma-separated list of category keys. Choose from {keys}.")),
+                "scan accepts {key}"
+            );
         }
     }
 }
@@ -99,7 +100,7 @@ fn categories_are_normalized_and_deduplicated() {
         let error = parse_scan_args(["--categories", value].into_iter().map(str::to_string))
             .err()
             .expect("empty category rejected");
-        assert_eq!(error, "Unknown category: <empty>. Use: security, domain_https, email, seo, ai_visibility, performance, accessibility, privacy, polish, reliability");
+        assert_eq!(error, "--categories must be a comma-separated list of category keys. Choose from security, domain_https, email, seo, ai_visibility, performance, accessibility, privacy, polish, reliability.");
     }
     let fix = parse_fix_args(
         ["--category", " EMAIL ", "--type", "config"]
@@ -196,26 +197,22 @@ fn scan_accepts_fail_on() {
 }
 
 #[test]
-fn i3_provider_flags_survive_the_deploy_and_submit_parsers() {
-    // I3: accepted provider refs and targets became empty wire values.
-    for (reference, target) in [
-        ("main", "deploy-preview"),
-        ("refs/pull/12/merge", "branch-deploy"),
-        ("refs/heads/renovate/@types-node-20.x", "staging"),
-    ] {
+fn deployment_ids_and_targets_survive_both_parsers() {
+    for target in ["production", "preview", "staging", "development"] {
         let flags = [
             "--deployment-id",
-            "github:owner/repo@42",
+            "github:owner/repo+42",
             "--commit",
             "c0ffee1",
-            "--ref",
-            reference,
             "--target",
             target,
         ];
         let deploy =
             parse_deploy_args(flags.into_iter().map(str::to_string)).expect("provider flags");
-        assert_eq!(deploy.deployment.git_ref.as_deref(), Some(reference));
+        assert_eq!(
+            deploy.deployment.provider_deployment_id.as_str(),
+            "github:owner/repo+42"
+        );
         assert_eq!(deploy.deployment.target.as_deref(), Some(target));
         let submit = parse_connected_args(
             ["--submit", "--connection-export", "site.sitecmd"]
@@ -224,15 +221,47 @@ fn i3_provider_flags_survive_the_deploy_and_submit_parsers() {
                 .map(str::to_string),
         )
         .expect("provider submit flags");
-        let ConnectedInvocation::Submit(submit) = submit else {
-            panic!("submit invocation");
-        };
         assert_eq!(
             submit.deployment.provider_deployment_id.as_str(),
-            "github:owner/repo@42"
+            "github:owner/repo+42"
         );
-        assert_eq!(submit.deployment.git_ref.as_deref(), Some(reference));
+        assert_eq!(submit.deployment.target.as_deref(), Some(target));
     }
+}
+
+#[test]
+fn missing_and_empty_deployment_flags_report_which_flag_is_required() {
+    let cases: [(&str, &[&str]); 2] = [
+        ("--deployment-id", &["--commit", "c0ffee1"]),
+        (
+            "--ordering-authority",
+            &[
+                "--deployment-id",
+                "run-42",
+                "--commit",
+                "c0ffee1",
+                "--published",
+                "--ordering-epoch",
+                "1",
+                "--publish-sequence",
+                "1",
+            ],
+        ),
+    ];
+    let errors = cases.map(|(flag, args)| {
+        let supplied_values: [&[&str]; 2] = [&[], &[flag, ""]];
+        supplied_values.map(|supplied| {
+            parse_deploy_args(args.iter().chain(supplied).map(|arg| (*arg).to_owned()))
+                .expect_err("required deployment flag")
+        })
+    });
+    assert_eq!(
+        errors,
+        [
+            ["--deployment-id is required and cannot be empty"; 2],
+            ["--ordering-authority is required and cannot be empty"; 2],
+        ]
+    );
 }
 
 #[test]
@@ -248,24 +277,6 @@ fn i4_uppercase_sha_reports_case_instead_of_lost_length() {
         error,
         "--commit must be lowercase; the service matches deployment SHAs exactly"
     );
-}
-
-#[test]
-fn i4_oversized_ref_reports_length_instead_of_empty_input() {
-    // I4: the oversized ref assertion passed on an unrelated empty-value error.
-    let error = parse_deploy_args(
-        [
-            "--deployment-id".into(),
-            "run-42".into(),
-            "--commit".into(),
-            "c0ffee1".into(),
-            "--ref".into(),
-            "r".repeat(257),
-        ]
-        .into_iter(),
-    )
-    .expect_err("length error");
-    assert_eq!(error, "--ref must be at most 256 characters");
 }
 
 #[test]
@@ -344,4 +355,88 @@ fn site_not_in_account_exits_two_with_closed_json() {
         stdout.lines().last(),
         Some(r#"{"error":{"code":"site_not_in_account"}}"#)
     );
+}
+
+#[test]
+fn hosted_comparison_failure_after_a_scan_keeps_one_json_document() {
+    use sitecmd_runtime::cli::hosted::HostedError;
+
+    const CHILD: &str = "SITECMD_HOSTED_REPORT_REFUSAL_CHILD";
+    const REPORT: &str = r#"{"issues":[],"error":{"code":"previous_report_unavailable"}}"#;
+    if std::env::var_os(CHILD).is_some() {
+        let status = dispatch_scan_with(
+            ["--url", "https://example.com", "--diff", "--json"]
+                .map(str::to_string)
+                .into_iter(),
+            |_| {
+                println!("{REPORT}");
+                Err(scan::ScanFailure::Hosted(HostedError::ReportPrinted(
+                    Box::new(HostedError::PreviousReportUnavailable),
+                )))
+            },
+        );
+        std::process::exit(if status == ExitCode::from(2) { 2 } else { 99 });
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::hosted_comparison_failure_after_a_scan_keeps_one_json_document",
+            "--quiet",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let json: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.starts_with('{'))
+        .collect();
+    assert_eq!(json, [REPORT]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Run sitecmd scan --diff"), "{stderr}");
+}
+
+#[test]
+fn gate_uses_the_connection_secret_or_the_named_environment_variable() {
+    for (flags, name) in [
+        (&[][..], "SITECMD_CONNECTION"),
+        (
+            &["--connection-env", "CUSTOM_CONNECTION"][..],
+            "CUSTOM_CONNECTION",
+        ),
+    ] {
+        let args = parse_gate_args(flags.iter().map(|arg| (*arg).to_owned())).unwrap();
+        assert_eq!(args.connection_export, ExportSource::Env(name.into()));
+    }
+}
+
+#[test]
+fn submissions_and_deployments_use_the_connection_secret_or_the_named_environment_variable() {
+    for (flags, name) in [
+        (&[][..], "SITECMD_CONNECTION"),
+        (
+            &["--connection-env", "CUSTOM_CONNECTION"][..],
+            "CUSTOM_CONNECTION",
+        ),
+    ] {
+        let deploy = ["--deployment-id", "run-1", "--commit", "c0ffee1"]
+            .into_iter()
+            .chain(flags.iter().copied());
+        let submit = std::iter::once("--submit").chain(deploy.clone());
+        let expected = ExportSource::Env(name.into());
+        assert_eq!(
+            parse_deploy_args(deploy.map(str::to_owned))
+                .unwrap()
+                .connection_export,
+            expected
+        );
+        assert_eq!(
+            parse_connected_args(submit.map(str::to_owned))
+                .unwrap()
+                .connection_export,
+            expected
+        );
+    }
 }

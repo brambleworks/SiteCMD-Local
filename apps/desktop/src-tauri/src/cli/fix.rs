@@ -241,12 +241,8 @@ pub async fn run(args: FixArgs) -> Result<(), String> {
     if let Some(ref check_id) = args.id {
         let found = ranked.iter().find(|r| r.id == check_id);
 
-        let ri = found.ok_or_else(|| {
-            format!(
-                "Issue '{}' not found in failing checks. Run `sitecmd scan` to see current issues.",
-                check_id
-            )
-        })?;
+        let ri = found
+            .ok_or("--id must name a failing check. Run `sitecmd scan` to see current issues.")?;
 
         let prompt = ri.prompt(url, detected_stack).await?;
         println!("{}", prompt);
@@ -258,12 +254,7 @@ pub async fn run(args: FixArgs) -> Result<(), String> {
         Some("code") => Some(Applicability::Code),
         Some("config") => Some(Applicability::Config),
         Some("content") => Some(Applicability::Content),
-        Some(other) => {
-            return Err(format!(
-                "Unknown --type '{}'. Valid values: code, config, content.",
-                other
-            ));
-        }
+        Some(_) => return Err("--type must be code, config, or content.".into()),
         None => None,
     };
 
@@ -320,7 +311,7 @@ impl FixScanHarness {
     ) -> Result<String, String> {
         let (url, stack) = self.0.context();
         let FindingData::Local(issue) = self.0.issues()[0].data else {
-            return Err("Hosted fix text requires a Connect request.".into());
+            return Err("Hosted fix text requires a SiteCMD service request.".into());
         };
         local_prompt_with(issue, url, stack, module)
     }
@@ -459,11 +450,6 @@ mod tests {
 
     #[tokio::test]
     async fn fix_command_is_not_tier_gated() {
-        let original = std::env::var_os("SITECMD_DB_PATH");
-        let temp = tempfile::tempdir().expect("temp dir");
-        let db_path = temp.path().join("missing-sitecmd.db");
-        std::env::set_var("SITECMD_DB_PATH", &db_path);
-
         let result = run(FixArgs {
             all: false,
             id: None,
@@ -472,13 +458,7 @@ mod tests {
         })
         .await;
 
-        if let Some(value) = original {
-            std::env::set_var("SITECMD_DB_PATH", value);
-        } else {
-            std::env::remove_var("SITECMD_DB_PATH");
-        }
-
-        let error = result.expect_err("no scan artifacts exist in the temp dir");
+        let error = result.expect_err("no scan artifacts exist");
         assert!(
             !error.contains("paid plan"),
             "the fix command must not be tier-gated: {error}"

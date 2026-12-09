@@ -52,7 +52,7 @@ fn check_and_watch_exit_2_with_the_refusal_code() {
                 "http://connect.invalid",
                 concat!(
                     "Error: invalid_configuration\n",
-                    "Configure a valid SiteCMD Connect origin with SITECMD_CONNECT_ORIGIN.\n",
+                    "Configure a valid SiteCMD service origin with SITECMD_CONNECT_ORIGIN.\n",
                 )
                 .into(),
             ),

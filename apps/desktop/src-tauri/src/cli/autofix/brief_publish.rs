@@ -254,10 +254,10 @@ pub(super) async fn publish_brief(
             token_revoked: revoked,
         },
     };
-    let key = match site_fingerprint_key(&args.export, &args.passphrase_env) {
+    let key = match site_fingerprint_key(&args.export) {
         Ok(key) => key,
         Err(error) => {
-            let remedy = "Pass SITECMD_CONNECTION_EXPORT and SITECMD_CONNECTION_PASSPHRASE to the publish workflow.";
+            let remedy = "Pass SITECMD_CONNECTION to the publish workflow.";
             return Ok((
                 1,
                 declined("brief_rejected", format!("{error}. {remedy}"), true),

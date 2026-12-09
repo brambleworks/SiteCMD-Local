@@ -13,10 +13,11 @@ use super::artifact::{
     has_something_to_publish, write_outputs, Manifest, ManifestFinding, ARTIFACT_SCHEMA_VERSION,
 };
 use super::brief::{brief_artifact, code_slug, locate_findings};
-use super::secrets::{site_fingerprint_key, ExportSource};
+use super::secrets::site_fingerprint_key;
 use super::template_plan::TemplateFix;
 use super::{repo, template_plan};
 use crate::cli::{settle, ConnectStop};
+use crate::connected_export::ExportSource;
 use crate::connected_service::deployment_ordering::CiSubmissionAttestation;
 use crate::connected_service::{
     ClaimedJob, ConnectedServiceClient, FindingOutcomeReport, ResultReport,
@@ -26,14 +27,13 @@ use crate::core::project_listing::list_project;
 /// What a job reports when it cannot read its own secrets. The fix never
 /// started, so the summary names the repair instead of the failure, and it
 /// names no variable the repository chose.
-const MISSING_SECRETS_SUMMARY: &str = "The connection export or passphrase is missing or could not be decrypted; rotate the connection export from the SiteCMD app and update the repository secrets";
+const MISSING_SECRETS_SUMMARY: &str = "The connection export is missing or invalid; run sitecmd connect with the site URL and --rotate to replace the repository secret";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrepareJobArgs {
     pub job_id: String,
     pub connect_origin: String,
     pub export: ExportSource,
-    pub passphrase_env: String,
     pub artifact_dir: PathBuf,
     pub outputs: Option<PathBuf>,
     pub path: PathBuf,
@@ -45,8 +45,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PrepareJob
         .filter(|id| super::is_job_id(id))
         .ok_or("prepare-job needs a job id like job_0123456789abcdef")?;
     let mut connect_origin = None;
-    let mut export = None;
-    let mut passphrase_env = "SITECMD_CONNECTION_PASSPHRASE".to_string();
+    let mut export = ExportSource::default();
     let mut artifact_dir = None;
     let mut outputs = None;
     let mut path = PathBuf::from(".");
@@ -56,19 +55,12 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PrepareJob
                 connect_origin = Some(super::next_value(&mut args, "--connect-origin")?)
             }
             "--connection-export" => {
-                export = Some(ExportSource::File(PathBuf::from(super::next_value(
-                    &mut args,
-                    "--connection-export",
-                )?)))
+                export = ExportSource::for_file(
+                    super::next_value(&mut args, "--connection-export")?.into(),
+                )?
             }
-            "--connection-export-env" => {
-                export = Some(ExportSource::Env(super::next_value(
-                    &mut args,
-                    "--connection-export-env",
-                )?))
-            }
-            "--passphrase-env" => {
-                passphrase_env = super::next_value(&mut args, "--passphrase-env")?
+            "--connection-env" => {
+                export = ExportSource::for_env(super::next_value(&mut args, "--connection-env")?)?;
             }
             "--artifact-dir" => {
                 artifact_dir = Some(PathBuf::from(super::next_value(
@@ -80,18 +72,15 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PrepareJob
                 outputs = Some(PathBuf::from(super::next_value(&mut args, "--outputs")?))
             }
             "--path" => path = PathBuf::from(super::next_value(&mut args, "--path")?),
-            other => return Err(format!("Unknown option: {other}")),
+            token => return Err(crate::cli::arguments::unexpected_argument(token)),
         }
     }
     Ok(PrepareJobArgs {
         artifact_dir: artifact_dir.ok_or("prepare-job needs --artifact-dir")?,
         connect_origin: connect_origin.ok_or("prepare-job needs --connect-origin")?,
-        export: export.ok_or(
-            "prepare-job needs --connection-export <path> or --connection-export-env <NAME>",
-        )?,
+        export,
         job_id,
         outputs,
-        passphrase_env,
         path,
     })
 }
@@ -327,13 +316,6 @@ fn prepare_fix(
     })
 }
 
-/// The checkout this job runs against, resolved once so every path the job
-/// writes or redacts is absolute.
-fn checkout_root(args: &PrepareJobArgs) -> Result<PathBuf, String> {
-    std::fs::canonicalize(&args.path)
-        .map_err(|error| format!("cannot resolve {}: {error}", args.path.display()))
-}
-
 /// Report one result under the execute token and answer with the state the
 /// job moved to.
 async fn report_result(
@@ -367,7 +349,7 @@ fn refuse_publish(args: &PrepareJobArgs) -> Result<(), String> {
 pub(super) async fn run(args: &PrepareJobArgs) -> Result<(u8, String), String> {
     // A checkout that cannot be resolved must not cost the job an attempt,
     // so the path is proved before the claim.
-    checkout_root(args)?;
+    super::resolve_checkout(&args.path)?;
     let claim_client = ConnectedServiceClient::for_origin(&args.connect_origin, None)?;
     let witness = claim_client
         .github_actions_oidc_token(CiSubmissionAttestation::GithubOidc)
@@ -398,7 +380,7 @@ async fn attempt(
     witness: &str,
     allow_http_loopback: bool,
 ) -> Result<(u8, String), ConnectStop> {
-    let root = checkout_root(args)?;
+    let root = super::resolve_checkout(&args.path)?;
     super::staged_build::require_clean_checkout(&root)?;
     let claim_client =
         ConnectedServiceClient::for_endpoint(&args.connect_origin, None, allow_http_loopback)?;
@@ -422,7 +404,7 @@ async fn attempt(
         Err(error) => return Err(ConnectStop::refused_as(&error, "claim")),
     };
 
-    let key = match site_fingerprint_key(&args.export, &args.passphrase_env) {
+    let key = match site_fingerprint_key(&args.export) {
         Ok(key) => key,
         Err(reason) => {
             // The workflow reads `publish` whatever happens next, so it is

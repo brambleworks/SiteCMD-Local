@@ -32,7 +32,7 @@ fn audit_until_interrupt(args: AuditArgs) -> (Result<AuditOutcome, String>, bool
     };
     let outcome = audit::run_with_interrupt(&args, &interrupt);
     if interrupt.is_triggered() {
-        audit_interrupt::reraise_sigint();
+        audit_interrupt::reraise_received_signal();
     }
     (outcome, interrupt.is_triggered())
 }

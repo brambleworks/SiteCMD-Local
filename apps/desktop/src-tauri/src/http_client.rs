@@ -1,13 +1,13 @@
 //! Shared pooled HTTP clients, including a narrowly scoped localhost variant.
 
-use reqwest::Client;
+use hyper_util::client::proxy::matcher::Intercept;
+use reqwest::{Client, ClientBuilder, Proxy};
 use std::fmt;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 mod loopback_tls;
-
-const REDIRECT_LIMIT: usize = 10;
+mod system_proxy;
 
 #[derive(Debug)]
 pub enum BodyReadError {
@@ -149,30 +149,6 @@ fn negotiate_bounded_compression(builder: reqwest::ClientBuilder) -> reqwest::Cl
     builder.gzip(true).brotli(true).no_deflate().no_zstd()
 }
 
-/// Shared HTTP client for production URLs, and the ordinary-traffic client for
-/// registry metadata, integration APIs, and page fetches.
-/// Reuses TCP/TLS connections across requests.
-pub fn client() -> &'static Client {
-    static CLIENT: LazyLock<Client> = LazyLock::new(|| {
-        // reqwest builds with rustls-no-provider, so entry points that never
-        // call `run()` (the CLI, examples) still need a crypto provider
-        // installed before a client with a rustls backend can be built.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        negotiate_bounded_compression(Client::builder())
-            .timeout(crate::constants::HTTP_CLIENT_TIMEOUT)
-            .user_agent(crate::constants::USER_AGENT.as_str())
-            .redirect(safe_redirect_policy(
-                crate::network_policy::UrlPolicy::Redirect {
-                    allow_local_dev: false,
-                },
-            ))
-            .dns_resolver(crate::dns_cache::shared())
-            .build()
-            .expect("Failed to build HTTP client")
-    });
-    &CLIENT
-}
-
 fn loopback_builder() -> reqwest::ClientBuilder {
     let _ = rustls::crypto::ring::default_provider().install_default();
     loopback_tls::configure(negotiate_bounded_compression(Client::builder()))
@@ -210,50 +186,129 @@ impl reqwest::dns::Resolve for UnpinnedLocalDns {
     }
 }
 
-/// Non-redirecting client with strict DNS policy for credentialed requests.
-pub fn credentialed_service_client() -> &'static Client {
-    static CLIENT: LazyLock<Client> = LazyLock::new(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        negotiate_bounded_compression(Client::builder())
-            .timeout(crate::constants::API_TIMEOUT_SHORT)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(crate::constants::USER_AGENT.as_str())
-            .dns_resolver(crate::dns_cache::external_callback_resolver())
-            .build()
-            .expect("Failed to build credentialed service HTTP client")
-    });
-    &CLIENT
+fn credentialed_builder() -> ClientBuilder {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    negotiate_bounded_compression(Client::builder())
+        .timeout(crate::constants::API_TIMEOUT_SHORT)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(crate::constants::USER_AGENT.as_str())
+}
+
+fn direct_credentialed_client() -> Result<&'static Client, CredentialedTransportError> {
+    static DIRECT: OnceLock<reqwest::Result<Client>> = OnceLock::new();
+    DIRECT
+        .get_or_init(|| {
+            credentialed_builder()
+                .https_only(true)
+                .no_proxy()
+                .dns_resolver(crate::dns_resolver::policy_resolver(
+                    crate::network_policy::UrlPolicy::ExternalCallback,
+                ))
+                .build()
+        })
+        .as_ref()
+        .map_err(|_| CredentialedTransportError::ClientUnavailable)
 }
 
 pub(crate) fn credentialed_loopback_client() -> &'static Client {
     static CLIENT: LazyLock<Client> = LazyLock::new(|| {
         loopback_builder()
             .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(crate::dns_cache::shared())
+            .dns_resolver(crate::dns_resolver::policy_resolver(
+                crate::network_policy::UrlPolicy::Scan,
+            ))
             .build()
             .expect("Failed to build credentialed loopback HTTP client")
     });
     &CLIENT
 }
 
-/// The policy a client applies to every URL a fetched page steers it to. It is
-/// the policy of the origin the client was chosen for, so a redirect reaches
-/// no further than the target the person named.
-fn safe_redirect_policy(policy: crate::network_policy::UrlPolicy) -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(move |attempt| {
-        if attempt.previous().len() >= REDIRECT_LIMIT {
-            return attempt.error(std::io::Error::other("too many redirects"));
-        }
+pub(crate) struct CredentialedTransport {
+    pub(crate) client: &'static Client,
+    via_proxy: bool,
+}
 
-        // Validate IP literals here; domain redirects are checked at DNS resolution.
-        if let Err(error) =
-            crate::network_policy::validate_redirect_target_nonblocking(attempt.url(), policy)
-        {
-            return attempt.error(std::io::Error::other(error));
-        }
+impl CredentialedTransport {
+    pub(crate) async fn validate_url(
+        &self,
+        url: &url::Url,
+        policy: crate::network_policy::UrlPolicy,
+    ) -> Result<(), String> {
+        crate::network_policy::validate_credentialed_url(url, policy, self.via_proxy).await
+    }
+}
 
-        attempt.follow()
-    })
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CredentialedTransportError {
+    InvalidProxy(&'static str),
+    ClientUnavailable,
+}
+
+impl CredentialedTransportError {
+    pub(crate) fn message(self, unavailable: &str) -> String {
+        match self {
+            Self::InvalidProxy(source) => {
+                format!("Invalid proxy configuration in {source}. Use an HTTP or HTTPS proxy URL.")
+            }
+            Self::ClientUnavailable => unavailable.to_owned(),
+        }
+    }
+}
+
+pub(crate) fn credentialed_transport_for_url(
+    url: &url::Url,
+) -> Result<CredentialedTransport, CredentialedTransportError> {
+    if crate::core::localhost::is_strict_localhost(url) {
+        return Ok(CredentialedTransport {
+            client: credentialed_loopback_client(),
+            via_proxy: false,
+        });
+    }
+
+    if url.scheme() != "https" {
+        return Ok(CredentialedTransport {
+            client: direct_credentialed_client()?,
+            via_proxy: false,
+        });
+    }
+
+    static SYSTEM_PROXY: LazyLock<system_proxy::SystemProxy> =
+        LazyLock::new(system_proxy::SystemProxy::new);
+    // Only HTTPS matches can populate the HTTPS proxy client.
+    static PROXIED: OnceLock<Result<Client, CredentialedTransportError>> = OnceLock::new();
+
+    let (client, via_proxy) = match SYSTEM_PROXY
+        .intercept(url)
+        .map_err(CredentialedTransportError::InvalidProxy)?
+    {
+        Some(proxy) => {
+            let client = PROXIED
+                .get_or_init(|| build_proxied_client(&proxy, || SYSTEM_PROXY.source(url, &proxy)));
+            (client.as_ref().map_err(|error| *error)?, true)
+        }
+        None => (direct_credentialed_client()?, false),
+    };
+    Ok(CredentialedTransport { client, via_proxy })
+}
+
+fn build_proxied_client(
+    intercept: &Intercept,
+    source: impl FnOnce() -> &'static str,
+) -> Result<Client, CredentialedTransportError> {
+    if !matches!(intercept.uri().scheme_str(), Some("http" | "https")) {
+        return Err(CredentialedTransportError::InvalidProxy(source()));
+    }
+    let proxy = Proxy::https(intercept.uri().to_string())
+        .map_err(|_| CredentialedTransportError::InvalidProxy(source()))?;
+    let proxy = match intercept.basic_auth() {
+        Some(auth) => proxy.custom_http_auth(auth.clone()),
+        None => proxy,
+    };
+    credentialed_builder()
+        .https_only(true)
+        .proxy(proxy)
+        .build()
+        .map_err(|_| CredentialedTransportError::ClientUnavailable)
 }
 
 #[cfg(test)]
@@ -323,10 +378,10 @@ mod tests {
     #[tokio::test]
     async fn ordinary_clients_negotiate_gzip_and_decode_transparently() {
         let payload = "SiteCMD registry metadata compresses well. ".repeat(200);
+        let credentialed = credentialed_builder().no_proxy().build().unwrap();
         for (label, ordinary) in [
-            ("production", client()),
             ("credentialed loopback", credentialed_loopback_client()),
-            ("credentialed service", credentialed_service_client()),
+            ("credentialed", &credentialed),
         ] {
             let (url, served) = gzip_server(gzip(payload.as_bytes())).await;
             let response = ordinary
@@ -382,7 +437,11 @@ mod tests {
         );
 
         let (url, served) = gzip_server(compressed).await;
-        let response = client().get(&url).send().await.expect("request gzip bomb");
+        let response = credentialed_loopback_client()
+            .get(&url)
+            .send()
+            .await
+            .expect("request gzip bomb");
         let result =
             read_body_limited(response, max_bytes, std::time::Duration::from_secs(5)).await;
 
@@ -400,22 +459,10 @@ mod tests {
     }
 
     #[test]
-    fn production_and_credentialed_loopback_clients_are_distinct() {
-        assert_ne!(
-            ptr(client()),
-            ptr(credentialed_loopback_client()),
-            "production and credentialed loopback clients must be separate instances"
-        );
-    }
-
-    #[test]
-    fn credentialed_service_client_is_distinct_from_other_clients() {
+    fn direct_credentialed_client_is_distinct_from_other_clients() {
         // Bug: A redirect-following scan client could carry credentialed bearers.
-        assert_ne!(ptr(credentialed_service_client()), ptr(client()));
-        assert_ne!(
-            ptr(credentialed_service_client()),
-            ptr(credentialed_loopback_client())
-        );
+        let direct = direct_credentialed_client().unwrap();
+        assert_ne!(ptr(direct), ptr(credentialed_loopback_client()));
     }
 
     /// One layer of a synthetic error chain shaped like reqwest's.
@@ -547,7 +594,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         });
 
-        let response = client()
+        let response = credentialed_loopback_client()
             .get(format!("http://{addr}/oversized"))
             .send()
             .await

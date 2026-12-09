@@ -4,7 +4,6 @@ use crate::connected_ci::{ci_submission_body, DeploymentFacts};
 use crate::connected_export::ImportedSiteConnection;
 use crate::connected_service::ClaimedJob;
 use crate::core::audit::{audit_project, CodeIssue, CodeScanReport};
-use crate::db::Database;
 use sitecmd_protocol::engine_abi::{Brief, FixTextTarget};
 use sitecmd_protocol::sync::ProjectFingerprintKey;
 use std::path::Path;
@@ -17,7 +16,7 @@ fn standin_publication_omits_source_from_reports_prompts_and_briefs() {
     let markers = ["PRIVATE_FIXTURE_EXCERPT_8zKx", "PRIVATE_FIXTURE_EXCERPT"];
     let source = format!("\n{}\n", markers[0]);
     std::fs::write(root.path().join(path), &source).unwrap();
-    let report = audit_project(root.path()).unwrap();
+    let report = audit_project(root.path(), Default::default()).unwrap();
     assert_eq!(report.issues.len(), 1);
     let issue = &report.issues[0];
     assert_eq!(issue.relative_path, path);
@@ -226,17 +225,14 @@ fn collect_autofix_outputs(
 }
 
 fn collect_connected_outputs(root: &Path, outputs: &mut Vec<(String, String)>) {
-    let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(dir.path().join("canary.db")).unwrap();
     let connection = ImportedSiteConnection {
         site_id: "site_canary".into(),
-        environment_scope_key: "https://example.com".into(),
         fingerprint_key_version: 1,
         fingerprint_key: [7; 32],
     };
-    let audit = super::super::connected::scan_this_checkout(&db, &connection, Some(root)).unwrap();
+    let audit = super::super::connected::audit_checkout(root).unwrap();
     let snapshot =
-        super::super::connected::build_candidate_snapshot(&db, &connection, &audit, None).unwrap();
+        super::super::connected::build_candidate_snapshot(&connection, &audit, None).unwrap();
     assert_eq!(snapshot.occurrences.len(), 1);
     assert_eq!(snapshot.occurrences[0].check, "code_scan.standin.rule");
     outputs.push((
@@ -247,11 +243,10 @@ fn collect_connected_outputs(root: &Path, outputs: &mut Vec<(String, String)>) {
         "connected submission".into(),
         ci_submission_body(
             &connection.site_id,
-            &snapshot,
-            &DeploymentFacts {
+            snapshot,
+            DeploymentFacts {
                 provider_deployment_id: "run_canary".parse().unwrap(),
                 commit_sha: "a".repeat(40).parse().unwrap(),
-                git_ref: None,
                 target: None,
                 previous_sha: None,
                 provider_created_at: None,
@@ -259,6 +254,7 @@ fn collect_connected_outputs(root: &Path, outputs: &mut Vec<(String, String)>) {
                 ordering: None,
             },
         )
-        .unwrap(),
+        .unwrap()
+        .into_string(),
     ));
 }
