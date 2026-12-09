@@ -20,8 +20,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `autofix/exit_check.rs` checks the text sent to GitHub against the file answers.
 - `login.rs`, `login/`, `credential_store.rs`, `credential_store/`: `sitecmd login` and `logout`,
   and per-origin token storage in the keyring or a private file.
-- `connect.rs`, `connect_repo.rs`, `connect_seal.rs`: `sitecmd connect`, which writes a site's
-  connection export to one GitHub repository secret after dashboard approval.
+- `connect.rs`, `connect_repo.rs`, `connect_seal.rs`: `sitecmd connect`, which writes
+  `SITECMD_CONNECTION` to GitHub Actions secrets after dashboard approval.
 - `connected.rs`: checkout audits and `sitecmd gate`. `connected_submit.rs` runs
   `sitecmd connected --submit`, its `--dry-run` preview, and `sitecmd deploy`.
 - `init.rs`, `fix.rs`, `watch.rs`, `check.rs`: `sitecmd init`, `fix`, `watch`, and `check`.
@@ -69,6 +69,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `sitecmd connected --submit --dry-run` prints the CI payload without contacting Connect.
   CI commands read `SITECMD_CONNECTION` by default or use `--connection-env` or
   `--connection-export`.
+  Submit and deploy reject a selected publish authority with neither a current deployment
+  nor a publish watermark.
   The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard and the token is stored for that origin.
@@ -78,8 +80,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   concurrent replacements, and stores that still need attention.
 - **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
   to stderr before provisioning the connection secret. Secrets token requests, GitHub public key
-  reads, and secret writes retry transient failures. A failed rotation distinguishes a failed
-  secret write from an unconfirmed provisioning report and preserves GitHub recovery messages.
+  reads, and secret writes retry transient failures. The old key stays active until the
+  provisioning report commits. A failed rotation distinguishes a failed secret write from an
+  unconfirmed report and preserves GitHub recovery messages. A pending CI token write leaves
+  setup successful and prints that SiteCMD will write `SITECMD_CI_TOKEN` automatically.
   If Connect refuses a baseline for incomplete coverage, `connect` reports the refusal reasons
   and up to 20 refused file paths to stderr.
 

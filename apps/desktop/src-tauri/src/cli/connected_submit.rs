@@ -369,7 +369,7 @@ fn apply_publish_ordering_from_head(
     let Some(authority) = head.ordering_authority.as_ref() else {
         // Generic CI credentials can still record deployment history and
         // unattested evidence. The service only exposes the publish cursor
-        // when this credential's mint-time pins own the selected authority.
+        // when this credential's stored authority matches the selected authority.
         return Ok(());
     };
     if authority.kind != "publish_attestation" {
@@ -394,7 +394,7 @@ fn apply_publish_ordering_from_head(
         Some(predecessor) => (None, Some(predecessor.clone())),
         None => {
             let watermark = authority.publish_sequence.ok_or_else(|| {
-                "this deployment authority is still behind its activation barrier; select or seed the governing CI workflow in the SiteCMD dashboard first"
+                "the connected service returned no publish sequence for an ordering authority with no current deployment"
                     .to_string()
             })?;
             let watermark = u64::try_from(watermark).map_err(|_| {

@@ -62,8 +62,8 @@ Every request comes from open code:
   request autofix publication. The job sends pull requests and issues to your
   own GitHub repository.
 - `sitecmd connect` uses `api.github.com` to fetch the repository's public key
-  and write the sealed connection export as one repository secret,
-  `SITECMD_CONNECTION`. The requests use a GitHub token.
+  and write `SITECMD_CONNECTION`. It seals the value for the API request and
+  uses a GitHub token for both requests.
 - Attested CI submissions and autofix jobs such as `prepare-job` request an OIDC
   token from `actions.githubusercontent.com` or
   `*.actions.githubusercontent.com`. The request carries GitHub Actions'

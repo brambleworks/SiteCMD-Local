@@ -304,7 +304,7 @@ async fn transient_secret_provisioning_failures_retry_each_step() {
 }
 
 #[tokio::test]
-async fn a_failed_secret_write_after_rotation_says_to_rotate_again() {
+async fn a_failed_rotation_secret_write_reports_the_old_key_is_still_active() {
     let mut replies = success(2);
     replies[5] = Reply::json(403, json!({}));
     replies[6] = Reply::json(204, json!(null));
@@ -312,7 +312,7 @@ async fn a_failed_secret_write_after_rotation_says_to_rotate_again() {
     harness.args.rotate = true;
     let (result, _) = harness.run().await;
     let error = result.unwrap_err();
-    assert_eq!(error, "SiteCMD rotated this site's key but couldn't save it to GitHub. Run sitecmd connect --rotate again.");
+    assert_eq!(error, "SiteCMD couldn't save the new key to GitHub. The old key is still active. Run sitecmd connect --rotate again.");
     assert_eq!(super::failure_exit_code(&error), 2);
     assert_eq!(
         harness.routes().last().unwrap(),
@@ -388,7 +388,6 @@ async fn connect_secret_refusals_revoke_and_never_report_provisioned() {
 
 #[tokio::test]
 async fn connect_records_both_receipts_and_reports_the_actual_revoke_result() {
-    // Bug: an accepted incomplete provisioning receipt can be reported as a failure or misstate revocation.
     for report in [true, false] {
         let mut replies = success(1);
         replies[6] = Reply::json(503, json!({}));
@@ -400,12 +399,6 @@ async fn connect_records_both_receipts_and_reports_the_actual_revoke_result() {
         let (result, _) = harness.run().await;
         let output = result.unwrap();
         assert!(output.starts_with("Wrote SITECMD_CONNECTION"));
-        assert_eq!(
-            output.contains(
-                "SiteCMD could not write SITECMD_CI_TOKEN yet. It tries again on its own."
-            ),
-            !report
-        );
         let requests = harness.requests.lock().unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&requests[7].body).unwrap(),
@@ -415,14 +408,13 @@ async fn connect_records_both_receipts_and_reports_the_actual_revoke_result() {
 }
 
 #[tokio::test]
-async fn connect_rotate_sends_rotate_and_reports_replaced_keys() {
-    // Bug: the rotate flag can be lost or a rotation can be described as an initial connection.
+async fn connect_rotate_names_the_replaced_connection_secret() {
     let mut harness = Harness::new(success(2)).await;
     harness.args.rotate = true;
     let (result, stderr) = harness.run().await;
     assert!(stderr.contains("To replace example.com's connection keys, open https://app.sitecmd.com/device and enter this code:"));
     assert!(result.unwrap().ends_with(
-        "Replaced example.com's connection keys. The old connection export no longer works."
+        "Replaced example.com's connection keys. The old SITECMD_CONNECTION value no longer works."
     ));
     let requests = harness.requests.lock().unwrap();
     assert_eq!(

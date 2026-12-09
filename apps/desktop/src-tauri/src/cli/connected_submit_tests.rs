@@ -452,17 +452,20 @@ fn a_preview_that_states_its_own_ordering_has_nothing_left_to_disclose() {
 }
 
 #[test]
-fn an_unseeded_or_contradictory_cursor_cannot_invent_publish_order() {
+fn a_missing_initial_publish_sequence_reports_a_service_contradiction() {
     let mut unseeded = deployment_head(None);
     unseeded
         .ordering_authority
         .as_mut()
         .expect("authority")
         .publish_sequence = None;
-    let error =
-        apply_publish_ordering_from_head(&unseeded, &mut facts()).expect_err("activation barrier");
-    assert!(error.contains("activation barrier"), "{error}");
+    let error = apply_publish_ordering_from_head(&unseeded, &mut facts())
+        .expect_err("missing publish sequence");
+    assert_eq!(error, "the connected service returned no publish sequence for an ordering authority with no current deployment");
+}
 
+#[test]
+fn a_contradictory_deployment_id_cannot_invent_publish_order() {
     let mut contradictory = deployment_head(Some("run-41"));
     contradictory
         .ordering_authority

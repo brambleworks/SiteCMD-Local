@@ -132,7 +132,7 @@ describe("maintained CLI documentation", () => {
       "your own GitHub repository",
       "`sitecmd connect`",
       "`api.github.com`",
-      "sealed connection export as one repository secret",
+      "It seals the value for the API request",
       "`SITECMD_CONNECTION`",
       "`actions.githubusercontent.com`",
       "`*.actions.githubusercontent.com`",

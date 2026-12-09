@@ -22,7 +22,7 @@ use crate::core::audit::escape_terminal_text;
 
 const ADDRESS: &str = "The address must be the site's https address, such as https://example.com.";
 const WRITE_REFUSED: &str = "GitHub refused to write the connection secret. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.";
-const ROTATION_FAILED: &str = "SiteCMD rotated this site's key but couldn't save it to GitHub. Run sitecmd connect --rotate again.";
+const ROTATION_FAILED: &str = "SiteCMD couldn't save the new key to GitHub. The old key is still active. Run sitecmd connect --rotate again.";
 const ROTATION_UNCONFIRMED: &str = "SiteCMD could not confirm provisioning. The CI token or workflow setup may still be pending. Run sitecmd connect --rotate again.";
 const DENIED: &str = "The request was denied in SiteCMD. Nothing was saved.";
 const EXPIRED: &str =
@@ -261,7 +261,9 @@ async fn connect_with(
             }
         })?;
     let final_line = if args.rotate {
-        format!("Replaced {host}'s connection keys. The old connection export no longer works.")
+        format!(
+            "Replaced {host}'s connection keys. The old {CONNECTION_SECRET} value no longer works."
+        )
     } else {
         match receipt.workflow_state.as_str() {
             "installed" => format!("{display_repository} is connected, and SiteCMD's workflow is in place."),
@@ -272,7 +274,7 @@ async fn connect_with(
     let pending = if receipt.provisioned {
         ""
     } else {
-        "\nSiteCMD could not write SITECMD_CI_TOKEN yet. It tries again on its own."
+        "\nSiteCMD will write SITECMD_CI_TOKEN automatically."
     };
     Ok(format!("Wrote {CONNECTION_SECRET} to {display_repository}'s Actions secrets.{pending}\n{final_line}"))
 }

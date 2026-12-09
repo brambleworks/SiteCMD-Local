@@ -38,8 +38,38 @@ async fn connect_closed_workflow_reports_fixes_blocked() {
 }
 
 #[tokio::test]
-async fn connect_workflow_fallback_preserves_pending_and_rotation_messages() {
-    // Bug: a newer workflow state or incomplete CI write can fail setup or hide a rotation.
+async fn first_connect_does_not_call_a_pending_ci_token_write_a_failure() {
+    assert_pending_ci_token_message(false).await;
+}
+
+#[tokio::test]
+async fn rotation_does_not_call_a_pending_ci_token_write_a_failure() {
+    assert_pending_ci_token_message(true).await;
+}
+
+async fn assert_pending_ci_token_message(rotate: bool) {
+    for provisioned in [true, false] {
+        let mut replies = success(if rotate { 2 } else { 1 });
+        replies[7] = Reply::json(
+            200,
+            json!({"provisioned":provisioned, "workflow_state":"installed"}),
+        );
+        let mut harness = Harness::new(replies).await;
+        harness.args.rotate = rotate;
+        let output = harness.run().await.0.unwrap();
+        let ci_token_notice = output
+            .lines()
+            .find(|line| line.contains("SITECMD_CI_TOKEN"));
+        assert_eq!(
+            ci_token_notice,
+            (!provisioned).then_some("SiteCMD will write SITECMD_CI_TOKEN automatically."),
+            "rotate={rotate}, provisioned={provisioned}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn connect_workflow_fallback_preserves_connection_and_rotation_messages() {
     for (state, rotate) in [
         ("setup_pending", false),
         ("future_state", false),
@@ -52,12 +82,10 @@ async fn connect_workflow_fallback_preserves_pending_and_rotation_messages() {
         harness.args.rotate = rotate;
         let (result, _) = harness.run().await;
         let output = result.unwrap();
-        assert!(output
-            .contains("SiteCMD could not write SITECMD_CI_TOKEN yet. It tries again on its own."));
         assert_eq!(
             output.lines().last().unwrap(),
             if rotate {
-                "Replaced example.com's connection keys. The old connection export no longer works."
+                "Replaced example.com's connection keys. The old SITECMD_CONNECTION value no longer works."
             } else {
                 "example-org/example-site is connected. SiteCMD's workflow runs once you merge its setup pull request."
             }
