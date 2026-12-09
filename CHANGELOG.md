@@ -11,7 +11,68 @@ public repository history.
 
 ## [Unreleased]
 
-## [2.2.1] - 2026-12-08
+### Changed
+
+- `sitecmd connect` writes one GitHub Actions secret, `SITECMD_CONNECTION`,
+  in place of `SITECMD_CONNECTION_EXPORT` and `SITECMD_CONNECTION_PASSPHRASE`.
+  It holds the connection export itself, with no passphrase. A repository
+  connected with 2.2.x needs a new secret: run `sitecmd connect <url> --rotate`
+  from the checkout. An export the CLI can't read says the same.
+- `sitecmd gate`, `sitecmd deploy`, `sitecmd connected --submit`, and
+  `sitecmd autofix` read the connection from `SITECMD_CONNECTION` by default.
+  Use `--connection-env <NAME>` to name another variable or
+  `--connection-export <PATH>` to read a file. `sitecmd deploy` takes the site
+  from the connection when `--site` isn't given. When `SITECMD_CONNECTION` is
+  missing or empty, these commands say to map the secret into the step, or to
+  run `sitecmd connect <url>` from the checkout if the repository has none.
+- `sitecmd gate` and `sitecmd connected --submit` audit the Git repository
+  root by default, as `sitecmd connect` does, and refuse a `--path` that isn't
+  the repository root.
+- `--target` accepts only `production`, `preview`, `staging`, or `development`.
+  `--deployment-id` and `--predecessor-deployment-id` refuse `@`, and
+  `--ordering-authority` must be the `github:<repository id>:<hash>` authority
+  SiteCMD named for the site.
+- `sitecmd connect --rotate` keeps the old key active until GitHub has saved
+  the new `SITECMD_CONNECTION` and SiteCMD has confirmed it, so CI keeps
+  working if the save fails. When a rotation can't finish, the message says
+  which key is still active, keeps any GitHub permission problem behind it, and
+  says when to run `sitecmd connect <url> --rotate` again.
+- `sitecmd connect` warns when Code Scan couldn't cover the whole project,
+  lists the skipped files and why, and continues. Nothing in a skipped file
+  counts as fixed or clean. After a rotation, issues found only in skipped
+  files stop showing as open until a later connected scan finds them again.
+- Code Scan stops after 30 minutes by default. Set
+  `SITECMD_CODE_SCAN_TIMEOUT_SECS` to a positive whole number of seconds to
+  allow longer; any other value is refused.
+- `sitecmd gate`, `sitecmd deploy`, and `sitecmd connected --submit` retry a
+  request that fails with a dropped connection, a rate limit, or a server
+  error, waiting for `Retry-After` when SiteCMD sends one. `sitecmd connect`
+  does the same for the steps that save its secret to GitHub. Refusals aren't
+  retried. Hosted scan and connection approval waits keep polling through
+  these failures until their usual deadline.
+- Requests to SiteCMD, the GitHub API, and GitHub Actions OIDC go through the
+  proxy set in `HTTPS_PROXY` or `ALL_PROXY`, and honor `NO_PROXY`.
+- Linux binaries are statically linked with musl and run on Alpine as well as
+  glibc-based distributions.
+- CI refusals say what to do next, such as running `sitecmd connect <url>`
+  from the checkout when the site has no code baseline, or creating a CI token
+  on the site's Tokens page for a pipeline outside SiteCMD's workflow.
+
+### Removed
+
+- Removed `--ref` from `sitecmd deploy` and `sitecmd connected --submit`.
+  Deployments no longer carry a Git ref.
+- Removed the local SQLite store, `--db`, and `SITECMD_DB_PATH`.
+  `sitecmd gate`, `sitecmd connect`, and `sitecmd connected --submit` build
+  what they send in memory.
+- Removed `sitecmd connected` without `--submit`. Use
+  `sitecmd connected --submit --dry-run` to preview a submission.
+- Removed the connection passphrase, `--passphrase-env`, and
+  `SITECMD_CONNECTION_PASSPHRASE`.
+- Removed `--connection-export-env` from `sitecmd autofix`. Use
+  `--connection-env`.
+- Removed the gate Action's `connection-export` and `passphrase` inputs. Pass
+  `connection: ${{ secrets.SITECMD_CONNECTION }}` instead.
 
 ### Fixed
 
@@ -19,6 +80,54 @@ public repository history.
   stop with a code signature error. The module runs on Wasmtime's Pulley
   interpreter on macOS, so Code Scan takes longer there than on Linux and
   Windows.
+- `sitecmd gate` exits 2 without writing `--outputs` when SiteCMD answers with
+  a verdict other than pass or fail, instead of passing the build.
+- Code Scan evidence from `sitecmd gate`, `sitecmd connect`, and
+  `sitecmd connected --submit` is marked incomplete when the scan skipped files
+  or rules constructs. `gate` and `connected --submit` print how many files
+  were skipped and why.
+- `sitecmd scan --diff` for a public site stops with an error when SiteCMD
+  can't read the site's scan history, instead of reporting no earlier scan. If
+  a new scan finished before the comparison failed, its report is still
+  printed and saved.
+- Local `sitecmd scan --diff` compares only against a saved scan of the same
+  page, and `--diff --json` prints JSON without replacing the saved baseline.
+- A checkout with untracked files counts as changed even when Git's
+  `status.showUntrackedFiles` setting hides them.
+- DNS lookups for SiteCMD requests, hosted report paging, and PostgreSQL
+  schema inspection stop with an error instead of waiting indefinitely.
+- `install.sh`, the setup Action, and the gate Action give up on a download
+  that can't connect or stalls and retry it, instead of waiting indefinitely.
+- The installer's downgrade check orders prerelease versions by SemVer
+  precedence, so `2.2.1-rc.10` is newer than `2.2.1-rc.2`.
+- Commands exit 1 without a panic message when their output closes early, such
+  as when piped to `head`.
+- A command-line argument that isn't valid Unicode is a usage error with exit
+  code 2 instead of a crash.
+- `sitecmd init` stops with a message when input ends before a URL is given,
+  instead of asking again.
+- `sitecmd logout` revokes and removes a token in the credentials file even
+  when the keychain is locked, then reports the keychain.
+- Signing in to two SiteCMD origins at the same time keeps both saved tokens.
+- Template fixes from `sitecmd autofix` replace each file in one step and keep
+  its permissions.
+- SQLite schema inspection no longer stops at a virtual table.
+
+### Security
+
+- Refusal messages, gate summaries, hosted scan reports, and local scan output
+  strip terminal control characters and bidirectional formatting characters.
+  Refusal messages also redact recognized secrets and break up GitHub Actions
+  workflow command markers.
+- Command-line errors name the option, or say an argument or command wasn't
+  recognized, without repeating the value you passed.
+- With `--inspect-local-databases`, Code Scan opens each SQLite database and
+  its WAL without following links, inspects a copy in a private temporary
+  directory, and removes the copy when inspection ends, including when the
+  audit is interrupted or receives SIGTERM or SIGHUP. The next inspection
+  removes copies left by an audit that was killed. On Unix, inspection is
+  skipped with a notice when other users can write to the temporary directory
+  and its sticky bit is unset.
 
 ## [2.2.0] - 2026-12-07
 
