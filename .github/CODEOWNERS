@@ -23,11 +23,14 @@
 
 # Guardrails and release tooling.
 /install.sh                                @brambleworks
+/engine.lock                               @brambleworks
 /tools/scripts/                            @brambleworks
 
 # Native runtime boundaries.
 /apps/desktop/src-tauri/Cargo.toml         @brambleworks
 /apps/desktop/src-tauri/Cargo.lock         @brambleworks
+/apps/desktop/src-tauri/deny.toml           @brambleworks
+/apps/desktop/src-tauri/rust-toolchain.toml @brambleworks
 /apps/desktop/src-tauri/build_config.rs    @brambleworks
 /apps/desktop/src-tauri/crates/runtime/    @brambleworks
 /apps/desktop/src-tauri/src/runtime.rs     @brambleworks

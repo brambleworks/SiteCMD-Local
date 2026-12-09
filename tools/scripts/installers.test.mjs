@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const PUBLIC_INSTALLER = path.join(ROOT, "install.sh");
 const SETUP_INSTALLER = path.join(ROOT, ".github", "actions", "setup-sitecmd", "install.sh");
+const MINISIGN_INSTALLER = path.join(ROOT, ".github", "scripts", "install-minisign.sh");
 const VERSION = "1.5.4";
 const SHA256 = "a".repeat(64);
 const temporaryRoots = [];
@@ -82,7 +83,7 @@ esac
   writeExecutable(
     path.join(bin, "tar"),
     `#!/bin/sh
-destination=
+destination=.
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "-C" ]; then
     destination=$2
@@ -184,7 +185,13 @@ function expectPreserved(result, installed) {
 }
 
 function runInstaller(fixture, installer, overrides = {}) {
-  return installer === "public" ? fixture.runPublic(overrides) : fixture.runSetup(overrides);
+  if (installer === "public") return fixture.runPublic(overrides);
+  if (installer === "setup") return fixture.runSetup(overrides);
+  return spawnSync("bash", [MINISIGN_INSTALLER], {
+    cwd: ROOT,
+    encoding: "utf8",
+    env: fixture.environment({ GITHUB_PATH: path.join(fixture.root, "github-path"), ...overrides }),
+  });
 }
 
 afterEach(() => {
@@ -197,6 +204,7 @@ describe("CLI installers", { timeout: 15_000 }, () => {
   it.each([
     ["public", "", 4],
     ["setup", VERSION, 2],
+    ["minisign", "", 1],
   ])("every_installer_download_has_a_stall_limit (%s)", (kind, pinned, count) => {
     const fixture = createInstallerFixture();
     const log = path.join(fixture.root, "curl.log");

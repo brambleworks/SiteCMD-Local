@@ -95,16 +95,16 @@ console.log(JSON.stringify([{
     expect(run.stderr).toContain("Use `pnpm release minor`, or override on the record with");
   });
 
-  it("allows a patch when the obsolete migration path changes", () => {
+  it("allows a patch for a fixes-only change", () => {
     const { dir, git } = makeRepo();
     write(dir, "README.md", "seed\n");
     git("add", "-A");
     git("commit", "--quiet", "-m", "seed");
     git("tag", "-m", "Release v1.0.0", "v1.0.0");
 
-    write(dir, "apps/desktop/src-tauri/src/db/migrations/010_thing.sql", "SELECT 1;\n");
+    write(dir, "apps/desktop/src-tauri/src/time.rs", "pub const FIXTURE: u8 = 1;\n");
     git("add", "-A");
-    git("commit", "--quiet", "-m", "touch obsolete migration path");
+    git("commit", "--quiet", "-m", "Fix an ordinary source file");
 
     const run = spawnSync("node", [SCRIPT, "patch", "--from", "v1.0.0"], {
       cwd: dir,

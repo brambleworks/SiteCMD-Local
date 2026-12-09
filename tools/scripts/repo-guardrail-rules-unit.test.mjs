@@ -25,6 +25,18 @@ describe("codeOwnerSafetyFailures", () => {
     expect(failures).toContain("/install.sh");
     expect(failures).toContain("/tools/scripts/");
   });
+
+  it.each([
+    "/engine.lock",
+    "/apps/desktop/src-tauri/deny.toml",
+    "/apps/desktop/src-tauri/rust-toolchain.toml",
+  ])("rejects missing ownership for %s", (pattern) => {
+    const regressed = source
+      .split("\n")
+      .filter((line) => line.split(/\s+/)[0] !== pattern)
+      .join("\n");
+    expect(codeOwnerSafetyFailures(() => regressed).join("\n")).toContain(pattern);
+  });
 });
 
 describe("orderedBefore", () => {

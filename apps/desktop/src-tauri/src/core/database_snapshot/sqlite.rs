@@ -39,8 +39,12 @@ fn inspect_local_sqlite_file_with_hook(
     };
 
     let conn = open_inspection_connection(&path).ok()?;
+    // Virtual tables have no root b-tree page.
     let mut stmt = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .prepare(
+            "SELECT name FROM sqlite_master \
+             WHERE type='table' AND rootpage > 0 AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )
         .ok()?;
     let table_names = stmt
         .query_map([], |row| row.get::<_, String>(0))
@@ -93,7 +97,7 @@ fn inspect_local_sqlite_file_with_hook(
 
         let quoted_table = quote_sqlite_identifier(&table_name);
         let mut column_pragma = conn
-            .prepare(&format!("PRAGMA table_info({})", quoted_table))
+            .prepare(&format!("PRAGMA table_info({quoted_table})"))
             .ok()?;
         let column_entries = column_pragma
             .query_map([], |row| {
@@ -639,6 +643,29 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), temp.path().join("local.db-wal")).unwrap();
 
         assert!(snapshot(temp.path()).is_none());
+    }
+
+    #[test]
+    fn unknown_virtual_tables_including_a_migration_table_do_not_hide_sqlite_schema() {
+        let temp = tempfile::tempdir().unwrap();
+        let conn = Connection::open(temp.path().join("local.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE users (email TEXT);
+             CREATE INDEX user_email ON users(email);
+             PRAGMA writable_schema = ON;
+             INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql)
+             VALUES ('table', 'embeddings', 'embeddings', 0,
+                     'CREATE VIRTUAL TABLE embeddings USING vec0(embedding float[3])'),
+                    ('table', '_prisma_migrations', '_prisma_migrations', 0,
+                     'CREATE VIRTUAL TABLE _prisma_migrations USING vec0(embedding float[3])');
+             PRAGMA writable_schema = OFF;",
+        )
+        .unwrap();
+        drop(conn);
+
+        let schema = snapshot(temp.path()).expect("ordinary SQLite tables should remain visible");
+        assert_eq!(schema.tables, ["users"]);
+        assert_eq!(schema.indexes[0].columns, ["email"]);
     }
 
     #[test]

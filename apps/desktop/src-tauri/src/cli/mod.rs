@@ -42,11 +42,26 @@ use crate::connected_service::{
 
 pub use audit_suppressions::CodeScanConfig;
 
-/// Restore the Unix default SIGPIPE action before the binary writes output.
+/// Exit quietly on a broken standard stream while socket writes return errors.
 #[cfg(unix)]
-pub fn restore_default_sigpipe() {
-    // SAFETY: SIG_DFL is a valid disposition for SIGPIPE.
-    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+pub fn exit_on_broken_standard_stream() {
+    let broken_pipe = std::io::Error::from_raw_os_error(libc::EPIPE).to_string();
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if info
+            .payload()
+            .downcast_ref::<String>()
+            .and_then(|message| {
+                message
+                    .strip_prefix("failed printing to stdout: ")
+                    .or_else(|| message.strip_prefix("failed printing to stderr: "))
+            })
+            .is_some_and(|error| error == broken_pipe)
+        {
+            std::process::exit(1);
+        }
+        previous(info);
+    }));
 }
 
 /// Why a command that reaches Connect stopped before its answer.

@@ -7,7 +7,7 @@ use sitecmd_runtime::cli::fix::{self, FixArgs};
 use sitecmd_runtime::cli::init::{self, InitArgs};
 use sitecmd_runtime::cli::scan::{self, ScanArgs};
 use sitecmd_runtime::cli::watch::{self, WatchArgs};
-use sitecmd_runtime::connected_export::ExportSource;
+use sitecmd_runtime::connected_export::{validate_env_name, ExportSource};
 use sitecmd_runtime::core::scan_types::{Category, Severity};
 use sitecmd_runtime::deployment_input::{DeploymentInput, PublishOrderingInput};
 use std::process::ExitCode;
@@ -319,7 +319,7 @@ fn parse_connected_args(mut args: impl Iterator<Item = String>) -> Result<Submit
             "--submit" => submit = true,
             "--connection-export" => {
                 connection_export =
-                    ExportSource::File(next_value(&mut args, "--connection-export")?.into());
+                    ExportSource::for_file(next_value(&mut args, "--connection-export")?.into())?;
             }
             "--connection-env" => {
                 connection_export =
@@ -327,9 +327,7 @@ fn parse_connected_args(mut args: impl Iterator<Item = String>) -> Result<Submit
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;
-                if token_env.trim().is_empty() {
-                    return Err("--token-env cannot be empty".into());
-                }
+                validate_env_name(&token_env, "--token-env")?;
             }
             "--path" => {
                 project_path = Some(next_value(&mut args, "--path")?.into());
@@ -371,7 +369,7 @@ fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArg
             "--site" => site_id = Some(next_value(&mut args, "--site")?),
             "--connection-export" => {
                 connection_export =
-                    ExportSource::File(next_value(&mut args, "--connection-export")?.into());
+                    ExportSource::for_file(next_value(&mut args, "--connection-export")?.into())?;
             }
             "--connection-env" => {
                 connection_export =
@@ -379,9 +377,7 @@ fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArg
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;
-                if token_env.trim().is_empty() {
-                    return Err("--token-env cannot be empty".into());
-                }
+                validate_env_name(&token_env, "--token-env")?;
             }
             t if t.starts_with('-') => return Err(format!("Unknown option: {}", t)),
             t => return Err(format!("Unexpected argument: {}", t)),
@@ -416,7 +412,7 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
             }
             "--connection-export" => {
                 connection_export =
-                    ExportSource::File(next_value(&mut args, "--connection-export")?.into());
+                    ExportSource::for_file(next_value(&mut args, "--connection-export")?.into())?;
             }
             "--connection-env" => {
                 connection_export =
@@ -424,9 +420,7 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
             }
             "--token-env" => {
                 token_env = next_value(&mut args, "--token-env")?;
-                if token_env.trim().is_empty() {
-                    return Err("--token-env cannot be empty".into());
-                }
+                validate_env_name(&token_env, "--token-env")?;
             }
             "--fail-on" => {
                 threshold = next_value(&mut args, "--fail-on")?;
@@ -479,6 +473,7 @@ fn report_preview(outcome: Result<String, String>) -> ExitCode {
         Ok(body) => match std::io::Write::write_all(&mut std::io::stdout().lock(), body.as_bytes())
         {
             Ok(()) => ExitCode::SUCCESS,
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::from(1),
             Err(error) => report(Err(error.to_string())),
         },
         Err(error) => report(Err(error)),
@@ -487,7 +482,7 @@ fn report_preview(outcome: Result<String, String>) -> ExitCode {
 
 fn main() -> ExitCode {
     #[cfg(unix)]
-    sitecmd_runtime::cli::restore_default_sigpipe();
+    sitecmd_runtime::cli::exit_on_broken_standard_stream();
 
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
         .target(env_logger::Target::Stderr)

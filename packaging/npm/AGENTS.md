@@ -38,6 +38,8 @@ downloads nothing.
 - Every package's `license` is `SEE LICENSE IN LICENSE`:
   `/tools/scripts/lib/guardrail-npm-cli-rules.mjs`, tested by
   `/tools/scripts/guardrail-npm-cli-rules.test.mjs`.
+- Package README copy uses public-site wording, checked by
+  `/tools/scripts/lib/guardrail-public-face-rules.mjs`.
 - Only the release workflow's npm job may publish, through npm trusted publishing with no stored
   token: `/tools/scripts/lib/guardrail-release-rules.mjs`.
 

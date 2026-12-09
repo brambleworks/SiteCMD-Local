@@ -1,6 +1,6 @@
 # @sitecmd/cli
 
-The [SiteCMD](https://sitecmd.com) scanner CLI: Web Scan against a live URL, the complete local Code Scan against a source checkout, and CI quality gates, all from one self-contained binary with no account required for local commands.
+The [SiteCMD](https://sitecmd.com) scanner CLI: Web Scan against a public URL, the complete local Code Scan against a source checkout, and CI quality gates, all from one self-contained binary with no account required for local commands.
 
 ```bash
 npx @sitecmd/cli scan --url https://example.com

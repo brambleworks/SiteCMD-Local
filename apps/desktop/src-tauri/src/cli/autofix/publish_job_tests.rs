@@ -840,7 +840,6 @@ async fn standin_an_issue_token_refused_as_inactive_opens_no_issue_and_exits_zer
     let connection = crate::connected_export::encode_site_connection(
         &crate::connected_export::ImportedSiteConnection {
             site_id: ("site_publish_job").into(),
-            environment_scope_key: ("https://loop.example.com").into(),
             fingerprint_key_version: 1,
             fingerprint_key: [7_u8; 32],
         },

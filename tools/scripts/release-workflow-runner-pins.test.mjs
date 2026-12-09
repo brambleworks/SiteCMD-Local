@@ -1,5 +1,13 @@
 import { expect, it } from "vitest";
 import { realRead } from "./guardrail-test-support.mjs";
+import {
+  children,
+  readJobs,
+  runCommand,
+  scalar,
+  workflowFields,
+  workflowJobSteps,
+} from "./lib/guardrail-workflow-yaml.mjs";
 import { workflowSafetyFailures } from "./lib/guardrail-workflow-rules.mjs";
 
 const MATRIX_OS = "${{ matrix.os }}";
@@ -160,3 +168,52 @@ it.each([
     workflowSafetyFailures(read, () => [".github/workflows/release.yml"], { exported: true }),
   ).toContain(diagnostic);
 });
+
+it("warms the musl debug dependencies on the merge queue's runner and cache key", () => {
+  const { steps: warmSteps } = workflowJob("cache", "warm");
+  const { steps: smokeSteps, job: smokeJob } = workflowJob("ci", "cli-build-smoke");
+  const cache = (steps) =>
+    steps.find((step) => (scalar(step.get("uses")) ?? "").startsWith("Swatinem/rust-cache@"));
+  const build = (steps) =>
+    steps.find((step) => runCommand(step)?.includes("--target x86_64-unknown-linux-musl"));
+  expect(realRead(".github/workflows/cache.yml")).toContain(
+    `os: [${scalar(smokeJob.get("runs-on"))}, macos-26]`,
+  );
+  expect(scalar(children(cache(warmSteps).get("with")).get("shared-key"))).toBe("ci-dependencies");
+  expect(scalar(children(cache(smokeSteps).get("with")).get("shared-key"))).toBe("ci-dependencies");
+  expect(
+    warmSteps.some((step) => runCommand(step)?.includes("apt-get install -y musl-tools")),
+  ).toBe(true);
+  expect(build(warmSteps)).toBeDefined();
+  expect(runCommand(build(warmSteps))).toBe(runCommand(build(smokeSteps)));
+  expect(children(build(warmSteps).get("env"))).toEqual(children(build(smokeSteps).get("env")));
+});
+
+it.each([
+  ["cli-build-smoke", "x86_64"],
+  ["cli-linux-arm64", "aarch64"],
+])("runs the release Alpine audit before tagging in %s", (id, arch) => {
+  const title = "Smoke test the Linux CLI on Alpine";
+  const alpine = (steps) => steps.find((step) => scalar(step.get("name")) === title);
+  const release = alpine(workflowJob("release", "verify-release").steps);
+  const ci = alpine(workflowJob("ci", id).steps);
+  expect(ci).toBeDefined();
+  expect(children(ci.get("env"))).toEqual(
+    new Map([["ALPINE_IMAGE", children(release.get("env")).get("ALPINE_IMAGE")]]),
+  );
+  const expected = runCommand(release)
+    .replace(" --env EXPECTED_VERSION", "")
+    .replace(
+      "cli-check/sitecmd",
+      `apps/desktop/src-tauri/target/${arch}-unknown-linux-musl/debug/sitecmd_cli`,
+    )
+    .split("\n")
+    .filter((line) => !line.includes("sitecmd --version"))
+    .join("\n");
+  expect(runCommand(ci)).toBe(expected);
+});
+
+function workflowJob(workflow, id) {
+  const jobs = readJobs(workflowFields(realRead(`.github/workflows/${workflow}.yml`)));
+  return { job: jobs.get(id), steps: workflowJobSteps(jobs).get(id) };
+}

@@ -326,7 +326,7 @@ describe.concurrent(
             writeFixtureFile(
               fixtureRoot,
               "apps/desktop/src-tauri/src/cli/connected.rs",
-              mustMutate(cli, "set {} to the CI token minted for this site", example),
+              `${cli}\nconst EXAMPLE: &str = r#"${example}"#;\n`,
             );
           },
           "scan argument parser rejects",

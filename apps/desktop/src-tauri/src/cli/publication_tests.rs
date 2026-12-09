@@ -227,7 +227,6 @@ fn collect_autofix_outputs(
 fn collect_connected_outputs(root: &Path, outputs: &mut Vec<(String, String)>) {
     let connection = ImportedSiteConnection {
         site_id: "site_canary".into(),
-        environment_scope_key: "https://example.com".into(),
         fingerprint_key_version: 1,
         fingerprint_key: [7; 32],
     };

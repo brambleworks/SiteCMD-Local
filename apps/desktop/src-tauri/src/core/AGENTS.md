@@ -23,6 +23,7 @@ access, and the Web Scan vocabulary.
 - `database_targets.rs` and `database_targets/`: local database discovery from dotenv files,
   used only with `--inspect-local-databases`.
 - `database_snapshot/`: read-only SQLite and PostgreSQL schema snapshots for offered targets.
+  SQLite inspects tables with a root b-tree page so virtual modules aren't required.
 - `fix_templates/`: host support for template fixes: host detection, file writers, the fix
   job's build check, and its deny-by-default subprocess environment. `fixes.rs` adapts fix
   text and template requests to the module.

@@ -55,10 +55,9 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PrepareJob
                 connect_origin = Some(super::next_value(&mut args, "--connect-origin")?)
             }
             "--connection-export" => {
-                export = ExportSource::File(PathBuf::from(super::next_value(
-                    &mut args,
-                    "--connection-export",
-                )?))
+                export = ExportSource::for_file(
+                    super::next_value(&mut args, "--connection-export")?.into(),
+                )?
             }
             "--connection-env" => {
                 export = ExportSource::for_env(super::next_value(&mut args, "--connection-env")?)?;

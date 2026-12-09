@@ -5,7 +5,7 @@ use crate::core::scan_types::{
 };
 
 use super::export::CachedScan;
-use super::hosted::{self, HostedError};
+use super::hosted::{self, report::clean, HostedError};
 use super::lane::{self, Lane, LOCAL_CHECKS_NOTICE};
 
 pub(super) const NO_EARLIER_SCAN: &str = "There was no earlier finished scan to compare with.";
@@ -295,7 +295,7 @@ pub fn print_text(result: &ScanResult) {
 
     if let Some(ref stack) = result.detected_stack {
         if let Some(summary) = stack.get("summary").and_then(|s| s.as_str()) {
-            println!("Stack: {}\n", summary);
+            println!("{}\n", stack_line(summary));
         }
     }
 
@@ -367,7 +367,20 @@ pub(super) fn open_counts(scan: &ScanResult) -> [usize; 4] {
 }
 
 pub(super) fn print_issue(severity: &Severity, check: &str, title: &str) {
-    println!("  {} {check} - {title}", severity_label(severity));
+    println!("{}", issue_line(severity, check, title));
+}
+
+fn issue_line(severity: &Severity, check: &str, title: &str) -> String {
+    format!(
+        "  {} {} - {}",
+        severity_label(severity),
+        clean(check),
+        clean(title)
+    )
+}
+
+fn stack_line(summary: &str) -> String {
+    format!("Stack: {}", clean(summary))
 }
 
 fn diff_header(old: &ScanResult, new: &ScanResult) -> String {
@@ -393,7 +406,11 @@ fn print_diff(old: &ScanResult, new: &ScanResult) {
     if !fixed.is_empty() {
         println!("Fixed ({}):", fixed.len());
         for issue in &fixed {
-            println!("  \u{2714} {} - {}", issue.check_id, issue.title);
+            println!(
+                "  \u{2714} {} - {}",
+                clean(issue.check_id),
+                clean(issue.title)
+            );
         }
         println!();
     }

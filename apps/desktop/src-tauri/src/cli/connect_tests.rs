@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
-use super::test_support::{success, Harness, Reply, REPOSITORY, SITE_URL};
+use super::test_support::{success, Harness, Reply, REPOSITORY};
 use super::*;
 use crate::cli::connect_repo::github_repository;
 use crate::cli::connect_seal::seal_for_github;
@@ -26,15 +26,15 @@ fn connect_coverage_escapes_control_characters_in_paths_and_rule_samples() {
     report.skipped_scopes.rule_blocks_skipped = Some(1);
     report.skipped_scopes.rule_samples = Some(vec![format!("{path}:2:1: unsupported block")]);
     audit.coverage_notes = coverage_notes(&report);
-    audit.refused_paths = vec![path.into()];
+    audit.refused_files = report.coverage;
 
     let mut output = Vec::new();
-    notice_incomplete_coverage(&mut output, &audit).unwrap();
+    warn_incomplete_coverage(&mut output, &audit, false).unwrap();
     let output = String::from_utf8(output).unwrap();
     assert!(
         output
             .lines()
-            .any(|line| line == r"  rules/file\nname.rules"),
+            .any(|line| line == r"  rules/file\nname.rules: file exceeds the size limit"),
         "{output:?}"
     );
     assert!(
@@ -149,7 +149,6 @@ async fn connect_writes_one_repository_secret() {
             .unwrap();
     assert_eq!(connection.site_id, "site-repo");
     assert_eq!(connection.fingerprint_key_version, 1);
-    assert_eq!(connection.environment_scope_key, SITE_URL);
     let requests = harness.requests.lock().unwrap();
     let code: Value = serde_json::from_str(&requests[0].body).unwrap();
     let baseline: Value = serde_json::from_str(&requests[2].body).unwrap();
@@ -304,7 +303,7 @@ async fn transient_secret_provisioning_failures_retry_each_step() {
 }
 
 #[tokio::test]
-async fn a_failed_rotation_write_explains_why_ci_still_works_and_when_to_retry() {
+async fn rotation_write_refusal_keeps_the_github_permissions_cause() {
     let mut replies = success(2);
     replies[5] = Reply::json(403, json!({}));
     replies[6] = Reply::json(204, json!(null));
@@ -316,7 +315,8 @@ async fn a_failed_rotation_write_explains_why_ci_still_works_and_when_to_retry()
         error,
         "SiteCMD couldn't save the new key to GitHub. \
          GitHub still has the old value and the old key is still active, so CI keeps working. \
-         Run sitecmd connect --rotate again after this attempt expires, which can take up to an hour."
+         Run sitecmd connect --rotate again after this attempt expires, which can take up to an hour. \
+         GitHub refused to write the connection secret. Check that the SiteCMD app may manage this repository's secrets, then run the same command again."
     );
     assert_eq!(super::failure_exit_code(&error), 2);
     assert_eq!(
@@ -551,10 +551,8 @@ mod standin_coverage {
     use super::*;
 
     #[tokio::test]
-    async fn connect_refusal_lists_the_skipped_files_locally() {
-        let mut replies = success(1);
-        replies[2] = Reply::json(409, json!({"code": "rotation_incomplete"}));
-        let harness = Harness::new(replies).await;
+    async fn incomplete_first_connect_warns_and_requests_a_code() {
+        let harness = Harness::new(success(1)).await;
         let root = harness.args.path.as_ref().unwrap();
         std::fs::create_dir(root.join("assets")).unwrap();
         let paths: Vec<_> = (0..23)
@@ -565,39 +563,40 @@ mod standin_coverage {
         }
 
         let (result, stderr) = harness.run().await;
-        assert!(result.is_err());
-        assert_eq!(harness.routes().len(), 3);
-        for request in harness.requests.lock().unwrap().iter() {
-            for path in &paths {
-                assert!(!request.route.contains(path) && !request.body.contains(path));
-            }
-        }
-        let (_, details) = stderr
+        assert_eq!(
+            harness.routes().first().map(String::as_str),
+            Some("POST /v1/cli/codes"),
+            "first connect stopped before requesting a code: {result:?}"
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_incomplete_baseline(&harness, false);
+        let (warning, _) = stderr.split_once("To connect ").unwrap();
+        assert!(warning.contains(
+            "Warning: Code Scan couldn't cover the whole project. Connection setup will continue."
+        ));
+        let (_, details) = warning
             .split_once("Affected inputs (23): file is not text (23).\n")
             .unwrap();
         let (listed, hint) = details.split_once("and 3 more\n").expect(&stderr);
         let listed: std::collections::BTreeSet<_> = listed.lines().map(str::trim).collect();
         assert_eq!(listed.len(), 20, "{stderr}");
-        assert!(listed
+        assert!(listed.iter().all(|path| paths
             .iter()
-            .all(|path| paths.iter().any(|expected| expected.as_str() == *path)));
+            .any(|expected| *path == format!("{expected}: file is not text"))));
         assert_eq!(
             hint,
-            "Run sitecmd audit --format json to list every skipped file.\n"
+            "Run sitecmd audit --format json to list every skipped file.\nTo scan a skipped file, address the reason listed for it, then run sitecmd audit from the checkout.\nPut files that should be outside the audit in a directory listed in .gitignore.\nOn a first connection, Connect records files Code Scan couldn't read as not scanned. Only scanned files can count as clean.\n"
         );
     }
 
     #[tokio::test]
-    async fn connect_with_incomplete_coverage_names_the_skipped_reasons() {
-        let mut replies = success(1);
-        replies[2] = Reply::json(
-            409,
-            json!({"code": "rotation_incomplete", "detail": "A complete project snapshot is required."}),
-        );
-        let harness = Harness::new(replies).await;
+    async fn incomplete_rotation_warns_and_requests_a_code() {
+        let mut harness = Harness::new(success(2)).await;
+        harness.args.rotate = true;
         let root = harness.args.path.as_ref().unwrap();
-        let oversized = "private-oversized.txt";
-        let non_text = "private-nontext.txt";
+        let oversized = "excluded/private-oversized.txt";
+        let non_text = "excluded/private-nontext.txt";
+        std::fs::create_dir(root.join("excluded")).unwrap();
         std::fs::File::create(root.join(oversized))
             .unwrap()
             .set_len(sitecmd_protocol::engine_abi::AUDIT_MAX_FILE_BYTES + 1)
@@ -605,23 +604,48 @@ mod standin_coverage {
         std::fs::write(root.join(non_text), [0xff]).unwrap();
 
         let (result, stderr) = harness.run().await;
-        assert!(result
-            .unwrap_err()
-            .contains("A complete project snapshot is required."));
-        assert!(stderr.contains("Affected inputs (2)"), "{stderr}");
-        assert!(
-            stderr.contains("file exceeds the size limit (1)"),
-            "{stderr}"
+        assert_eq!(
+            harness.routes().first().map(String::as_str),
+            Some("POST /v1/cli/codes"),
+            "rotation stopped before requesting a code: {result:?}"
         );
-        assert!(stderr.contains("file is not text (1)"), "{stderr}");
-        assert_eq!(harness.routes().len(), 3);
-        let requests = harness.requests.lock().unwrap();
-        let baseline: Value = serde_json::from_str(&requests[2].body).unwrap();
-        assert_eq!(baseline["snapshot"]["coverage"]["complete"], false);
-        for request in requests.iter() {
-            for path in [root.to_str().unwrap(), "app.js", oversized, non_text] {
-                assert!(!request.route.contains(path) && !request.body.contains(path));
-            }
+        assert!(result.is_ok(), "{result:?}");
+        assert_incomplete_baseline(&harness, true);
+        let (warning, _) = stderr.split_once("To replace ").unwrap();
+        for line in [
+            "Warning: Code Scan couldn't cover the whole project. Connection setup will continue.",
+            "  excluded/private-oversized.txt: file exceeds the size limit",
+            "  excluded/private-nontext.txt: file is not text",
+            "Run sitecmd audit --format json to list every skipped file.",
+            "To scan a skipped file, address the reason listed for it, then run sitecmd audit from the checkout.",
+            "Put files that should be outside the audit in a directory listed in .gitignore.",
+            "When the new key takes effect, issues found only in files this scan couldn't read will close as \"no longer tracked\". They'll reopen if a later connected scan finds them again.",
+        ] {
+            assert!(warning.lines().any(|actual| actual == line), "{warning}");
         }
     }
+
+    fn assert_incomplete_baseline(harness: &Harness, rotate: bool) {
+        let requests = harness.requests.lock().unwrap();
+        let code_request: Value = serde_json::from_str(&requests[0].body).unwrap();
+        assert_eq!(code_request["rotate"], rotate);
+        let baseline = requests
+            .iter()
+            .find(|request| request.route == "POST /v1/connect/baseline")
+            .unwrap();
+        let body: Value = serde_json::from_str(&baseline.body).unwrap();
+        assert_eq!(body["snapshot"]["coverage"]["kind"], "project");
+        assert_eq!(body["snapshot"]["coverage"]["complete"], false);
+    }
+}
+
+#[tokio::test]
+async fn rotation_admin_refusal_keeps_the_missing_admin_cause() {
+    let mut replies = success(2);
+    replies[3] = Reply::fixture("secrets-not-repository-admin");
+    let mut harness = Harness::new(replies).await;
+    harness.args.rotate = true;
+    let error = harness.run().await.0.unwrap_err();
+    assert!(error.starts_with(ROTATION_FAILED), "{error}");
+    assert!(error.ends_with("Your GitHub account is not an admin of example-org/example-site now, so SiteCMD gave no token for its secrets. An admin of it can run the same command again."), "{error}");
 }

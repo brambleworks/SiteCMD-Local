@@ -14,12 +14,13 @@ and outbound URL policy, credentials, and the client for the connected service. 
 - `connected_service.rs` and `connected_service/`: the bounded, authenticated HTTP client for the
   connected service. `connected_service/request_body.rs` admits only audited request types,
   `connected_service/request_url.rs` builds paths and queries from typed parts,
-  `connected_service/problem.rs` reads RFC 9457 refusals, and `connected_service/autofix_jobs.rs`
+  `connected_service/problem.rs` cleans displayed text in RFC 9457 refusals, and `connected_service/autofix_jobs.rs`
   and `connected_service/deployment_ordering.rs` hold the fix-job and CI-ordering calls.
 - `connected_codes.rs` and `connected_codes/`: device authorization for `sitecmd login` and
   one-use connection setup codes. `connected_codes/types.rs` reads baseline receipts with a
-  withheld-route count that defaults to zero for older Connect responses.
+  required withheld-route count.
 - `connected_export.rs`: the versioned connection export and its file and environment readers.
+  The export carries the site ID, fingerprint key version, and fingerprint key.
 - `connected_ci.rs`, `deployment_input.rs`: CI submission, gate, and
   deployment contracts, payload decisions, and deployment flag parsing.
 - `http_client.rs` and `http_client/`: the shared pooled clients, bounded body readers,

@@ -18,7 +18,7 @@ use crate::connected_codes::{
 };
 use crate::connected_export::{encode_site_connection, ImportedSiteConnection, CONNECTION_SECRET};
 use crate::connected_service::{retry_transient, ConnectedServiceClient, ConnectedServiceError};
-use crate::core::audit::escape_terminal_text;
+use crate::core::audit::{escape_terminal_text, CoverageNotes};
 
 const ADDRESS: &str = "The address must be the site's https address, such as https://example.com.";
 const WRITE_REFUSED: &str = "GitHub refused to write the connection secret. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.";
@@ -115,12 +115,15 @@ async fn connect_with(
     let commitment = ProjectFingerprintKey::from_bytes(*key).commitment();
     let mut connection = Zeroizing::new(ImportedSiteConnection {
         site_id: String::new(),
-        environment_scope_key: origin.clone(),
         fingerprint_key_version: 1,
         fingerprint_key: *key,
     });
     notice(stderr, "Auditing this checkout.")?;
     let audit = audit_checkout(&root)?;
+    let mut snapshot = build_candidate_snapshot(&connection, &audit, Some(&head.parse()?))?;
+    if !snapshot.coverage.complete || !snapshot.coverage.exceptions.is_empty() {
+        warn_incomplete_coverage(stderr, &audit, args.rotate)?;
+    }
     let request = match (
         origin.as_str().try_into(),
         repository.as_str().try_into(),
@@ -161,7 +164,7 @@ async fn connect_with(
     })
     .await
     .map_err(|_| "could not wait for SiteCMD connection approval")?;
-    let (connection_token, site_url, approved_repository) = match answer {
+    let (connection_token, approved_repository) = match answer {
         PollAnswer::Connect {
             connection_token,
             site_id,
@@ -182,14 +185,14 @@ async fn connect_with(
                 return Err("SiteCMD returned an unexpected connection approval".into());
             }
             connection.site_id = site_id;
-            (connection_token, site_url, approved)
+            (connection_token, approved)
         }
         PollAnswer::AccessDenied => return Err(DENIED.into()),
         PollAnswer::ExpiredToken => return Err(EXPIRED.into()),
         _ => return Err("SiteCMD returned an unexpected connection approval".into()),
     };
     let display_repository = printable(&approved_repository, 200);
-    let snapshot = build_candidate_snapshot(&connection, &audit, Some(&head.parse()?))?;
+    snapshot.versions.fingerprint_key_version = connection.fingerprint_key_version;
     let body = BaselineRequest {
         schema_version: sitecmd_protocol::sync::SCHEMA_VERSION,
         site_id: connection
@@ -201,16 +204,11 @@ async fn connect_with(
     };
     let receipt = match client.connect_baseline(&connection_token, &body).await {
         Ok(receipt) => receipt,
-        Err(error) => {
-            if error.code_refusal() == Some(CodeRefusal::RotationIncomplete) {
-                notice_incomplete_coverage(stderr, &audit)?;
-            }
-            return Err(baseline_refusal(&error, &display_repository));
-        }
+        Err(error) => return Err(baseline_refusal(&error, &display_repository)),
     };
     let before_save = |error: String| {
         if args.rotate {
-            ROTATION_FAILED.into()
+            format!("{ROTATION_FAILED} {error}")
         } else {
             error
         }
@@ -239,7 +237,6 @@ async fn connect_with(
         notice(stderr, &left_out).map_err(before_save)?;
     }
 
-    connection.environment_scope_key = site_url;
     let token = retry_transient(&sleep, || client.connect_secrets_token(&connection_token))
         .await
         .map_err(|error| {
@@ -290,16 +287,28 @@ fn notice(output: &mut impl Write, line: &str) -> Result<(), String> {
         .map_err(|_| "could not display SiteCMD connection progress".into())
 }
 
-fn notice_incomplete_coverage(
+fn warn_incomplete_coverage(
     stderr: &mut impl Write,
     audit: &CheckoutAudit,
+    rotate: bool,
 ) -> Result<(), String> {
+    notice(
+        stderr,
+        "Warning: Code Scan couldn't cover the whole project. Connection setup will continue.",
+    )?;
     if let Some(note) = audit.coverage_notes.file_note() {
         notice(stderr, &note)?;
-        for path in &audit.refused_paths {
-            notice(stderr, &format!("  {}", escape_terminal_text(path)))?;
+        for entry in &audit.refused_files {
+            notice(
+                stderr,
+                &format!(
+                    "  {}: {}",
+                    escape_terminal_text(&entry.relative_path),
+                    CoverageNotes::file_reason(entry.reason)
+                ),
+            )?;
         }
-        let remaining = audit.coverage_notes.file_count - audit.refused_paths.len();
+        let remaining = audit.coverage_notes.file_count - audit.refused_files.len();
         if remaining > 0 {
             notice(stderr, &format!("and {remaining} more"))?;
         }
@@ -307,11 +316,21 @@ fn notice_incomplete_coverage(
             stderr,
             "Run sitecmd audit --format json to list every skipped file.",
         )?;
+        notice(stderr, "To scan a skipped file, address the reason listed for it, then run sitecmd audit from the checkout.")?;
+        notice(
+            stderr,
+            "Put files that should be outside the audit in a directory listed in .gitignore.",
+        )?;
     }
     if let Some(note) = &audit.coverage_notes.rule_note {
         notice(stderr, note)?;
     }
-    Ok(())
+    let outcome = if rotate {
+        "When the new key takes effect, issues found only in files this scan couldn't read will close as \"no longer tracked\". They'll reopen if a later connected scan finds them again."
+    } else {
+        "On a first connection, Connect records files Code Scan couldn't read as not scanned. Only scanned files can count as clean."
+    };
+    notice(stderr, outcome)
 }
 
 fn baseline_refusal(error: &ConnectedServiceError, repository: &str) -> String {

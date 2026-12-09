@@ -269,7 +269,7 @@ mod standin_snapshots {
     }
 
     #[tokio::test]
-    async fn submit_and_gate_warn_when_coverage_is_incomplete() {
+    async fn submit_and_gate_use_singular_copy_for_one_skipped_file() {
         let (_repo, root, head) = clean_checkout();
         std::fs::File::create(root.join("oversized.txt"))
             .unwrap()
@@ -283,7 +283,7 @@ mod standin_snapshots {
             &head,
         );
         let (submit, gate) = submit_and_gate_stderr(args, false).await;
-        let expected = "Code Scan skipped 1 files (file exceeds the size limit (1)), so SiteCMD can't confirm fixes in them. Run sitecmd audit --format json to list them.\n";
+        let expected = "Code Scan skipped 1 file (file exceeds the size limit (1)), so SiteCMD can't confirm fixes in it. Run sitecmd audit --format json to list it.\n";
         assert_eq!(submit, expected);
         assert_eq!(gate, expected);
     }

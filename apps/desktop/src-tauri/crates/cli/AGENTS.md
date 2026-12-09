@@ -30,8 +30,8 @@ behavior lives in the runtime; see `../../src/cli/AGENTS.md`.
 
 ## How it works
 
-1. On Unix, `main` restores the default `SIGPIPE` action before any output so a closed pipe
-   terminates the binary without a panic. It initializes `env_logger` on stderr at `warn` by
+1. On Unix, `main` keeps Rust's ignored `SIGPIPE` disposition so socket writes can return
+   errors. A broken stdout or stderr pipe exits quietly with code 1. It initializes `env_logger` on stderr at `warn` by
    default, reads `std::env::args_os`, rejects non-Unicode arguments with exit 2, and matches the
    first argument.
 2. The parser for that command builds the runtime's argument struct, such as
@@ -92,7 +92,8 @@ The integration tests find the binary through `CARGO_BIN_EXE_sitecmd_cli` or
   call this binary. `/.github/workflows/release.yml` builds and packages it as `sitecmd`.
 - `sitecmd gate`, `sitecmd connect`, and `sitecmd connected --submit` build snapshots in memory.
   Connected commands can read the export from `SITECMD_CONNECTION`, a variable named by
-  `--connection-env`, or a file named by `--connection-export`.
+  `--connection-env`, or a file named by `--connection-export`. Credential flags validate
+  variable names and refuse inline connection JSON without echoing the supplied input.
 - `/packaging/npm/cli/bin/sitecmd.js` launches the binary from the platform npm package.
 
 ## Guide triggers

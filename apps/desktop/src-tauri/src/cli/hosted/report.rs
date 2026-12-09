@@ -409,15 +409,7 @@ fn print_issues(issues: &[FindingView<'_>]) {
     }
 }
 
-/// Strip control characters and Unicode bidi controls from displayed server text.
-pub(in crate::cli) fn clean(input: &str) -> String {
-    use crate::terminal_text::is_bidi_control;
-
-    input
-        .chars()
-        .filter(|ch| !ch.is_control() && !is_bidi_control(*ch))
-        .collect()
-}
+pub(in crate::cli) use crate::terminal_text::clean;
 
 pub(super) fn finish(
     current: Report,

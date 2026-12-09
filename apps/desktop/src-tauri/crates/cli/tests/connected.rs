@@ -20,7 +20,8 @@ fn gate_runtime_error_exits_two() {
     let stderr = String::from_utf8(result.stderr).unwrap();
     assert_eq!(result.status.code(), Some(2), "{stderr}");
     assert!(
-        stderr.starts_with("Error: ") && stderr.contains("SITECMD_TEST_MISSING_GATE_EXPORT"),
+        stderr.starts_with("Error: ")
+            && stderr.contains("The variable named by --connection-env is missing or empty."),
         "{stderr}"
     );
     assert!(!stderr.contains("--help"), "{stderr}");
@@ -95,5 +96,52 @@ fn deployment_help_lists_environments_without_a_ref_flag() {
             stderr.contains("production, preview, staging, or development"),
             "{stderr}"
         );
+    }
+}
+
+#[test]
+fn credential_flags_reject_inlined_values_without_echoing_them() {
+    for (flag, value, expected) in [
+        (
+            "--connection-env",
+            "sitecmd-ci-fixture-credential",
+            "--connection-env needs a variable name",
+        ),
+        (
+            "--token-env",
+            "sitecmd-ci-fixture-credential",
+            "--token-env needs a variable name",
+        ),
+        (
+            "--connection-export",
+            "{fingerprint_key:fixture}",
+            "--connection-export needs a file path",
+        ),
+    ] {
+        let result = Command::new(cli_binary())
+            .args(["gate", flag, value])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(!stderr.contains(value), "{stderr}");
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+}
+
+#[test]
+fn missing_or_empty_default_connection_explains_secret_setup() {
+    for value in [None, Some("")] {
+        let mut command = Command::new(cli_binary());
+        command.arg("gate");
+        if let Some(value) = value {
+            command.env("SITECMD_CONNECTION", value);
+        } else {
+            command.env_remove("SITECMD_CONNECTION");
+        }
+        let result = command.output().unwrap();
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(stderr.contains("Map the SITECMD_CONNECTION secret into this step's environment. If the repository has no secret, run `sitecmd connect <url>` from its checkout."), "{stderr}");
     }
 }

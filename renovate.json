@@ -37,12 +37,6 @@
       "enabled": false
     },
     {
-      "description": "Group all Tauri JS deps - they version together",
-      "matchPackageNames": ["@tauri-apps/**"],
-      "groupName": "Tauri (JS)",
-      "automerge": false
-    },
-    {
       "description": "Group ESLint ecosystem",
       "matchPackageNames": ["eslint**", "@eslint/**", "@typescript-eslint/**", "typescript-eslint"],
       "groupName": "ESLint",

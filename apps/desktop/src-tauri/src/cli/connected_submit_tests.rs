@@ -7,7 +7,7 @@ mod snapshot_tests;
 use super::*;
 use crate::connected_export::ImportedSiteConnection;
 
-use crate::cli::test_support::{clean_checkout, exported_site, through, CI_TOKEN, ENVIRONMENT_URL};
+use crate::cli::test_support::{clean_checkout, exported_site, through, CI_TOKEN};
 use crate::connected_service::deployment_ordering::CiSubmissionAttestation;
 use crate::connected_service::deployment_ordering::ConnectedOrderingAuthority;
 use crate::connected_service::test_double::{
@@ -82,8 +82,7 @@ fn submit_args() -> SubmitArgs {
 }
 
 #[test]
-fn a_refusal_names_the_code_the_reason_and_the_next_action() {
-    // N8: baseline setup remediation must name the dashboard after desktop setup was removed.
+fn a_missing_baseline_refusal_points_to_connect_in_the_checkout() {
     let rendered = refusal(
         &error(
             "bootstrap_required",
@@ -95,7 +94,7 @@ fn a_refusal_names_the_code_the_reason_and_the_next_action() {
 
     assert!(rendered.contains("bootstrap_required"), "{rendered}");
     assert!(rendered.contains("no baseline yet"), "{rendered}");
-    assert!(rendered.contains("SiteCMD dashboard"), "{rendered}");
+    assert!(rendered.contains("From the repository checkout, run `sitecmd connect <url>` with the site's URL to send its first code baseline."), "{rendered}");
     assert!(rendered.contains("req_9f2"), "{rendered}");
 }
 
@@ -163,7 +162,7 @@ fn in_progress_issued_secret_and_media_type_refusals_name_a_next_action() {
 }
 
 #[test]
-fn an_authority_mismatch_explains_which_workflow_governs_deploy_ordering() {
+fn an_authority_mismatch_names_the_workflow_selected_for_the_site() {
     let rendered = refusal(
         &error(
             "deployment_authority_mismatch",
@@ -175,7 +174,7 @@ fn an_authority_mismatch_explains_which_workflow_governs_deploy_ordering() {
     assert!(
         rendered.contains(
             "This CI token's workflow doesn't govern this site's deploy ordering. \
-             Ordering follows the SiteCMD workflow selected when the repository was connected."
+             Ordering follows the SiteCMD workflow selected for this site."
         ),
         "{rendered}"
     );
@@ -253,13 +252,14 @@ fn an_already_issued_secret_says_where_to_revoke_it_and_names_it() {
 }
 
 #[test]
-fn a_rejected_credential_points_at_the_variable_that_holds_it() {
+fn a_rejected_credential_names_the_flag_without_echoing_its_value() {
     let rendered = refusal(
         &error("unauthorized", "This request carried no credential."),
         "submission",
         "ACME_SITECMD_TOKEN",
     );
-    assert!(rendered.contains("ACME_SITECMD_TOKEN"), "{rendered}");
+    assert!(rendered.contains("--token-env"), "{rendered}");
+    assert!(!rendered.contains("ACME_SITECMD_TOKEN"), "{rendered}");
 }
 
 #[test]
@@ -273,10 +273,10 @@ fn an_oidc_pin_refusal_tells_the_operator_what_to_check() {
         "SITECMD_CI_TOKEN",
     );
     assert!(
-        rendered.contains("repository, workflow, ref, and commit"),
+        rendered.contains("This job couldn't be verified for this workflow."),
         "{rendered}"
     );
-    assert!(rendered.contains("mint a new CI token"), "{rendered}");
+    assert!(rendered.contains("Create CI Token"), "{rendered}");
 
     let mut ref_mismatch = error(
         "provenance_rejected",
@@ -529,7 +529,6 @@ fn an_audited_checkout_renders_as_the_ci_submission_the_service_reads() {
     let (_repo, root, head) = clean_checkout();
     let connection = ImportedSiteConnection {
         site_id: SITE_ID.parse().expect("fixture identifier"),
-        environment_scope_key: ENVIRONMENT_URL.parse().expect("fixture identifier"),
         fingerprint_key_version: 1,
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
@@ -572,7 +571,6 @@ fn a_gate_candidate_claims_no_relationship_to_a_deployment() {
     let (_repo, root, _head) = clean_checkout();
     let connection = ImportedSiteConnection {
         site_id: SITE_ID.parse().expect("fixture identifier"),
-        environment_scope_key: ENVIRONMENT_URL.parse().expect("fixture identifier"),
         fingerprint_key_version: 1,
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
@@ -620,7 +618,6 @@ fn standin_connected_snapshots_exclude_findings_acknowledged_by_project_policy()
     .expect("suppression config");
     let connection = ImportedSiteConnection {
         site_id: SITE_ID.parse().expect("fixture identifier"),
-        environment_scope_key: ENVIRONMENT_URL.parse().expect("fixture identifier"),
         fingerprint_key_version: 1,
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     };
@@ -646,7 +643,10 @@ fn the_preview_never_asks_for_the_credential_that_could_send() {
         ..submit_args()
     }))
     .expect_err("missing export");
-    assert!(error.contains(MISSING_EXPORT), "{error}");
+    assert!(
+        error.contains("failed to open the connection export"),
+        "{error}"
+    );
     assert!(!error.contains(UNSET_TOKEN_ENV), "{error}");
 }
 
@@ -657,8 +657,15 @@ fn the_send_demands_the_credential_before_it_audits_anything() {
         ..submit_args()
     }))
     .expect_err("missing token");
-    assert!(error.contains(UNSET_TOKEN_ENV), "{error}");
-    assert!(!error.contains(MISSING_EXPORT), "{error}");
+    assert!(
+        error.contains("Set the variable named by --token-env"),
+        "{error}"
+    );
+    assert!(!error.contains(UNSET_TOKEN_ENV), "{error}");
+    assert!(
+        !error.contains("failed to open the connection export"),
+        "{error}"
+    );
 }
 
 // A head that names no ordering authority, so a send claims no publish order
@@ -1402,4 +1409,83 @@ fn submission_refuses_an_inconsistent_retained_index() {
     assert_inconsistent(&wire, &audit);
     audit.retained_indices.pop();
     assert_inconsistent(&wire, &audit);
+}
+
+#[test]
+fn ci_refusals_name_available_workflow_and_token_setup() {
+    let workflow = "Use SITECMD_CI_TOKEN from SiteCMD's workflow on the default branch.";
+    let pipeline = "For another pipeline, open the site's Tokens settings page and choose Create CI Token. That token sends evidence without OIDC and can't govern deploy ordering.";
+    let unauthorized = next_action(&error("unauthorized", "refused"), "SITECMD_CI_TOKEN");
+    assert_eq!(
+        unauthorized.unwrap(),
+        format!("The CI token in SITECMD_CI_TOKEN is unknown or revoked. {workflow} SiteCMD writes a new workflow token to the repository's Actions secrets after revocation. {pipeline}")
+    );
+
+    for (reason, cause) in [
+        (
+            "repository_mismatch",
+            "This job doesn't match the trusted repository.",
+        ),
+        (
+            "repository_id_mismatch",
+            "This job doesn't match the trusted repository.",
+        ),
+        (
+            "workflow_mismatch",
+            "This job doesn't match the trusted workflow.",
+        ),
+        ("ref_mismatch", "This job doesn't match the trusted ref."),
+        (
+            "token_pins_no_workflow",
+            "This CI token has no trusted workflow.",
+        ),
+        (
+            "unknown",
+            "This job couldn't be verified for this workflow.",
+        ),
+    ] {
+        let mut refusal = error("provenance_rejected", "refused");
+        refusal.details = Some(Box::new(serde_json::json!({"reason": reason})));
+        assert_eq!(
+            next_action(&refusal, "SITECMD_CI_TOKEN").unwrap(),
+            format!("{cause} {workflow} {pipeline}"),
+            "{reason}"
+        );
+    }
+    let mut refusal = error("provenance_rejected", "refused");
+    refusal.details = Some(Box::new(serde_json::json!({"reason": "sha_mismatch"})));
+    assert_eq!(
+        next_action(&refusal, "SITECMD_CI_TOKEN").as_deref(),
+        Some("The submitted --commit doesn't match the commit GitHub attested. Pass the checked-out GITHUB_SHA.")
+    );
+}
+
+#[tokio::test]
+async fn governing_submission_without_oidc_refuses_before_auditing() {
+    let (_repo, root, head) = clean_checkout();
+    let workspace = tempfile::tempdir().unwrap();
+    let args = live_submit_args(
+        workspace.path(),
+        "SITECMD_TEST_NO_WITNESS",
+        Some(root),
+        &head,
+    );
+    let (result, requests) =
+        respond_during(vec![(github_head("run-40"), "200 OK")], async |origin| {
+            submit(
+                args,
+                through(&origin),
+                &mut std::io::sink(),
+                |_| panic!("an OIDC refusal must precede the audit"),
+                |_| None,
+                async |_| panic!("the runner has no OIDC witness"),
+            )
+            .await
+        })
+        .await;
+    assert_eq!(
+        result,
+        Err(ConnectStop::Failed(GOVERNING_SUBMISSION_NEEDS_OIDC.into()))
+    );
+    assert_eq!(requests.len(), 1);
 }

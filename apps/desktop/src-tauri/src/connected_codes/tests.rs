@@ -235,6 +235,15 @@ async fn repeated_transient_poll_failures_do_not_extend_the_approval_deadline() 
     assert_eq!(requests.len(), 3);
 }
 
+#[test]
+fn missing_withheld_routes_is_a_malformed_baseline_receipt() {
+    for name in ["baseline-applied", "baseline-bootstrapped"] {
+        let mut body = fixture(name)["body"].clone();
+        body.as_object_mut().unwrap().remove("withheld_routes");
+        assert!(serde_json::from_value::<BaselineReceipt>(body).is_err());
+    }
+}
+
 #[tokio::test]
 async fn every_vendored_fixture_deserializes_as_its_wire_type() {
     // Bug: CLI response types can drift from Connect while both test suites pass.
@@ -248,7 +257,7 @@ async fn every_vendored_fixture_deserializes_as_its_wire_type() {
             .strip_suffix(".json")
             .unwrap();
         let value = fixture(name);
-        let mut body = value["body"].clone();
+        let body = value["body"].clone();
         match name {
             "issued" => {
                 serde_json::from_value::<DeviceAuthorization>(body).unwrap();
@@ -276,9 +285,6 @@ async fn every_vendored_fixture_deserializes_as_its_wire_type() {
                 let receipt: BaselineReceipt = serde_json::from_value(body.clone()).unwrap();
                 assert_eq!(body["withheld_routes"].as_u64(), Some(0));
                 assert_eq!(receipt.withheld_routes, 0);
-                body.as_object_mut().unwrap().remove("withheld_routes");
-                let older_receipt: BaselineReceipt = serde_json::from_value(body).unwrap();
-                assert_eq!(older_receipt.withheld_routes, 0);
             }
             "secrets-token" => {
                 serde_json::from_value::<SecretsToken>(body).unwrap();

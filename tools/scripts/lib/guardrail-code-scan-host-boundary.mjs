@@ -332,7 +332,7 @@ export function codeScanHostBoundaryFailures(read, listFiles) {
   ];
   for (const path of rawReadPaths) {
     if (
-      /\bfs\s*::\s*read(?:_to_string)?\b|\bFile\s*::\s*open\s*\(/.test(
+      /\bfs\s*::\s*read(?:_to_string)?\b|\bfs\s*::\s*\{(?:[^;{}]*,)?\s*read(?:_to_string)?\s*(?:[,}]|as\b)|\bFile\s*::\s*open\s*\(/.test(
         sources.get(path) ?? stripNonCode(read(path), path),
       )
     ) {

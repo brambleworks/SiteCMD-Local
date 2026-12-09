@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use crate::connected_export::{encode_site_connection, ExportSource, ImportedSiteConnection};
 use crate::connected_service::ConnectedServiceClient;
 
-pub(crate) const ENVIRONMENT_URL: &str = "https://example.com";
 pub(crate) const CI_TOKEN: &str = "sitecmd_ci_0123456789abcdef0123456789abcdef";
 
 /// Build every client against the local double instead of the endpoint this
@@ -27,7 +26,6 @@ pub(crate) fn exported_site(
     let export = directory.join("connection.json");
     let rendered = encode_site_connection(&ImportedSiteConnection {
         site_id: site_id.into(),
-        environment_scope_key: ENVIRONMENT_URL.into(),
         fingerprint_key_version: 1,
         fingerprint_key: [7; sitecmd_protocol::sync::FINGERPRINT_KEY_LEN],
     })

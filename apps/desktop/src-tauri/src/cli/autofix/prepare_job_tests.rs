@@ -146,7 +146,7 @@ async fn the_command_claims_then_reports_missing_secrets() {
     assert_eq!(
         summary,
         format!(
-            "{MISSING_SECRETS_SUMMARY}\nSITECMD_TEST_PREPARE_JOB_MISSING_EXPORT is missing or empty"
+            "{MISSING_SECRETS_SUMMARY}\nThe variable named by --connection-env is missing or empty."
         )
     );
     assert_eq!(
@@ -325,7 +325,7 @@ async fn a_result_refused_as_inactive_keeps_the_missing_secret_reason() {
     assert_eq!(code, 0);
     assert!(
         summary.starts_with(&format!(
-            "{MISSING_SECRETS_SUMMARY}\nSITECMD_TEST_PREPARE_JOB_MISSING_EXPORT is missing or empty\n{ACCOUNT_INACTIVE_RESULT_NOTICE}"
+            "{MISSING_SECRETS_SUMMARY}\nThe variable named by --connection-env is missing or empty.\n{ACCOUNT_INACTIVE_RESULT_NOTICE}"
         )),
         "{summary}"
     );
@@ -551,7 +551,6 @@ async fn prepare_fixture(root: &Path, head: &str, workspace: &Path) -> PrepareJo
     let export = crate::connected_export::encode_site_connection(
         &crate::connected_export::ImportedSiteConnection {
             site_id: ("site_prepare_job").into(),
-            environment_scope_key: ("https://loop.example.com").into(),
             fingerprint_key_version: 1,
             fingerprint_key: [7_u8; 32],
         },

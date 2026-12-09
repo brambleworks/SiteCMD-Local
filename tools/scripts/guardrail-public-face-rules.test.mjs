@@ -48,6 +48,19 @@ describe("publicFaceFailures", () => {
     expect(run()).toBe("");
   });
 
+  it.each(["live site", "live page", "live URL", "live website", "live download page"])(
+    "rejects retired public wording in documentation and npm copy (%s)",
+    (phrase) => {
+      const doc = "docs/operations/fixture.md";
+      const npm = "packaging/npm/cli/README.md";
+      const failures = run((files) => {
+        files[doc] = `Scan a ${phrase}.`;
+        files[npm] = `Scan a ${phrase}.`;
+      });
+      for (const file of [doc, npm]) expect(failures).toContain(`${file} uses "${phrase}"`);
+    },
+  );
+
   it("rejects a restored licensing credential in an implementation spec", () => {
     expect(
       run((files) => {

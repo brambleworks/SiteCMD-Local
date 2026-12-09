@@ -31,12 +31,14 @@ test.each([
 });
 
 test("allows directory reads through std::fs::read_dir", () => {
+  // Bug: The raw-read guardrail can block bounded project directory traversal.
   const file = "apps/desktop/src-tauri/src/cli/init.rs";
   const io = overlayIo(ROOT, new Map([[file, `${realRead(file)}\nuse std::fs::read_dir;`]]));
   expect(codeScanHostBoundaryFailures(io.read, io.listFiles)).toEqual([]);
 });
 
 test("PostgreSQL imports stay within the target validator and schema reader", () => {
+  // Bug: A PostgreSQL client outside the schema reader can bypass target validation.
   const native = "apps/desktop/src-tauri/src/core";
   const target = `${native}/database_targets.rs`;
   const reader = `${native}/database_snapshot/postgres.rs`;
@@ -60,6 +62,7 @@ test("PostgreSQL imports stay within the target validator and schema reader", ()
 test.each([
   ["cli/init.rs", 'fn load() { let _ = std::fs::read("project.json"); }'],
   ["cli/init.rs", "use std::fs::read_to_string;"],
+  ["cli/init.rs", "use std::fs::{write, read_to_string};"],
   [
     "core/fix_templates/build_check.rs",
     'fn load() { let _ = fs::read_to_string("project.json"); }',

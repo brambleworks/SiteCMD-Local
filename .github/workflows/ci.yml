@@ -389,6 +389,20 @@ jobs:
         env:
           SITECMD_CLI_BINARY: apps/desktop/src-tauri/target/x86_64-unknown-linux-musl/debug/sitecmd_cli
         run: node tools/scripts/cli-smoke.mjs --standin
+      - name: Smoke test the Linux CLI on Alpine
+        env:
+          ALPINE_IMAGE: alpine:3@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+        shell: bash
+        run: |
+          docker run --rm --network none \
+            --mount "type=bind,source=$PWD/apps/desktop/src-tauri/target/x86_64-unknown-linux-musl/debug/sitecmd_cli,target=/usr/local/bin/sitecmd,readonly" \
+            "$ALPINE_IMAGE" sh -eu -c '
+              sitecmd engine info >&2
+              fixture=$(mktemp -d)
+              printf "{\"name\":\"sitecmd-release-smoke\"}\n" > "$fixture/package.json"
+              printf "export const ready = true;\n" > "$fixture/index.js"
+              sitecmd audit "$fixture" --format json
+            ' | jq -e -s 'length == 1 and (.[0].issues | type == "array")' >/dev/null
 
   cli-linux-arm64:
     name: Build and smoke-test the Linux arm64 CLI
@@ -436,6 +450,20 @@ jobs:
         run: |
           cargo build --locked --manifest-path crates/cli/Cargo.toml --target aarch64-unknown-linux-musl
           target/aarch64-unknown-linux-musl/debug/sitecmd_cli --version
+      - name: Smoke test the Linux CLI on Alpine
+        env:
+          ALPINE_IMAGE: alpine:3@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+        shell: bash
+        run: |
+          docker run --rm --network none \
+            --mount "type=bind,source=$PWD/apps/desktop/src-tauri/target/aarch64-unknown-linux-musl/debug/sitecmd_cli,target=/usr/local/bin/sitecmd,readonly" \
+            "$ALPINE_IMAGE" sh -eu -c '
+              sitecmd engine info >&2
+              fixture=$(mktemp -d)
+              printf "{\"name\":\"sitecmd-release-smoke\"}\n" > "$fixture/package.json"
+              printf "export const ready = true;\n" > "$fixture/index.js"
+              sitecmd audit "$fixture" --format json
+            ' | jq -e -s 'length == 1 and (.[0].issues | type == "array")' >/dev/null
 
   guardrails-tests:
     name: Repository guardrail tests

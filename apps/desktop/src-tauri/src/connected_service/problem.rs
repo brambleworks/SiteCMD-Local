@@ -8,6 +8,7 @@ use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 
 use super::ConnectedServiceError;
+use crate::terminal_text::clean;
 
 /// RFC 9457 problem details, the shape of every Connect refusal. `code` is what
 /// callers branch on; `details` holds the whole object, so the members a
@@ -48,6 +49,12 @@ pub(super) fn parse_response<T: DeserializeOwned>(
     Err(parse_error(status, bytes))
 }
 
+fn clean_problem_text(text: &str) -> String {
+    clean(&sitecmd_protocol::log_sanitizer::redact_secrets(text))
+        .replace("::", ": :")
+        .replace("##[", "## [")
+}
+
 /// The service's problem details, or the uniform refusal when there are none.
 pub(super) fn parse_error(status: StatusCode, bytes: &[u8]) -> ConnectedServiceError {
     let value = serde_json::from_slice::<Value>(bytes).ok();
@@ -57,9 +64,9 @@ pub(super) fn parse_error(status: StatusCode, bytes: &[u8]) -> ConnectedServiceE
     match problem {
         Some(problem) => ConnectedServiceError {
             status: status.as_u16(),
-            code: problem.code,
-            message: problem.detail,
-            request_id: problem.request_id,
+            code: clean_problem_text(&problem.code),
+            message: clean_problem_text(&problem.detail),
+            request_id: problem.request_id.as_deref().map(clean_problem_text),
             details: value.map(Box::new),
             retry_after: None,
         },

@@ -341,7 +341,7 @@ incompatible pair records `verification inconclusive`, never
 **Identity epochs.** Because occurrence records are durable, a
 `fingerprint_schema` or `canonicalizer` bump must not leave incompatible
 tombstones alive forever. The pair `(fingerprint_schema, canonicalizer)`
-is the record's identity epoch, and epoch migration mirrors key rotation:
+is the record's identity epoch. Epoch migration uses complete coverage:
 
 - Records from an older epoch are never matched against new-epoch
   observations (comparability already forbids it); while they remain,
@@ -393,12 +393,13 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
   a first connection applies its baseline, a retry while its connection
   secret remains unwritten is treated as a rotation even without `--rotate`.
   A claim belonging to another caller remains in progress. The first accepted
-  complete project baseline completes the first connection's claim. A rotation
-  baseline is staged until the provisioning report commits.
+  project baseline completes the first connection's claim even if coverage
+  is incomplete. A rotation baseline is staged until the provisioning report
+  commits.
 - **Distribution to CI:** the CLI writes the versioned connection export to
   `SITECMD_CONNECTION` alongside the separate App-written CI token. The
-  export is JSON with `schema_version: 1`, `site_id`,
-  `environment_scope_key`, `fingerprint_key_version`, and the hex-encoded
+  export is JSON with `schema_version: 1`, `site_id`, `fingerprint_key_version`,
+  and the hex-encoded
   `fingerprint_key`. The CLI refuses any other format version. CI reads the
   secret from the environment or the same format from a local file.
 - **Local transfer:** a connection export carries site metadata and the
@@ -428,18 +429,30 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
      version number is burned, never reused. This replaces any looser
      "supersede the winner" notion: exactly one pending claim exists at a
      time, and only abort or expiry clears it.
-  3. **Completion requires a code snapshot with complete project
+  3. **A dashboard claim requires a code snapshot with complete project
      coverage** (`kind: "project"`, `complete: true`, no exceptions)
-     under the new version and commitment. A partial snapshot
-     (`rule_set` coverage, or any exceptions) advances nothing and can
-     never complete a rotation because retiring the previous version would
-     erase evidence the partial snapshot doesn't reestablish. A dashboard
-     claim completes when Connect applies a qualifying snapshot. For
-     `sitecmd connect`, the baseline stages the complete snapshot and the
-     provisioning report applies it. In either flow, completion atomically
-     switches the current version and retires previous-version occurrences
-     and correlation pairs. Until completion, the previous version remains
-     current for enforcement.
+     under the new version and commitment. A partial snapshot advances
+     nothing for a dashboard claim because retiring the previous version
+     would erase evidence the snapshot doesn't reestablish. The claim
+     completes when Connect applies a qualifying snapshot.
+
+     **A connection rotation accepts a code snapshot with project coverage
+     even if it's incomplete.** The baseline must use the version and
+     commitment from its approved connection. The baseline stages the
+     snapshot, and the provisioning report applies it. In either flow,
+     completion atomically switches the current version and retires
+     occurrences and correlation pairs from the previous version. Until
+     completion, the previous version remains current for enforcement.
+
+     When an incomplete connection baseline completes a rotation, a group
+     with occurrences under the previous version and none in the new
+     baseline closes as "no longer tracked". This is a tracking closure.
+     It generates no resolved alert, fix attempt success, or verified good
+     credit. Consumers that count fixes exclude these closures. Groups with
+     occurrences under the new version stay open. A later finding reopens
+     a group closed as "no longer tracked". Complete rotation baselines
+     follow the existing lifecycle rules.
+
   4. The rotation response and `GET /v1/sites/{site}/state` report the
      migration status: current version, pending claim if any, the key
      version and commitment of the most recent CI submission, and which
@@ -451,10 +464,10 @@ is the record's identity epoch, and epoch migration mirrors key rotation:
      not-yet-updated CI secret fails visibly in the user's own pipeline.
 - **Loss:** the key exists only in user custody, so losing every copy
   (every keychain entry, every export, the CI secret) is unrecoverable by
-  design. Recovery is rotation: claim a new epoch, resync with complete
-  coverage, reprovision CI. Code occurrence records and correlation pairs
-  recorded under the lost version become unresolvable history and are
-  retired at completion. Web identity, group lifecycle, deployments, and
+  design. Recovery through `sitecmd connect --rotate` claims a new epoch,
+  sends a project baseline, and reprovisions CI. Code occurrence records
+  and correlation pairs recorded under the lost version become unresolvable
+  history and are retired at completion. Web identity, deployments, and
   alert history are unkeyed and survive intact.
 
 ## Lifecycle on the wire
@@ -482,8 +495,7 @@ behavior must not depend on whether a laptop is awake:
   and no laptop is required. Expiry does not alert (the issue is known);
   it re-enters active views and digests.
 - `{ "kind": "ignored", "reopen_on_reobservation": true }` - the
-  desktop's local rule that ignore is temporary
-  (`reconcile_reobserved_lifecycle` in `db/scan_run_projection.rs`),
+  desktop's local rule that ignore is temporary,
   encoded as user policy. Either a synced local scan or a hosted
   observation may execute it: re-observation transitions the group to
   `active`, and the recorded event attributes the transition to the
@@ -1246,12 +1258,16 @@ never from group-set emptiness**, because a legitimate bootstrap can
 contain zero groups and must still commit the phase transition.
 
 `POST /v1/connect/baseline` accepts `{ schema_version: 1, site_id,
-snapshot }`, with one code snapshot and the 4 MiB submission body ceiling,
+snapshot }`, with one code snapshot with project coverage and the 4 MiB submission body ceiling,
 under the approved connection token. It uses the desktop lane and the
 producer `connect:<code_id>`, with submission sequence 1. On a site with no
 `bootstrapped_at`, it imports an empty group set and the code snapshot as
-its bootstrap. For a rotation, it validates and stages the snapshot under
-the one-hour setup grant until the provisioning report commits.
+its bootstrap. An incomplete first baseline stores the coverage manifest
+the same way as an incomplete CI snapshot. Files the snapshot didn't read
+remain unscanned and count toward neither clean results nor verified absence.
+For a rotation, Connect validates and stages the snapshot under the one-hour
+setup grant until the provisioning report commits. It can stage either
+complete or incomplete project coverage.
 The response is `200 { status: "bootstrapped" | "applied", key_version, withheld_routes }`.
 A staged rotation answers `status: "applied"` before the provisioning report
 applies the snapshot and activates the new key.
@@ -1260,10 +1276,11 @@ It records `baseline_at` atomically with the bootstrap or staging and writes
 no finding alert intent. Activity records `code_connected` on bootstrap and
 `connection_keys_replaced` when the provisioning report applies the rotation.
 Without a standing refusal, a second baseline is `409 baseline_recorded`.
-A mismatched commitment, incomplete project coverage, or unclaimed version is respectively
-`409 key_commitment_mismatch`, `409 rotation_incomplete`, or
-`409 unclaimed_key_version`. The snapshot must use the exact version the
-approval claimed. Erasing the site before the baseline is `401`.
+A mismatched commitment or unclaimed version is respectively
+`409 key_commitment_mismatch` or `409 unclaimed_key_version`. The snapshot
+must use the exact version the approval claimed. A pending claim that the
+submission can't complete answers `409 rotation_incomplete`. Erasing the
+site before the baseline is `401`.
 A standing setup refusal recorded after approval is also refused before
 applying the baseline: `409 ci_token_refused`, `409 setup_pull_request_refused`
 or `409 repository_unlinking`. Suspension takes precedence and answers
@@ -1780,9 +1797,8 @@ and 404s on every other route, because the binding is the authorization and a
 runner's secret store is readable by anyone who can edit a workflow file. The
 cursor read returns only the selected authority and current deployment id;
 every other reach is a write, and every surface describing the credential
-names all four. `sitecmd gate` builds its candidate
-through the same payload builder desktop sync uses, so the gate cannot
-disagree with sync about what a finding is, and the composite action at
+names all four. Connect, submit, and gate share the CLI's `build_code_snapshot`
+payload builder. The composite action at
 `.github/actions/sitecmd-gate` installs the published CLI and reports a
 blocked merge as exit 1 and an unreachable service as neither. An inactive
 account's CI doors and fix-job doors answer `403 account_inactive`, and on
@@ -4914,16 +4930,16 @@ form is accepted. Raw control characters remain forbidden at the command
 boundary, independently of URL normalization. The command requires a Git
 checkout with a HEAD, then resolves the repository from the flag or its GitHub `origin` (HTTPS, scp-style SSH, or SSH
 URL). The address becomes `https://<lowercased host>` with its path dropped.
-That exact key registers the project environment in a disposable audit
-database and later locates the same project's snapshot: a trailing slash or
-mixed-case hostname cannot split the audit and snapshot between projects.
 
 The CLI generates a 32-byte fingerprint key and its commitment, audits the
-checkout, requests a connection code carrying the normalized URL, repository,
-commitment and rotate flag, displays the code and verification URI, and waits
-under the same polling rules as login. On approval it builds the snapshot
-with the approved key version and the checkout's HEAD, using the original
-audit environment key, and sends `POST /v1/connect/baseline`. An applied or
+checkout, and builds a snapshot from the checkout's HEAD. If coverage is
+incomplete, it warns on stderr before requesting a code. The warning gives
+the reasons and lists up to 20 skipped file paths. It points to the audit JSON
+for the full list. Both initial setup and `--rotate` continue after the warning.
+The CLI requests a connection code carrying the normalized URL, repository,
+commitment, and rotate flag, displays the code and verification URI, and
+waits under the same polling rules as login. On approval it sets the approved
+key version and sends `POST /v1/connect/baseline`. An applied or
 bootstrapped receipt must name that key version. The CLI reports a nonzero
 `withheld_routes` count to stderr. A refusal stops before requesting a secrets
 token or writing any repository secret. Only the approved
@@ -4948,8 +4964,7 @@ Connect's sanitized nonempty detail on its own. Both doors map suspension to
 the CLI sentence including the unsuspend instruction. All other codes, absent
 detail or a transport failure use "SiteCMD couldn't finish connecting
 {repository}. Run the same command again." The versioned plaintext export contains the
-approved site ID, key and version, and Connect's exact `site_url`, including
-its entry path. The CLI seals it once with GitHub's repository public key in
+approved site ID, fingerprint key, and key version. The CLI seals it once with GitHub's repository public key in
 a libsodium-compatible sealed box and writes it to `SITECMD_CONNECTION`.
 The CLI retries transient failures fetching the secrets token, reading the
 public key, and writing the secret. The key, export, and owned token buffers
@@ -5104,12 +5119,12 @@ The implementation contract rests on these decisions:
 9. **The server never holds the fingerprint key.** Manual provisioning
    to CI, local export for second desktops, account access as
    separate authorization, rotation as a server-coordinated epoch with
-   one-way commitments, completion gated behind complete project
-   coverage, and pending claims ending only by completion, abort, or
-   72-hour expiry. Version 1 is claimed at site creation, so no
-   unclaimed window exists for a later submission to establish a
-   conflicting key.
-10. **Identity epochs migrate like key rotations.** Durable records are
+   one-way commitments, and dashboard claims ending only by completion,
+   abort, or 72-hour expiry. Dashboard completion requires complete project
+   coverage. First connection and rotation baselines can have incomplete
+   project coverage. The code approval binds the connection to the version
+   and commitment claimed for its baseline.
+10. **Identity epoch migration requires complete coverage.** Durable records are
     pinned to `(fingerprint_schema, canonicalizer)`; old-epoch records
     are never matched, are retired by complete-coverage snapshots under
     the new epoch, and groups carry across untouched because canonical

@@ -70,6 +70,17 @@ pub(crate) struct CoverageNotes {
 }
 
 impl CoverageNotes {
+    pub(crate) fn file_reason(reason: Refusal) -> &'static str {
+        match reason {
+            Refusal::NotListed => "file is outside the audit listing",
+            Refusal::TooLarge => "file exceeds the size limit",
+            Refusal::NotText => "file is not text",
+            Refusal::BudgetSpent => "read budget exhausted",
+            Refusal::AlreadyAnswered => "input was already requested",
+            Refusal::Unavailable => "required input was unavailable",
+        }
+    }
+
     pub(crate) fn file_note(&self) -> Option<String> {
         (self.file_count > 0).then(|| {
             format!(
@@ -83,15 +94,9 @@ impl CoverageNotes {
 pub(crate) fn coverage_notes(report: &CodeScanReport) -> CoverageNotes {
     let mut counts = BTreeMap::new();
     for entry in &report.coverage {
-        let reason = match entry.reason {
-            Refusal::NotListed => "file is outside the audit listing",
-            Refusal::TooLarge => "file exceeds the size limit",
-            Refusal::NotText => "file is not text",
-            Refusal::BudgetSpent => "read budget exhausted",
-            Refusal::AlreadyAnswered => "input was already requested",
-            Refusal::Unavailable => "required input was unavailable",
-        };
-        *counts.entry(reason).or_insert(0) += 1;
+        *counts
+            .entry(CoverageNotes::file_reason(entry.reason))
+            .or_insert(0) += 1;
     }
     let rule_note = report
         .skipped_scopes

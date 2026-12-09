@@ -74,9 +74,10 @@ so a pull request cannot weaken the guard that judges it.
   a tracked issue or pull request (`check-budget-ratchet.mjs`).
 - ESLint covers every `.mjs` script here with js.configs.recommended and Node globals:
   `check-repo-guardrails.mjs` checks `/eslint.config.js`.
-- `lib/guardrail-code-scan-host-boundary.mjs` rejects raw filesystem reads and direct read
-  imports in init, fix-template metadata readers, and Code Scan host readers. Rust tests cover
+- `lib/guardrail-code-scan-host-boundary.mjs` rejects `fs::read`, `fs::read_to_string`, their direct and grouped imports,
+  and `File::open` in init, fix-template metadata readers, and Code Scan host readers. Rust tests cover
   reader behavior and scoped SQLite inspection. See `/apps/desktop/src-tauri/src/core/AGENTS.md`.
+- `lib/guardrail-public-face-rules.mjs` checks site wording in docs and npm package copy.
 - The public tree guard's files must exist together in the base and head commits:
   `run-public-tree-check.mjs`.
 - `AGENTS.md` files cite only existing paths and pnpm scripts: `audit/check-agents-md.mjs`.

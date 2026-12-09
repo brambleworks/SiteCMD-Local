@@ -56,13 +56,16 @@ the settings contracts that tooling checks against the live repository.
 Rust jobs build the stand-in with `node tools/scripts/build-standin.mjs` and set
 `SITECMD_ENGINE_WASM` and `SITECMD_ENGINE_UNPINNED`, so CI never needs the engine module. The
 Linux CLI smoke jobs and public engine pin workflow build the shipped musl targets before release.
+Both merge-queue Linux CLI jobs run the audit smoke in digest-pinned Alpine without network
+access. The Linux cache warmer builds the same x86_64 musl debug target as the merge queue.
 The Rust test job also compiles the runtime with `test-support` for downstream crates. The public tree
 job runs only for pull requests in brambleworks/SiteCMD-Local and uses the base commit's copy of the
 history guard to check the pull request's commits. The gate Action installs the
 CLI with `actions/setup-sitecmd/install.sh` and passes `SITECMD_CONNECTION` and the CI token
 to `sitecmd gate` as environment variables.
 Both composite Actions use `scripts/install-minisign.sh` when the verifier is missing. The script
-checks the pinned upstream archive's SHA-256 before extracting the verifier for the runner.
+checks the pinned upstream archive's SHA-256 before extracting the verifier for the runner. Its
+download uses the same timeout and retry limits as the CLI installers.
 When the version input is omitted, the installer uses the version in the CLI crate's manifest.
 The gate builds its scan candidate in memory.
 
@@ -113,7 +116,8 @@ the local pack.
   finds a signing identity only there: `/tools/scripts/release-workflow-scripts.test.mjs`.
 - The release preflight test steps use the pinned-module filter and the full stand-in replay:
   `/tools/scripts/lib/guardrail-nextest-profile-rules.mjs`.
-- `CODEOWNERS` covers every release, dependency, network, and privacy boundary:
+- `CODEOWNERS` covers release, dependency, network, and privacy boundaries, including the engine
+  lock, cargo-deny policy, and Rust toolchain pin:
   `/tools/scripts/lib/guardrail-codeowners-rules.mjs`.
 - The installers bound stalled downloads and pass `pnpm installer:check`.
 - The live protection and labels match the contracts: `pnpm protection:check:live` and

@@ -153,17 +153,114 @@ fn non_unicode_argument_is_a_usage_error() {
 
 #[cfg(unix)]
 #[test]
-fn closed_stdout_exits_without_a_panic() {
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
+fn closed_stdout_exits_quietly_without_sigpipe() {
+    let (_, stdout) = closed_output();
 
     let output = Command::new(cli_binary())
         .args(["rules", "--format", "json"])
-        .stdout(Stdio::from(writer))
+        .stdout(stdout)
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
 
-    assert!(!stderr.contains("panicked"), "{stderr}");
-    assert_eq!(output.status.code(), None, "{}: {stderr}", output.status);
+    assert!(stderr.is_empty(), "{stderr}");
+    assert_eq!(output.status.code(), Some(1), "{}: {stderr}", output.status);
+}
+
+#[cfg(unix)]
+#[test]
+fn closed_stderr_exits_quietly_without_sigpipe() {
+    for _ in 0..8 {
+        let (reader, stderr) = closed_output();
+        // Each child holds a reader as a forked child can before exec.
+        let children = std::thread::scope(|scope| {
+            let spawns: Vec<_> = (0..4)
+                .map(|_| {
+                    let reader = reader.try_clone().unwrap();
+                    scope.spawn(move || {
+                        Command::new("sh")
+                            .args(["-c", "read -r line; exec true"])
+                            .stdin(Stdio::piped())
+                            .stderr(Stdio::from(reader))
+                            .spawn()
+                            .unwrap()
+                    })
+                })
+                .collect();
+            spawns
+                .into_iter()
+                .map(|spawn| spawn.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        drop(reader);
+
+        let output = Command::new(cli_binary())
+            .arg("unknown-command")
+            .stderr(stderr)
+            .output();
+        for mut child in children {
+            child.stdin.take().unwrap().write_all(b"\n").unwrap();
+            assert!(child.wait().unwrap().success());
+        }
+        let output = output.unwrap();
+
+        assert_eq!(output.status.code(), Some(1), "{}", output.status);
+    }
+}
+
+#[cfg(unix)]
+fn closed_output() -> (std::os::fd::OwnedFd, Stdio) {
+    use std::net::Shutdown;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    let (reader, writer) = UnixStream::pair().unwrap();
+    // Shutting down writes gives EPIPE even while another process holds the reader.
+    writer.shutdown(Shutdown::Write).unwrap();
+    (reader.into(), Stdio::from(OwnedFd::from(writer)))
+}
+
+#[cfg(unix)]
+#[test]
+fn closed_preview_stdout_exits_quietly_instead_of_reporting_an_io_error() {
+    let checkout = tempfile::tempdir().unwrap();
+    assert!(Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(checkout.path())
+        .status()
+        .unwrap()
+        .success());
+    let (_, stdout) = closed_output();
+
+    let connection = serde_json::json!({
+        "schema_version": 1,
+        "site_id": "site-example",
+        "fingerprint_key_version": 1,
+        "fingerprint_key": "0".repeat(64)
+    });
+    let output = Command::new(cli_binary())
+        .args([
+            "connected",
+            "--submit",
+            "--dry-run",
+            "--published",
+            "--ordering-authority",
+            "github:42:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "--ordering-epoch",
+            "1",
+            "--publish-sequence",
+            "1",
+            "--deployment-id",
+            "run-1",
+            "--commit",
+            "c0ffee1",
+        ])
+        .env("SITECMD_CONNECTION", connection.to_string())
+        .current_dir(checkout.path())
+        .stdout(stdout)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
 }

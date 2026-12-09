@@ -19,7 +19,9 @@ use crate::core::audit::{
 
 use super::audit_suppressions::SuppressedAudit;
 
-use super::connected::{audit_checkout, build_candidate_snapshot, checkout_root, CheckoutAudit};
+use super::connected::{
+    audit_checkout, build_candidate_snapshot, checkout_root, read_ci_token, CheckoutAudit,
+};
 use super::{settle, ConnectStop};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,15 +53,8 @@ publish fact first with `sitecmd deploy --deployment-id <ID> --commit <SHA>`, th
 submission: once that deployment is the site's head, its code evidence submits as unattested \
 presence instead of silently losing the ordering it was about to claim.";
 
-fn read_secret(variable: &str, purpose: &str) -> Result<Zeroizing<String>, String> {
-    let value = Zeroizing::new(
-        std::env::var(variable).map_err(|_| format!("set {variable} to {purpose}"))?,
-    );
-    if value.trim().is_empty() {
-        return Err(format!("{variable} is empty"));
-    }
-    Ok(value)
-}
+const SITE_WORKFLOW: &str = "Use SITECMD_CI_TOKEN from SiteCMD's workflow on the default branch.";
+const OTHER_PIPELINE: &str = "For another pipeline, open the site's Tokens settings page and choose Create CI Token. That token sends evidence without OIDC and can't govern deploy ordering.";
 
 /// Audit and submit this checkout's findings for a deployment.
 /// Dry runs omit credential-derived publish ordering and print only local data.
@@ -106,10 +101,7 @@ async fn submit(
     let token = if args.dry_run {
         None
     } else {
-        Some(read_secret(
-            &args.token_env,
-            "the CI token minted for this site",
-        )?)
+        Some(read_ci_token(&args.token_env)?)
     };
     let connection = args.connection_export.open()?;
     let root = checkout_root(args.project_path.as_deref())?;
@@ -126,7 +118,8 @@ async fn submit(
         // Compile the engine before opening the submission's request sequence.
         sitecmd_engine_host::load().map_err(|error| error.to_string())?;
         let head = read_submission_head(client, &connection.site_id, &args.token_env).await?;
-        oidc_request(client, &head)?;
+        let attested = oidc_request(client, &head)?.is_some();
+        apply_submission_publish_ordering(&head, attested, &mut args.deployment.clone())?;
     }
 
     let audit_summary = audit(&root)?;
@@ -288,7 +281,7 @@ async fn deploy(
             .site_id
             .clone(),
     };
-    let token = read_secret(&args.token_env, "the CI token minted for this site")?;
+    let token = read_ci_token(&args.token_env)?;
 
     let client = connect(token.trim())?;
     apply_current_publish_ordering(&client, &site_id, &mut args.deployment, &args.token_env)
@@ -463,8 +456,13 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
     // The refusals whose next step names a variable or the service's own id
     // are answered before the table of fixed sentences.
     if error.code == "unauthorized" {
+        let token_label = if token_env == "SITECMD_CI_TOKEN" {
+            "SITECMD_CI_TOKEN"
+        } else {
+            "the variable named by --token-env"
+        };
         return Some(format!(
-            "The CI token in {token_env} is unknown or revoked. Mint a fresh one for this site in the SiteCMD dashboard and replace the secret."
+            "The CI token in {token_label} is unknown or revoked. {SITE_WORKFLOW} SiteCMD writes a new workflow token to the repository's Actions secrets after revocation. {OTHER_PIPELINE}"
         ));
     }
     // The two refusals that say when to come back name the wait the service's
@@ -499,41 +497,34 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
             "This token is bound to one site, and it is not the site this command named. Check that the CI token and the connection came from the same site."
         }
         "bootstrap_required" => {
-            "Connect this site in the SiteCMD dashboard and let it sync once. CI evidence informs a baseline; it cannot create one."
+            "From the repository checkout, run `sitecmd connect <url>` with the site's URL to send its first code baseline."
         }
         "deployment_conflict" => {
             "A deployment identity or causal publish position already carries different facts. Keep one id per deploy and do not reuse a publish sequence or predecessor edge for two deployments."
         }
         "deployment_authority_mismatch" => {
             "This CI token's workflow doesn't govern this site's deploy ordering. \
-             Ordering follows the SiteCMD workflow selected when the repository was connected."
+             Ordering follows the SiteCMD workflow selected for this site."
         }
         "provenance_rejected" => {
-            match error
+            let cause = match error
                 .details
                 .as_ref()
                 .and_then(|details| details.get("reason"))
                 .and_then(serde_json::Value::as_str)
             {
                 Some("repository_mismatch" | "repository_id_mismatch") => {
-                    "This job does not match the trusted repository. If the repository was transferred or renamed, mint a new CI token in the SiteCMD dashboard and replace the secret."
+                    "This job doesn't match the trusted repository."
                 }
-                Some("workflow_mismatch") => {
-                    "This job does not match the trusted workflow. Run the submission from the workflow chosen when this CI token was created, or mint a new token for this workflow."
-                }
-                Some("ref_mismatch") => {
-                    "This job does not match the trusted ref. Run it from the pinned branch or tag, or mint a new CI token with the intended ref."
-                }
+                Some("workflow_mismatch") => "This job doesn't match the trusted workflow.",
+                Some("ref_mismatch") => "This job doesn't match the trusted ref.",
                 Some("sha_mismatch") => {
-                    "The submitted --commit is not the commit GitHub attested. Pass the checked-out GITHUB_SHA."
+                    return Some("The submitted --commit doesn't match the commit GitHub attested. Pass the checked-out GITHUB_SHA.".into());
                 }
-                Some("token_pins_no_workflow") => {
-                    "This CI token has no trusted workflow. Mint a new token in the SiteCMD dashboard with Repository and Trusted workflow filled in."
-                }
-                _ => {
-                    "Check that this job's repository, workflow, ref, and commit match the pins chosen in the SiteCMD dashboard. If the repository was transferred or renamed, mint a new CI token and replace the secret."
-                }
-            }
+                Some("token_pins_no_workflow") => "This CI token has no trusted workflow.",
+                _ => "This job couldn't be verified for this workflow.",
+            };
+            return Some(format!("{cause} {SITE_WORKFLOW} {OTHER_PIPELINE}"));
         }
         "idempotency_conflict" => {
             "This submission's key was already used for a different request. Nothing was applied. Re-run the step; the key is derived from the payload, so a genuine retry cannot land here."
@@ -547,7 +538,7 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
             "The connection export in this pipeline was made under a different project fingerprint key. From the repository checkout, run `sitecmd connect <url>` with the site's URL. To replace the keys for an existing connection, run `sitecmd connect <url> --rotate`. After approval, SiteCMD writes SITECMD_CONNECTION to the repository's GitHub Actions secrets."
         }
         "malformed_request" => {
-            "The service could not read this payload. That usually means the CLI is older than the service's schema; install the current release."
+            "The service couldn't read this payload. Check the command's inputs before retrying."
         }
         "transport_failed" | "response_failed" | "unsafe_endpoint" => {
             "The service was not reached, so nothing was applied. Re-run this step."

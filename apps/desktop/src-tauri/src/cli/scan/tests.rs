@@ -278,3 +278,13 @@ fn scan_diff_baseline_refuses_oversized_regular_files() {
     let error = load_diff_baseline(dir.path(), &url).unwrap_err();
     assert!(error.contains("too large"), "{error}");
 }
+
+#[test]
+fn local_titles_and_stack_summaries_cannot_write_terminal_controls() {
+    let text = "before\u{1b}after";
+    assert_eq!(
+        issue_line(&Severity::High, "fixture", text),
+        "  HIGH fixture - beforeafter"
+    );
+    assert_eq!(stack_line(text), "Stack: beforeafter");
+}

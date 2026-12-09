@@ -6,11 +6,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
+use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
 use sitecmd_protocol::coverage::ScanCoverageManifest;
 use sitecmd_protocol::sync::{wire::CommitSha, CodeSnapshot, ProjectFingerprintKey, WireCoverage};
 use zeroize::Zeroizing;
 
-use crate::connected_export::{ExportSource, ImportedSiteConnection};
+use crate::connected_export::{validate_env_name, ExportSource, ImportedSiteConnection};
 use crate::connected_service::ConnectedServiceClient;
 use crate::connected_snapshot::{build_code_snapshot, ObservedOccurrence};
 use crate::constants::CONNECT_REFUSED_FILE_DISPLAY_LIMIT;
@@ -64,8 +65,13 @@ impl CheckoutAudit {
         }
         let notes = &self.coverage_notes;
         let message = if notes.file_count > 0 {
+            let (noun, pronoun) = if notes.file_count == 1 {
+                ("file", "it")
+            } else {
+                ("files", "them")
+            };
             format!(
-                "Code Scan skipped {} files ({}), so SiteCMD can't confirm fixes in them. Run sitecmd audit --format json to list them.",
+                "Code Scan skipped {} {noun} ({}), so SiteCMD can't confirm fixes in {pronoun}. Run sitecmd audit --format json to list {pronoun}.",
                 notes.file_count, notes.file_reasons
             )
         } else if notes.rule_note.is_some() {
@@ -130,15 +136,7 @@ async fn gate(
     stderr: &mut impl Write,
 ) -> Result<Graded, ConnectStop> {
     let connection = args.connection_export.open()?;
-    let token = Zeroizing::new(std::env::var(&args.token_env).map_err(|_| {
-        format!(
-            "set {} to the CI token minted for this site",
-            args.token_env
-        )
-    })?);
-    if token.trim().is_empty() {
-        return Err(format!("{} is empty", args.token_env).into());
-    }
+    let token = read_ci_token(&args.token_env)?;
     let root = checkout_root(args.project_path.as_deref())?;
     let audit = audit_checkout(&root)?;
     let snapshot = build_candidate_snapshot(&connection, &audit, None)?;
@@ -172,6 +170,23 @@ async fn gate(
     })
 }
 
+pub(super) fn read_ci_token(variable: &str) -> Result<Zeroizing<String>, String> {
+    validate_env_name(variable, "--token-env")?;
+    let label = if variable == "SITECMD_CI_TOKEN" {
+        "SITECMD_CI_TOKEN"
+    } else {
+        "the variable named by --token-env"
+    };
+    let value = Zeroizing::new(
+        std::env::var(variable)
+            .map_err(|_| format!("Set {label} to the CI token for this site."))?,
+    );
+    if value.trim().is_empty() {
+        return Err(format!("The CI token in {label} is empty."));
+    }
+    Ok(value)
+}
+
 pub(super) fn checkout_root(project_path: Option<&Path>) -> Result<PathBuf, String> {
     let path = match project_path {
         Some(path) => path.to_path_buf(),
@@ -202,7 +217,7 @@ pub(super) struct CheckoutAudit {
     provenance: CodeCheckoutProvenance,
     coverage: ScanCoverageManifest,
     pub(super) coverage_notes: CoverageNotes,
-    pub(super) refused_paths: Vec<String>,
+    pub(super) refused_files: Vec<CodeScanCoverageEntry>,
     pub(super) suppressions: CheckoutSuppressions,
 }
 
@@ -231,12 +246,11 @@ pub(super) fn audit_checkout(root: &Path) -> Result<CheckoutAudit, String> {
         provenance,
         coverage: code_coverage(engine.info(), &audit.report),
         coverage_notes: coverage_notes(&audit.report),
-        refused_paths: audit
+        refused_files: audit
             .report
             .coverage
             .into_iter()
             .take(CONNECT_REFUSED_FILE_DISPLAY_LIMIT)
-            .map(|entry| entry.relative_path)
             .collect(),
         suppressions,
     })

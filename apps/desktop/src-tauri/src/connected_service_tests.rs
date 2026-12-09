@@ -315,17 +315,26 @@ fn ci_deployment_head_reads_only_the_ordering_cursor_contract() {
 }
 
 #[test]
-fn an_older_deployment_head_defaults_to_the_safe_legacy_oidc_behavior() {
-    let head: CiDeploymentHead = serde_json::from_value(serde_json::json!({
+fn missing_submission_attestation_is_a_malformed_head() {
+    let head = serde_json::from_value::<CiDeploymentHead>(serde_json::json!({
         "current_deployment_id": null,
         "ordering_authority": null
-    }))
-    .expect("legacy deployment head");
+    }));
+    assert!(head.is_err(), "{head:?}");
+}
 
+#[test]
+fn refusal_fields_cannot_inject_actions_commands_or_terminal_controls() {
+    let refusal = parse_response::<Value>(
+        StatusCode::BAD_REQUEST,
+        br#"{"code":"malformed_request","detail":"Refused.\n::error::injected\u001b","request_id":"req_a\r\n::warning::injected\u001b"}"#,
+    ).unwrap_err();
+    assert_eq!(refusal.message, "Refused.: :error: :injected");
     assert_eq!(
-        head.submission_attestation,
-        CiSubmissionAttestation::GithubOidc
+        refusal.request_id.as_deref(),
+        Some("req_a: :warning: :injected")
     );
+    assert_eq!(refusal.to_string().lines().count(), 1);
 }
 
 #[test]
@@ -371,4 +380,88 @@ fn login_endpoint_spellings_share_canonical_https_identity() {
             None => assert!(result.is_err()),
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn reset_during_gate_post_reports_transport_failed_instead_of_sigpipe() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+    use tokio::net::TcpListener;
+
+    const CHILD: &str = "SITECMD_TEST_GATE_POST_RESET";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "connected_service::tests::reset_during_gate_post_reports_transport_failed_instead_of_sigpipe",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout)
+        );
+        return;
+    }
+
+    crate::cli::exit_on_broken_standard_stream();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = ConnectedServiceClient::for_test_endpoint(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "test-token",
+    )
+    .unwrap();
+    let server = tokio::spawn(async move {
+        for _ in 0..CONNECTED_RETRY_MAX_ATTEMPTS {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            assert!(line.starts_with("POST "));
+            while line != "\r\n" {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+            }
+            reader.read_exact(&mut [0; 4096]).await.unwrap();
+            reader.into_inner().set_zero_linger().unwrap();
+        }
+    });
+
+    let mut snapshot: sitecmd_protocol::sync::CodeSnapshot =
+        serde_json::from_value(serde_json::json!({
+            "observed_at": 1,
+            "based_on_event_sequence": 0,
+            "versions": {"fingerprint_schema": 1, "fingerprint_key_version": 1, "canonicalizer": 1},
+            "manifest_digest": "a".repeat(16),
+            "key_commitment": "b".repeat(64),
+            "code_basis": {"kind": "exact_checkout"},
+            "coverage": {"kind": "project", "complete": true},
+        }))
+        .unwrap();
+    snapshot.coverage.checks = vec!["security.csp".parse().unwrap(); 512 * 1024];
+    let request = GateRequest {
+        schema_version: sitecmd_protocol::sync::SCHEMA_VERSION,
+        site_id: "site-test".parse().unwrap(),
+        policy: GatePolicy {
+            severity_threshold: "high".parse().unwrap(),
+            strict_detector_changes: false,
+        },
+        snapshot,
+    };
+    let error = client
+        .gate("site-test", &request, |_| Box::pin(async {}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "transport_failed");
+    tokio::time::timeout(crate::constants::LOOPBACK_ACCEPT_TIMEOUT, server)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Force the signal even when the HTTP writer observes ECONNRESET before EPIPE.
+    // SAFETY: SIGPIPE is a valid signal and this test runs in a subprocess.
+    assert_eq!(unsafe { libc::raise(libc::SIGPIPE) }, 0);
 }

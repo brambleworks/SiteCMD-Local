@@ -123,7 +123,7 @@ describe("maintained CLI documentation", () => {
   });
 
   // Bug: Omitting a route or mislabeling its payload makes the network boundary incomplete.
-  it("documents every request destination and the data GitHub receives", () => {
+  it("documents GitHub installation token revocation and every request destination", () => {
     const boundary = prose(ENGINE_BOUNDARY).split("## 3. Trace the requests")[1].split("## 4. ")[0];
     for (const destination of [
       "Connect's API",
@@ -132,14 +132,14 @@ describe("maintained CLI documentation", () => {
       "your own GitHub repository",
       "`sitecmd connect`",
       "`api.github.com`",
-      "It seals the value for the API request",
-      "`SITECMD_CONNECTION`",
+      "sealed `SITECMD_CONNECTION`",
+      "`DELETE /installation/token`",
       "`actions.githubusercontent.com`",
       "`*.actions.githubusercontent.com`",
       "`prepare-job`",
       "OIDC token",
       "request token and audience",
-      "Neither GitHub request carries source code.",
+      "The connection setup and OIDC requests carry no source code.",
     ]) {
       expect.soft(boundary).toContain(destination);
     }

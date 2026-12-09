@@ -6,10 +6,11 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 
 ## Code map
 
-- `mod.rs`: project .sitecmd/config.json reads and writes, Unix `SIGPIPE` setup for the binary,
+- `mod.rs`: project .sitecmd/config.json reads and writes, quiet exit on a broken Unix standard stream,
   and `ConnectStop`, which turns a Connect refusal into a command result.
 - `scan.rs`, `lane.rs`, `local_redirects.rs`: `sitecmd scan`. `lane.rs` picks the local or hosted
-  lane and confines local fetches to loopback.
+  lane and confines local fetches to loopback. Local text output strips control characters from
+  issue titles and stack summaries.
 - `hosted/`: the account, request, polling, and report flow for public sites on the hosted scanner.
 - `audit.rs`, `audit_suppressions.rs`, `audit_interrupt.rs`: `sitecmd audit`, its report formats,
   baselines, the suppressions in the project's .sitecmd/config.json, and SIGINT handling.
@@ -20,10 +21,12 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `autofix/exit_check.rs` checks the text sent to GitHub against the file answers.
 - `login.rs`, `login/`, `credential_store.rs`, `credential_store/`: `sitecmd login` and `logout`,
   and per-origin token storage in the keyring or a private file.
-- `connect.rs`, `connect_repo.rs`, `connect_seal.rs`: `sitecmd connect`, which writes
-  `SITECMD_CONNECTION` to GitHub Actions secrets after dashboard approval.
+- `connect.rs`, `connect_repo.rs`, `connect_seal.rs`: `sitecmd connect`, which warns about
+  incomplete coverage before requesting approval and writes `SITECMD_CONNECTION` to GitHub
+  Actions secrets after dashboard approval.
 - `connected.rs`: checkout audits and `sitecmd gate`. `connected_submit.rs` runs
-  `sitecmd connected --submit`, its `--dry-run` preview, and `sitecmd deploy`.
+  `sitecmd connected --submit`, its `--dry-run` preview, and `sitecmd deploy`. A governing
+  submission without an OIDC witness stops at the first deployment head read, before the audit.
 - `init.rs`, `fix.rs`, `watch.rs`, `check.rs`: `sitecmd init`, `fix`, `watch`, and `check`.
 - `export.rs` and `export/`: the artifacts a full local scan writes to the project's .sitecmd
   folder, including last-scan.json, issues.md, issues.json, and rules.md.
@@ -70,7 +73,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   CI commands read `SITECMD_CONNECTION` by default or use `--connection-env` or
   `--connection-export`.
   Submit and deploy reject a selected publish authority with neither a current deployment
-  nor a publish watermark. An authority mismatch points to the workflow selected at connection.
+  nor a publish watermark. An authority mismatch points to the workflow selected for this site.
   The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard and the token is stored for that origin.
@@ -78,15 +81,15 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - **Logout.** Revoke the tokens from every readable store and remove each matching local copy
   under the credential lock when a storage directory is configured. Report signed-out copies,
   concurrent replacements, and stores that still need attention.
-- **Connection setup.** `connect` reports a nonzero withheld-route count from the baseline receipt
-  to stderr before provisioning the connection secret. Secrets token requests, GitHub public key
-  reads, and secret writes retry transient failures. The old key stays active until the
+- **Connection setup.** `connect` builds a candidate before requesting a code. On incomplete
+  coverage, it warns on stderr with reasons and up to 20 skipped file paths, then requests the
+  code for either initial setup or `--rotate`. It reports a nonzero withheld-route count from the
+  baseline receipt to stderr before provisioning the connection secret. Secrets token requests,
+  GitHub public key reads, and secret writes retry transient failures. The old key stays active until the
   provisioning report commits. The failed-write and unconfirmed-report messages explain the CI
   impact and ask users to retry once the staged attempt expires. GitHub refusals keep their
   recovery messages. A pending CI token write leaves setup successful and prints that SiteCMD
   will write `SITECMD_CI_TOKEN` automatically.
-  If Connect refuses a baseline for incomplete coverage, `connect` reports the refusal reasons
-  and up to 20 refused file paths to stderr.
 
 ## Invariants
 
@@ -145,7 +148,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - `SITECMD_TOKEN` never applies to an origin read from repository configuration:
   `credential_store/tests.rs`.
 - Connection exports carry the site metadata and fingerprint key without an installation token.
-  See `connection_secret_round_trips_in_one_value` in `../connected_export.rs`.
+  See `connection_secret_round_trips_without_an_unused_environment_scope` in `../connected_export.rs`.
 - Messages that tell the reader to run `sitecmd <name>` name a real subcommand:
   `/tools/scripts/lib/guardrail-cli-surface-rules.mjs`.
 
