@@ -13,6 +13,7 @@ access, and the Web Scan vocabulary.
   holds the source-free projections for output that leaves the terminal; `audit/report_format.rs`
   and `audit/report_views.rs` render the formats.
 - `project_listing.rs` and `project_listing/`: the bounded inventory of a project tree.
+  Directory-read errors describe the operation and OS error without the path.
 - `scan_scope.rs`: ignore and scope decisions for the walker.
 - `safe_fs.rs`, `filesystem.rs`: scoped file access and bounded reads.
 - `atomic_write.rs`: atomic replacement for scan artifacts and autofix.

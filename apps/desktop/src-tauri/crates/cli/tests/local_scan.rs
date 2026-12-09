@@ -15,6 +15,37 @@ use local_page::{with_local_page, with_local_pages, write_hosted_artifact};
 use serde_json::Value;
 use sitecmd_runtime::cli::lane::LOCAL_CHECKS_NOTICE as PENDING;
 
+#[test]
+fn watch_does_not_announce_a_secret_shaped_invalid_url() {
+    let directory = tempfile::tempdir().unwrap();
+    let result = cli(directory.path())
+        .args(["watch", "--url", "{fingerprint_key:synthetic-key-fixture}"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(result.stdout.is_empty());
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(!stderr.contains("Watching"));
+    assert!(!stderr.contains("fingerprint_key") && !stderr.contains("synthetic-key-fixture"));
+}
+
+#[test]
+fn autofix_does_not_echo_a_secret_shaped_non_directory_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("synthetic-key-fixture");
+    std::fs::write(&path, "").unwrap();
+    let result = cli(directory.path())
+        .args(["autofix", "apply", "--path"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(result.stdout.is_empty());
+    assert!(!String::from_utf8(result.stderr)
+        .unwrap()
+        .contains("synthetic-key-fixture"));
+}
+
 fn scan_page(args: &[&str], respond: impl FnOnce(&mut TcpStream) + Send + 'static) -> Output {
     with_local_page(respond, |url, directory| {
         cli(directory)

@@ -29,8 +29,8 @@ pub(super) const MAX_PROJECT_DEPTH: usize = 48;
 pub enum ListingError {
     #[error("Could not resolve project root {path}: {source}")]
     Root { path: PathBuf, source: io::Error },
-    #[error("Could not read {path}: {source}")]
-    Directory { path: PathBuf, source: io::Error },
+    #[error("Could not read a project directory: {0}")]
+    Directory(#[source] io::Error),
     #[error("Directory entry error: {0}")]
     Entry(io::Error),
     #[error("Code Scan stopped because the project folder is nested deeper than {0} directories. Choose a smaller project root or exclude generated folders.")]
@@ -241,10 +241,7 @@ pub(super) fn list_project_with_limits(
         source,
     };
     let canonical_root = fs::canonicalize(root).map_err(root_error)?;
-    let dir = open_project_dir(&canonical_root).map_err(|source| ListingError::Directory {
-        path: root.to_owned(),
-        source,
-    })?;
+    let dir = open_project_dir(&canonical_root).map_err(ListingError::Directory)?;
     let scope = GitignoreChain::for_root(&dir);
     let mut walker = Walker {
         root: &canonical_root,
@@ -407,10 +404,7 @@ impl Walker<'_> {
         if depth > self.max_depth {
             return Err(ListingError::Depth(self.max_depth));
         }
-        let entries = dir.entries().map_err(|source| ListingError::Directory {
-            path: self.root.join(relative),
-            source,
-        })?;
+        let entries = dir.entries().map_err(ListingError::Directory)?;
         for entry in entries {
             let entry = entry.map_err(ListingError::Entry)?;
             if self.visited_entries >= self.max_files {
@@ -447,12 +441,7 @@ impl Walker<'_> {
                 let child = match child {
                     Ok(child) => child,
                     Err(_) if !dir.symlink_metadata(&name).is_ok_and(|m| m.is_dir()) => continue,
-                    Err(source) => {
-                        return Err(ListingError::Directory {
-                            path: self.root.join(&relative),
-                            source,
-                        })
-                    }
+                    Err(source) => return Err(ListingError::Directory(source)),
                 };
                 let child_scope = scope.enter(&relative, &child);
                 self.visit(&child, &relative, &child_scope, depth + 1)?;

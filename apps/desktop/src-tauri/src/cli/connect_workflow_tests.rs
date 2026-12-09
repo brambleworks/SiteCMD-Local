@@ -77,11 +77,21 @@ async fn connect_workflow_fallback_preserves_connection_and_rotation_messages() 
         ("setup_pr_closed", true),
     ] {
         let mut replies = success(if rotate { 2 } else { 1 });
+        if !rotate {
+            replies[2] = Reply::json(
+                200,
+                json!({"status":"applied", "key_version":1, "withheld_routes":0}),
+            );
+        }
         replies[7] = Reply::json(200, json!({"provisioned":false, "workflow_state":state}));
         let mut harness = Harness::new(replies).await;
-        harness.args.rotate = rotate;
-        let (result, _) = harness.run().await;
+        harness.args.rotate = !rotate;
+        let (result, stderr) = harness.run().await;
         let output = result.unwrap();
+        assert_eq!(
+            stderr.contains("Sent this checkout's findings under the new key."),
+            rotate
+        );
         assert_eq!(
             output.lines().last().unwrap(),
             if rotate {

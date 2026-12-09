@@ -29,7 +29,7 @@ fn connect_coverage_escapes_control_characters_in_paths_and_rule_samples() {
     audit.refused_files = report.coverage;
 
     let mut output = Vec::new();
-    warn_incomplete_coverage(&mut output, &audit, false).unwrap();
+    warn_incomplete_coverage(&mut output, &audit).unwrap();
     let output = String::from_utf8(output).unwrap();
     assert!(
         output
@@ -139,7 +139,7 @@ async fn connect_writes_one_repository_secret() {
         ]
     );
     assert!(stderr.starts_with("Auditing this checkout.\n"));
-    assert!(stderr.contains("To connect example-org/example-site to example.com, open https://app.sitecmd.com/device and enter this code:\nBCDF-GHJK\nThe code works for 15 minutes. Waiting for you to approve it."));
+    assert!(stderr.contains("To approve this connection between example-org/example-site and example.com, open https://app.sitecmd.com/device and enter this code:\nBCDF-GHJK\nThe code works for 15 minutes. Waiting for you to approve it."));
     assert!(stderr.contains("Sent this checkout's findings as example.com's first code baseline."));
     assert!(!stderr.contains("left out"));
     assert_eq!(output, "Wrote SITECMD_CONNECTION to example-org/example-site's Actions secrets.\nexample-org/example-site is connected. SiteCMD's workflow runs once you merge its setup pull request.");
@@ -254,7 +254,9 @@ async fn connect_admin_refusal_can_be_retried_without_rotate() {
     let (result, stderr) = retry.run().await;
     let output = result.unwrap();
     assert!(output.contains("Wrote SITECMD_CONNECTION"));
-    assert!(output.ends_with("example-org/example-site is connected. SiteCMD's workflow runs once you merge its setup pull request."));
+    assert!(output.ends_with(
+        "Replaced example.com's connection keys. The old SITECMD_CONNECTION value no longer works."
+    ));
     assert!(stderr.contains("Sent this checkout's findings under the new key."));
     let export = retry.opened_secret("SITECMD_CONNECTION");
     let connection =
@@ -303,12 +305,11 @@ async fn transient_secret_provisioning_failures_retry_each_step() {
 }
 
 #[tokio::test]
-async fn rotation_write_refusal_keeps_the_github_permissions_cause() {
+async fn an_unflagged_approved_rotation_keeps_the_github_permissions_cause() {
     let mut replies = success(2);
     replies[5] = Reply::json(403, json!({}));
     replies[6] = Reply::json(204, json!(null));
-    let mut harness = Harness::new(replies).await;
-    harness.args.rotate = true;
+    let harness = Harness::new(replies).await;
     let (result, _) = harness.run().await;
     let error = result.unwrap_err();
     assert_eq!(
@@ -326,11 +327,10 @@ async fn rotation_write_refusal_keeps_the_github_permissions_cause() {
 }
 
 #[tokio::test]
-async fn an_unconfirmed_rotation_report_explains_ci_failure_and_when_to_retry() {
+async fn an_unflagged_approved_rotation_reports_an_unconfirmed_key() {
     let mut replies = success(2);
     replies[7] = Reply::json(401, json!({"code":"unauthorized"}));
-    let mut harness = Harness::new(replies).await;
-    harness.args.rotate = true;
+    let harness = Harness::new(replies).await;
     let error = harness.run().await.0.unwrap_err();
     assert_eq!(
         error,
@@ -344,6 +344,21 @@ async fn an_unconfirmed_rotation_report_explains_ci_failure_and_when_to_retry() 
     assert_eq!(
         harness.routes()[5],
         "PUT /repos/example-org/example-site/actions/secrets/SITECMD_CONNECTION"
+    );
+    assert_eq!(harness.routes()[7], "POST /v1/connect/secrets-provisioned");
+}
+
+#[tokio::test]
+async fn a_flagged_but_unrotated_approval_reports_a_first_connection_failure() {
+    let mut replies = success(1);
+    replies[7] = Reply::json(401, json!({"code":"unauthorized"}));
+    let mut harness = Harness::new(replies).await;
+    harness.args.rotate = true;
+
+    let error = harness.run().await.0.unwrap_err();
+    assert_eq!(
+        error,
+        "SiteCMD couldn't finish connecting example-org/example-site. Run the same command again."
     );
     assert_eq!(harness.routes()[7], "POST /v1/connect/secrets-provisioned");
 }
@@ -424,7 +439,7 @@ async fn connect_rotate_names_the_replaced_connection_secret() {
     let mut harness = Harness::new(success(2)).await;
     harness.args.rotate = true;
     let (result, stderr) = harness.run().await;
-    assert!(stderr.contains("To replace example.com's connection keys, open https://app.sitecmd.com/device and enter this code:"));
+    assert!(stderr.contains("To approve this connection between example-org/example-site and example.com, open https://app.sitecmd.com/device and enter this code:"));
     assert!(result.unwrap().ends_with(
         "Replaced example.com's connection keys. The old SITECMD_CONNECTION value no longer works."
     ));
@@ -552,7 +567,8 @@ mod standin_coverage {
 
     #[tokio::test]
     async fn incomplete_first_connect_warns_and_requests_a_code() {
-        let harness = Harness::new(success(1)).await;
+        let mut harness = Harness::new(success(1)).await;
+        harness.args.rotate = true;
         let root = harness.args.path.as_ref().unwrap();
         std::fs::create_dir(root.join("assets")).unwrap();
         let paths: Vec<_> = (0..23)
@@ -569,8 +585,8 @@ mod standin_coverage {
             "first connect stopped before requesting a code: {result:?}"
         );
         assert!(result.is_ok(), "{result:?}");
-        assert_incomplete_baseline(&harness, false, paths.iter().map(String::as_str));
-        let (warning, _) = stderr.split_once("To connect ").unwrap();
+        assert_incomplete_baseline(&harness, true, paths.iter().map(String::as_str));
+        let (warning, approval) = stderr.split_once("To approve ").unwrap();
         assert!(warning.contains(
             "Warning: Code Scan couldn't cover the whole project. Connection setup will continue."
         ));
@@ -585,14 +601,17 @@ mod standin_coverage {
             .any(|expected| *path == format!("{expected}: file is not text"))));
         assert_eq!(
             hint,
-            "Run sitecmd audit --format json to list every skipped file.\nTo scan a skipped file, address the reason listed for it, then run sitecmd audit from the checkout.\nPut files that should be outside the audit in a directory listed in .gitignore.\nNothing in files Code Scan couldn't read counts as fixed or clean.\n"
+            "Run sitecmd audit --format json to list every skipped file.\nTo scan a skipped file, address the reason listed for it, then run sitecmd audit from the checkout.\nPut files that should be outside the audit in a directory listed in .gitignore.\n"
         );
+        assert!(
+            approval.contains("Nothing in files Code Scan couldn't read counts as fixed or clean.")
+        );
+        assert!(!approval.contains("After the new key takes effect"));
     }
 
     #[tokio::test]
     async fn incomplete_rotation_warns_and_requests_a_code() {
-        let mut harness = Harness::new(success(2)).await;
-        harness.args.rotate = true;
+        let harness = Harness::new(success(2)).await;
         let root = harness.args.path.as_ref().unwrap();
         let oversized = "excluded/private-oversized.txt";
         let non_text = "excluded/private-nontext.txt";
@@ -610,8 +629,8 @@ mod standin_coverage {
             "rotation stopped before requesting a code: {result:?}"
         );
         assert!(result.is_ok(), "{result:?}");
-        assert_incomplete_baseline(&harness, true, [oversized, non_text]);
-        let (warning, _) = stderr.split_once("To replace ").unwrap();
+        assert_incomplete_baseline(&harness, false, [oversized, non_text]);
+        let (warning, approval) = stderr.split_once("To approve ").unwrap();
         for line in [
             "Warning: Code Scan couldn't cover the whole project. Connection setup will continue.",
             "  excluded/private-oversized.txt: file exceeds the size limit",
@@ -619,10 +638,11 @@ mod standin_coverage {
             "Run sitecmd audit --format json to list every skipped file.",
             "To scan a skipped file, address the reason listed for it, then run sitecmd audit from the checkout.",
             "Put files that should be outside the audit in a directory listed in .gitignore.",
-            "After the new key takes effect, issues found only in files this scan couldn't read stop showing as open issues until a later connected scan finds them again.",
         ] {
             assert!(warning.lines().any(|actual| actual == line), "{warning}");
         }
+        assert!(approval.contains("After the new key takes effect, issues found only in files this scan couldn't read stop showing as open issues until a later connected scan finds them again."));
+        assert!(!approval.contains("counts as fixed or clean"));
 
         std::fs::write(root.join(".gitignore"), "excluded/\n").unwrap();
         let audit = audit_checkout(root).unwrap();

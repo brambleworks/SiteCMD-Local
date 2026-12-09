@@ -89,6 +89,13 @@ pub(super) fn authorization() -> DeviceAuthorization {
     serde_json::from_value(fixture("issued")["body"].clone()).unwrap()
 }
 
+#[test]
+fn approved_connect_requires_rotation() {
+    let mut answer = fixture("connect")["body"].clone();
+    answer.as_object_mut().unwrap().remove("rotation");
+    assert!(serde_json::from_value::<PollAnswer>(answer).is_err());
+}
+
 #[tokio::test]
 async fn approval_wait_survives_a_failed_poll() {
     let mut failure = fixture("pending");

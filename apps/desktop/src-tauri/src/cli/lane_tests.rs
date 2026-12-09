@@ -9,6 +9,21 @@ use crate::cli::lane_test_support::{
     accept_request, assert_local_fetch_deadline, assert_local_scan_needs_no_sign_in, reply,
 };
 
+#[tokio::test]
+async fn dns_diagnostic_omits_a_secret_shaped_hostname() {
+    let value = "synthetic-key-fixture.example";
+    crate::dns_resolver::TEST_LOOKUP.with_borrow_mut(|lookup| {
+        *lookup = Some(Box::new(|host, _| {
+            Err(std::io::Error::other(format!("no answer for {host}")))
+        }));
+    });
+    let result = Target::resolve(&format!("https://{value}/"), None).await;
+    crate::dns_resolver::TEST_LOOKUP.with_borrow_mut(|lookup| *lookup = None);
+    let error = result.err().expect("lookup should fail").to_string();
+    assert!(error.contains("Could not resolve"));
+    assert!(!error.contains("synthetic-key-fixture"));
+}
+
 #[test]
 fn choose_lane_accepts_only_resolved_loopback_hosts() {
     // Bug: A loopback target skips the local evaluator, or a hosted address enters it.

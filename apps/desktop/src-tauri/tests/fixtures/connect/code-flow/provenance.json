@@ -1,5 +1,5 @@
 {
-  "connect_commit": "318680f25b8513fb8d156a8e10909d18cfceddb5",
+  "connect_commit": "c3b2b79e2cb2ab13bda1118d7004858e1339a493",
   "files": [
     {
       "file": "baseline-applied.json",
@@ -19,7 +19,7 @@
     },
     {
       "file": "connect.json",
-      "sha256": "5e85cb61b44ddb64cb0771f4237f6c5dbca4bf7886ea9fd7ec3f861ba61b6eae"
+      "sha256": "b363310b0f2e58eacb21ba523f3a8421157dbb7011d4cce5fcf71e5493a044d4"
     },
     {
       "file": "connection-spent.json",

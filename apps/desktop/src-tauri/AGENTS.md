@@ -23,7 +23,8 @@ editing that crate.
   Guide: `crates/protocol/AGENTS.md`.
 - `src/`: the runtime source, with guides in `src/cli/AGENTS.md` and `src/core/AGENTS.md`.
 - `tests/fixtures/`: shared fixtures, including Connect code-flow responses pinned by commit and
-  SHA-256 in `tests/fixtures/connect/code-flow/provenance.json`, fix-template checkouts, the shared
+  SHA-256 in `tests/fixtures/connect/code-flow/provenance.json` (including the approved `rotation`
+  decision), fix-template checkouts, the shared
   route storage corpus in `tests/fixtures/sync/route-cases.json`, and the wire identifier corpus
   in `tests/fixtures/parity/wire_identifiers.json`. Add each new live manifest digest to that
   file's valid manifest digests as the first example, where the engine's regenerate test writes it,

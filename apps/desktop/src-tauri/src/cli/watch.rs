@@ -22,12 +22,8 @@ pub struct WatchArgs {
 pub async fn run(args: WatchArgs) -> Result<(), String> {
     let url = resolve_url(&args)?;
 
-    eprintln!(
-        "Watching {} (interval: {}s, Ctrl+C to stop)",
-        url, args.interval
-    );
-
     let mut previous: Option<ScanResult> = None;
+    let mut announced = false;
     let mut local_notice_shown = false;
     let mut iteration: u32 = 0;
 
@@ -35,12 +31,19 @@ pub async fn run(args: WatchArgs) -> Result<(), String> {
         iteration += 1;
 
         let scan = match lane::Target::resolve(&url, None).await {
-            Ok(target) if target.lane() == Lane::Hosted => {
-                return hosted::watch::run(&target.url, Duration::from_secs(args.interval))
-                    .await
-                    .map_err(|error| error.command_message());
-            }
             Ok(target) => {
+                if !announced {
+                    eprintln!(
+                        "Watching for changes (interval: {}s, Ctrl+C to stop)",
+                        args.interval
+                    );
+                    announced = true;
+                }
+                if target.lane() == Lane::Hosted {
+                    return hosted::watch::run(&target.url, Duration::from_secs(args.interval))
+                        .await
+                        .map_err(|error| error.command_message());
+                }
                 let requested_url = target.url.clone();
                 target
                     .scan_local(ScanType::Health, lane::ScanPurpose::Watch, None)

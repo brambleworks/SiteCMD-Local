@@ -13,8 +13,8 @@ use super::connect_repo;
 use super::connect_seal::seal_for_github;
 use super::connected::{audit_checkout, build_candidate_snapshot, CheckoutAudit};
 use crate::connected_codes::{
-    printable, wait_for_approval, BaselineRequest, BaselineStatus, CodeRefusal, CodeRequest,
-    PollAnswer, ProvisionedReceipt, SecretsToken,
+    printable, wait_for_approval, BaselineRequest, CodeRefusal, CodeRequest, PollAnswer,
+    ProvisionedReceipt, SecretsToken,
 };
 use crate::connected_export::{encode_site_connection, ImportedSiteConnection, CONNECTION_SECRET};
 use crate::connected_service::{retry_transient, ConnectedServiceClient, ConnectedServiceError};
@@ -121,8 +121,10 @@ async fn connect_with(
     notice(stderr, "Auditing this checkout.")?;
     let audit = audit_checkout(&root)?;
     let mut snapshot = build_candidate_snapshot(&connection, &audit, Some(&head.parse()?))?;
-    if !snapshot.coverage.complete || !snapshot.coverage.exceptions.is_empty() {
-        warn_incomplete_coverage(stderr, &audit, args.rotate)?;
+    let incomplete_coverage =
+        !snapshot.coverage.complete || !snapshot.coverage.exceptions.is_empty();
+    if incomplete_coverage {
+        warn_incomplete_coverage(stderr, &audit)?;
     }
     let request = match (
         origin.as_str().try_into(),
@@ -141,22 +143,11 @@ async fn connect_with(
         .request_code(&request)
         .await
         .map_err(|_| "could not request a SiteCMD connection code")?;
-    let heading = if args.rotate {
-        format!(
-            "To replace {host}'s connection keys, open {} and enter this code:",
-            authorization.verification_uri
-        )
-    } else {
-        format!(
-            "To connect {repository} to {host}, open {} and enter this code:",
-            authorization.verification_uri
-        )
-    };
     notice(
         stderr,
         &format!(
-            "{heading}\n{}\nThe code works for 15 minutes. Waiting for you to approve it.",
-            authorization.user_code
+            "To approve this connection between {repository} and {host}, open {} and enter this code:\n{}\nThe code works for 15 minutes. Waiting for you to approve it.",
+            authorization.verification_uri, authorization.user_code
         ),
     )?;
     let answer = wait_for_approval(client, &authorization, |delay| {
@@ -164,12 +155,13 @@ async fn connect_with(
     })
     .await
     .map_err(|_| "could not wait for SiteCMD connection approval")?;
-    let (connection_token, approved_repository) = match answer {
+    let (connection_token, approved_repository, rotation) = match answer {
         PollAnswer::Connect {
             connection_token,
             site_id,
             site_url,
             key_version,
+            rotation,
             repository: approved,
         } => {
             connection.fingerprint_key_version = u16::try_from(key_version)
@@ -185,12 +177,20 @@ async fn connect_with(
                 return Err("SiteCMD returned an unexpected connection approval".into());
             }
             connection.site_id = site_id;
-            (connection_token, approved)
+            (connection_token, approved, rotation)
         }
         PollAnswer::AccessDenied => return Err(DENIED.into()),
         PollAnswer::ExpiredToken => return Err(EXPIRED.into()),
         _ => return Err("SiteCMD returned an unexpected connection approval".into()),
     };
+    if incomplete_coverage {
+        let outcome = if rotation {
+            "After the new key takes effect, issues found only in files this scan couldn't read stop showing as open issues until a later connected scan finds them again."
+        } else {
+            "Nothing in files Code Scan couldn't read counts as fixed or clean."
+        };
+        notice(stderr, outcome)?;
+    }
     let display_repository = printable(&approved_repository, 200);
     snapshot.versions.fingerprint_key_version = connection.fingerprint_key_version;
     let body = BaselineRequest {
@@ -207,7 +207,7 @@ async fn connect_with(
         Err(error) => return Err(baseline_refusal(&error, &display_repository)),
     };
     let before_save = |error: String| {
-        if args.rotate {
+        if rotation {
             format!("{ROTATION_FAILED} {error}")
         } else {
             error
@@ -218,11 +218,10 @@ async fn connect_with(
             "SiteCMD returned an unexpected baseline key version".into(),
         ));
     }
-    let baseline_notice = match receipt.status {
-        BaselineStatus::Bootstrapped => {
-            format!("Sent this checkout's findings as {host}'s first code baseline.")
-        }
-        BaselineStatus::Applied => "Sent this checkout's findings under the new key.".into(),
+    let baseline_notice = if rotation {
+        "Sent this checkout's findings under the new key.".into()
+    } else {
+        format!("Sent this checkout's findings as {host}'s first code baseline.")
     };
     notice(stderr, &baseline_notice).map_err(before_save)?;
     if receipt.withheld_routes > 0 {
@@ -254,7 +253,7 @@ async fn connect_with(
     let receipt = record_provisioned(client, &connection_token, revoked, sleep)
         .await
         .map_err(|error| {
-            if args.rotate {
+            if rotation {
                 let recovery = setup_recovery(&error, &display_repository)
                     .unwrap_or_else(|| ROTATION_UNCONFIRMED.into());
                 format!("Saved {CONNECTION_SECRET} to {display_repository}'s Actions secrets. {recovery}")
@@ -262,7 +261,7 @@ async fn connect_with(
                 setup_refusal(&error, &display_repository)
             }
         })?;
-    let final_line = if args.rotate {
+    let final_line = if rotation {
         format!(
             "Replaced {host}'s connection keys. The old {CONNECTION_SECRET} value no longer works."
         )
@@ -287,11 +286,7 @@ fn notice(output: &mut impl Write, line: &str) -> Result<(), String> {
         .map_err(|_| "could not display SiteCMD connection progress".into())
 }
 
-fn warn_incomplete_coverage(
-    stderr: &mut impl Write,
-    audit: &CheckoutAudit,
-    rotate: bool,
-) -> Result<(), String> {
+fn warn_incomplete_coverage(stderr: &mut impl Write, audit: &CheckoutAudit) -> Result<(), String> {
     notice(
         stderr,
         "Warning: Code Scan couldn't cover the whole project. Connection setup will continue.",
@@ -325,12 +320,7 @@ fn warn_incomplete_coverage(
     if let Some(note) = &audit.coverage_notes.rule_note {
         notice(stderr, note)?;
     }
-    let outcome = if rotate {
-        "After the new key takes effect, issues found only in files this scan couldn't read stop showing as open issues until a later connected scan finds them again."
-    } else {
-        "Nothing in files Code Scan couldn't read counts as fixed or clean."
-    };
-    notice(stderr, outcome)
+    Ok(())
 }
 
 fn baseline_refusal(error: &ConnectedServiceError, repository: &str) -> String {

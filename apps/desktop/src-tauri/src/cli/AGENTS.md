@@ -87,8 +87,9 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   concurrent replacements, and stores that still need attention.
 - **Connection setup.** `connect` builds a candidate before requesting a code. On incomplete
   coverage, it warns on stderr with reasons and up to 20 skipped file paths, then requests the
-  code for either initial setup or `--rotate`. Unread files don't establish absence. On rotation,
-  groups with only previous-version occurrences stop appearing as open when the key takes effect.
+  code. After approval, the server's `rotation` decision sets the coverage outcome and the
+  recovery and success messages. Unread files don't establish absence. On rotation, groups
+  with only previous-version occurrences stop appearing as open when the key takes effect.
   It reports a nonzero withheld-route count from the baseline receipt to stderr before
   provisioning the connection secret. Secrets token requests,
   GitHub public key reads, and secret writes retry transient failures. The old key stays active until the

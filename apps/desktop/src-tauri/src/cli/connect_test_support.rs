@@ -265,6 +265,7 @@ pub(in crate::cli) async fn connect_observing_audit(
 pub(super) fn success(version: i64) -> Vec<Reply> {
     let mut approved = fixture("connect");
     approved["body"]["key_version"] = json!(version);
+    approved["body"]["rotation"] = json!(version != 1);
     approved["body"]["site_url"] = json!(SITE_URL);
     let baseline = if version == 1 {
         "baseline-bootstrapped"

@@ -433,8 +433,10 @@ is the record's identity epoch. Epoch migration uses complete coverage:
      coverage** (`kind: "project"`, `complete: true`, no exceptions)
      under the new version and commitment. A partial snapshot advances
      nothing for a dashboard claim because retiring the previous version
-     would erase evidence the snapshot doesn't reestablish. The claim
-     completes when Connect applies a qualifying snapshot.
+     would erase evidence the snapshot doesn't reestablish. A submission
+     attempting this claim without complete project coverage answers
+     `409 rotation_incomplete`. The claim completes when Connect applies
+     a qualifying snapshot.
 
      **A connection rotation accepts a code snapshot with project coverage
      even if it's incomplete.** The baseline must use the version and
@@ -1264,20 +1266,22 @@ scan records. An incomplete snapshot can't prove absence, so nothing it
 didn't read counts as clean or verified absent.
 For a rotation, Connect validates and stages the snapshot under the one-hour
 setup grant until the provisioning report commits. It can stage either
-complete or incomplete project coverage.
+complete or incomplete project coverage. A rotation baseline with another
+coverage kind answers `409 rotation_incomplete`.
 The response is `200 { status: "bootstrapped" | "applied", key_version, withheld_routes }`.
 A staged rotation answers `status: "applied"` before the provisioning report
 applies the snapshot and activates the new key.
 `withheld_routes` counts distinct paths omitted by the route storage policy.
-It records `baseline_at` atomically with the bootstrap or staging and writes
-no finding alert intent. Activity records `code_connected` on bootstrap and
-`connection_keys_replaced` when the provisioning report applies the rotation.
+It records `baseline_at` atomically with applying the first baseline or
+staging the rotation and writes no finding alert intent. Activity records
+`code_connected` on every first connection, including sites already
+bootstrapped by hosted scans, and `connection_keys_replaced` when the
+provisioning report applies the rotation.
 Without a standing refusal, a second baseline is `409 baseline_recorded`.
 A mismatched commitment or unclaimed version is respectively
 `409 key_commitment_mismatch` or `409 unclaimed_key_version`. The snapshot
-must use the exact version the approval claimed. For a pending dashboard
-key rotation claim, a submission without complete project coverage answers
-`409 rotation_incomplete`. Erasing the site before the baseline is `401`.
+must use the exact version the approval claimed. Erasing the site before
+the baseline is `401`.
 A standing setup refusal recorded after approval is also refused before
 applying the baseline: `409 ci_token_refused`, `409 setup_pull_request_refused`
 or `409 repository_unlinking`. Suspension takes precedence and answers
@@ -1606,7 +1610,11 @@ there is no such thing as an unlisted way in.
   completes once both the App CI token and the connection secret have written stamps.
 - **Connection token.** An approved `sitecmd connect` code redeems once at
   `POST /v1/cli/token` for `{ kind: "connect", connection_token, site_id,
-site_url, key_version, repository }`. The `sitecmd_cnx_` token is stored
+site_url, key_version, rotation, repository }`. The required boolean
+  `rotation` reflects the approved decision. It is `false` for a first
+  connection and `true` for a rotation, including a rerun approved as a
+  rotation after an earlier secret write remained unrecorded. The
+  `sitecmd_cnx_` token is stored
   only as its SHA-256 hash and expires 3,600 seconds after redemption.
   It binds the approving account and person, site, repository, and claimed
   key version. It reaches only the connection doors, never account or CI
@@ -1632,8 +1640,8 @@ site_url, key_version, repository }`. The `sitecmd_cnx_` token is stored
   setup refusal is a specific `409 ci_token_refused`,
   `409 setup_pull_request_refused`, or `409 repository_unlinking` at either
   secrets door. The first two carry the existing setup permission sentences.
-  The unlinking refusal carries: "SiteCMD is unlinking this repository. Once
-  it finishes, link it again in the site's Settings, then run the command again."
+  The unlinking refusal carries: "This repository is being unlinked. Once
+  that finishes, link it again in the site's Settings, then run the command again."
   Suspension takes precedence over
   a setup refusal at lookup, approval and all three connection doors. Thus a
   repository both suspended and unlinking is installation_suspended, with the
@@ -2381,6 +2389,8 @@ State and sync:
   `ordering_authority_epoch`. Its value starts at zero and increases on
   each authority transition. It remains available when `ordering_authority`
   is null.
+  The optional `current_deployment.target` is nullable and uses `production`,
+  `preview`, `staging`, or `development`.
   Entitlement is returned by `GET /v1/account`, not site state.
 - `POST /v1/sites/{site}/sync/desktop` - the desktop submission
   (signed in or a personal token with `submit`), including bootstrap.
@@ -3698,11 +3708,13 @@ returns `400 malformed_request`. The response reports the selected
 `GET /v1/sites/{site}/deployment-head`. The transition is idempotent, guarded by
 `based_on_epoch`, and recorded in site events.
 
-When the repository setup pass mints the workflow-pinned App CI credential for
-first connect or rotation, Connect selects that credential's authority if the
-site has no selection. The mint, selection, and `ordering_authority_changed`
-event commit in the same transaction. Automatic selection follows the same
-epoch and seed rules as the PUT. A site with an existing selection keeps it.
+When GitHub accepts the new workflow-pinned App CI token during repository
+setup, Connect revokes the previous credential if present and selects the
+new credential's authority if no live credential holds the site's selection.
+Revocation, recording the new token write, and any selection and
+`ordering_authority_changed` event commit in the same transaction. Automatic
+selection follows the same epoch and seed rules as the PUT. A selection held
+by a live credential stays in place.
 An equivalent App credential replacement carries over the authority without
 another event. Manual and generic credentials never auto-select. Use the PUT
 to switch authorities.
@@ -4936,8 +4948,10 @@ the reasons and lists up to 20 skipped file paths. It points to the audit JSON
 for the full list. Both initial setup and `--rotate` continue after the warning.
 The CLI requests a connection code carrying the normalized URL, repository,
 commitment, and rotate flag, displays the code and verification URI, and
-waits under the same polling rules as login. On approval it sets the approved
-key version and sends `POST /v1/connect/baseline`. An applied or
+waits under the same polling rules as login. On approval it uses the answer's
+`rotation` for the incomplete-coverage outcome and the rotation recovery and
+success messages. It sets the approved key version and sends
+`POST /v1/connect/baseline`. An applied or
 bootstrapped receipt must name that key version. The CLI reports a nonzero
 `withheld_routes` count to stderr. A refusal stops before requesting a secrets
 token or writing any repository secret. Only the approved
@@ -4998,10 +5012,10 @@ secret and says "SiteCMD couldn't confirm the new key. If the report didn't go
 through, SiteCMD still uses the old key and GitHub has the new value. In that case,
 CI submissions will fail until you run sitecmd connect --rotate again. Wait for
 this attempt to expire before retrying. It expires within an hour."
-The final success line follows the report's `workflow_state`: `installed`
+For a first connection, the final success line follows the report's `workflow_state`: `installed`
 confirms the workflow is in place, `setup_pr_closed` explains that fixes await
 its workflow, and `setup_pending`, `setup_pr_open` or an unknown state use the
-setup-pull-request instruction. An explicit rotation confirms that the old
+setup-pull-request instruction. An approved rotation confirms that the old
 `SITECMD_CONNECTION` value no longer works.
 Setup code requests and polling are public doors; no personal token or
 repository-selected credential origin enters this flow. A retry requests a
@@ -5018,7 +5032,7 @@ after process termination.
 
 A single GitHub PUT replaces `SITECMD_CONNECTION`. The rotation baseline
 leaves the old key active until the provisioning report commits. After the
-baseline, a failure before the secret is saved during `connect --rotate`
+baseline, a failure before the secret is saved during an approved rotation
 exits 2 with "SiteCMD couldn't save the new key to GitHub. GitHub still has
 the old value and the old key is still active, so CI keeps working. Run sitecmd
 connect --rotate again after this attempt expires, which can take up to an hour."
@@ -5170,8 +5184,9 @@ The implementation contract rests on these decisions:
     timestamps never break ties. Each environment can have one active
     ordering authority with a concrete identity
     `{ kind, authority_id, epoch }`, stored as environment state
-    independent of the head. The setup pass selects the first authority
-    when minting the App credential if the site has no selection. A signed-in
+    independent of the head. After GitHub accepts the new App CI token and
+    setup revokes the previous credential if present, setup selects the App
+    credential's authority when no live credential holds the selection. A signed-in
     person can switch it through the epoch-guarded endpoint and supply a
     watermark or deployment as the new anchor. For an unseeded selection,
     the authority starts active with a watermark of 0 when the site has no
