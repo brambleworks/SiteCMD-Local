@@ -11,6 +11,8 @@ public repository history.
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-09
+
 ### Fixed
 
 - 2.3.0 was tagged but never published, because its release stopped before
