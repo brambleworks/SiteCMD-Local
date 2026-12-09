@@ -316,13 +316,6 @@ fn prepare_fix(
     })
 }
 
-/// The checkout this job runs against, resolved once so every path the job
-/// writes or redacts is absolute.
-fn checkout_root(args: &PrepareJobArgs) -> Result<PathBuf, String> {
-    std::fs::canonicalize(&args.path)
-        .map_err(|error| format!("cannot resolve {}: {error}", args.path.display()))
-}
-
 /// Report one result under the execute token and answer with the state the
 /// job moved to.
 async fn report_result(
@@ -356,7 +349,7 @@ fn refuse_publish(args: &PrepareJobArgs) -> Result<(), String> {
 pub(super) async fn run(args: &PrepareJobArgs) -> Result<(u8, String), String> {
     // A checkout that cannot be resolved must not cost the job an attempt,
     // so the path is proved before the claim.
-    checkout_root(args)?;
+    super::resolve_checkout(&args.path)?;
     let claim_client = ConnectedServiceClient::for_origin(&args.connect_origin, None)?;
     let witness = claim_client
         .github_actions_oidc_token(CiSubmissionAttestation::GithubOidc)
@@ -387,7 +380,7 @@ async fn attempt(
     witness: &str,
     allow_http_loopback: bool,
 ) -> Result<(u8, String), ConnectStop> {
-    let root = checkout_root(args)?;
+    let root = super::resolve_checkout(&args.path)?;
     super::staged_build::require_clean_checkout(&root)?;
     let claim_client =
         ConnectedServiceClient::for_endpoint(&args.connect_origin, None, allow_http_loopback)?;

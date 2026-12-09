@@ -241,12 +241,8 @@ pub async fn run(args: FixArgs) -> Result<(), String> {
     if let Some(ref check_id) = args.id {
         let found = ranked.iter().find(|r| r.id == check_id);
 
-        let ri = found.ok_or_else(|| {
-            format!(
-                "Issue '{}' not found in failing checks. Run `sitecmd scan` to see current issues.",
-                check_id
-            )
-        })?;
+        let ri = found
+            .ok_or("--id must name a failing check. Run `sitecmd scan` to see current issues.")?;
 
         let prompt = ri.prompt(url, detected_stack).await?;
         println!("{}", prompt);
@@ -258,12 +254,7 @@ pub async fn run(args: FixArgs) -> Result<(), String> {
         Some("code") => Some(Applicability::Code),
         Some("config") => Some(Applicability::Config),
         Some("content") => Some(Applicability::Content),
-        Some(other) => {
-            return Err(format!(
-                "Unknown --type '{}'. Valid values: code, config, content.",
-                other
-            ));
-        }
+        Some(_) => return Err("--type must be code, config, or content.".into()),
         None => None,
     };
 

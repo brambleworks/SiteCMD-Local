@@ -159,7 +159,10 @@ function checkHelp() {
 
 function checkParserGuards() {
   const invalidCases = [
-    { args: ["scan", "--categories", "security,typo"], message: "Unknown category: typo" },
+    {
+      args: ["scan", "--categories", "security,typo"],
+      message: "--categories must be a comma-separated list of category keys.",
+    },
     { args: ["scan", "--type", "security"], message: "Unknown option: --type" },
     {
       args: ["scan", "--diff", "--categories", "security"],

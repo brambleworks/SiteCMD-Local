@@ -1,27 +1,22 @@
-use sitecmd_runtime::core::scan_types::{Category, Severity};
-
-pub(crate) fn parse_fail_on(value: &str) -> Result<Severity, String> {
-    value
-        .parse()
-        .map_err(|_| "--fail-on must be critical, high, medium, or low".to_string())
-}
+use sitecmd_runtime::core::scan_types::Category;
 
 pub(crate) fn parse_positive_seconds(value: &str, option: &str) -> Result<u64, String> {
-    let seconds = value
+    value
         .parse::<u64>()
-        .map_err(|_| format!("Invalid number for {option}: {value}"))?;
-    if seconds == 0 {
-        return Err(format!("{option} must be greater than zero"));
-    }
-    Ok(seconds)
+        .ok()
+        .filter(|&seconds| seconds > 0)
+        .ok_or_else(|| format!("{option} must be a positive whole number of seconds."))
 }
 
-pub(crate) fn parse_category(value: &str) -> Result<Category, String> {
-    let value = value.trim();
-    value.to_ascii_lowercase().parse().map_err(|_| {
+pub(crate) fn parse_category(value: &str, option: &str) -> Result<Category, String> {
+    value.trim().to_ascii_lowercase().parse().map_err(|_| {
+        let form = if option == "--categories" {
+            "a comma-separated list of category keys"
+        } else {
+            "a category key"
+        };
         format!(
-            "Unknown category: {}. Use: {}",
-            if value.is_empty() { "<empty>" } else { value },
+            "{option} must be {form}. Choose from {}.",
             Category::ALL.map(Category::key).join(", ")
         )
     })
@@ -30,7 +25,7 @@ pub(crate) fn parse_category(value: &str) -> Result<Category, String> {
 pub(crate) fn parse_categories(value: &str) -> Result<Vec<Category>, String> {
     let mut categories = Vec::new();
     for raw in value.split(',') {
-        let category = parse_category(raw)?;
+        let category = parse_category(raw, "--categories")?;
         if !categories.contains(&category) {
             categories.push(category);
         }
@@ -58,9 +53,9 @@ mod tests {
         assert!(parse_categories("").is_err());
         assert!(parse_categories("security,typo").is_err());
         assert_eq!(
-            parse_category(" Typo "),
+            parse_category(" Typo ", "--category"),
             Err(format!(
-                "Unknown category: Typo. Use: {}",
+                "--category must be a category key. Choose from {}.",
                 Category::ALL.map(Category::key).join(", ")
             ))
         );

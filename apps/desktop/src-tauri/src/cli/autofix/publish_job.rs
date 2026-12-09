@@ -63,7 +63,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
                 export = ExportSource::for_env(super::next_value(&mut args, "--connection-env")?)?;
             }
             "--build-result" => {
-                build_result = Some(args.next().ok_or("--build-result requires a value")?)
+                build_result = Some(super::next_value(&mut args, "--build-result")?)
             }
             "--path" => path = PathBuf::from(super::next_value(&mut args, "--path")?),
             token => return Err(crate::cli::arguments::unexpected_argument(token)),
@@ -77,13 +77,6 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PublishJob
         path,
         export,
     })
-}
-
-/// The checkout this job publishes from, resolved once so every path it
-/// redacts is absolute.
-fn checkout_root(args: &PublishJobArgs) -> Result<PathBuf, String> {
-    std::fs::canonicalize(&args.path)
-        .map_err(|error| format!("cannot resolve {}: {error}", args.path.display()))
 }
 
 /// The publish job audits its own checkout for anything the patch did not
@@ -524,7 +517,7 @@ async fn publish_artifact(
 pub async fn run(args: &PublishJobArgs) -> Result<(u8, String), String> {
     // A checkout that cannot be resolved must not cost the job an attempt,
     // so the path is proved before the claim.
-    checkout_root(args)?;
+    super::resolve_checkout(&args.path)?;
     let claim_client = ConnectedServiceClient::for_origin(&args.connect_origin, None)?;
     let witness = claim_client
         .github_actions_oidc_token(CiSubmissionAttestation::GithubOidc)
@@ -552,7 +545,7 @@ async fn publish(
     witness: &str,
     allow_http_loopback: bool,
 ) -> Result<(u8, String), ConnectStop> {
-    let root = checkout_root(args)?;
+    let root = super::resolve_checkout(&args.path)?;
     refuse_an_artifact_inside_the_checkout(&root, &args.artifact_dir)?;
     let claim_client =
         ConnectedServiceClient::for_endpoint(&args.connect_origin, None, allow_http_loopback)?;

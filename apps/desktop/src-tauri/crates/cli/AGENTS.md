@@ -37,7 +37,9 @@ behavior lives in the runtime; see `../../src/cli/AGENTS.md`.
 2. The parser for that command builds the runtime's argument struct, such as
    `sitecmd_runtime::cli::scan::ScanArgs`. The shared `cli::arguments::unexpected_argument`
    diagnostic omits positional values and displays only a valid option name before `=`.
-   Unexpected arguments point to the command's `--help`. `--help` and `-h` print help and exit 0.
+   The shared value reader rejects a following long option. Validation errors name the option
+   and expected input. Unknown commands and unexpected arguments point to `--help`.
+   `--help` and `-h` print help and exit 0.
 3. Asynchronous commands run on one Tokio runtime from `build_runtime` in `src/main.rs`.
 4. Results print to stdout. A failed local scan prints `Scan failed: ...` to stderr. In JSON
    mode, hosted scans include the error code in the stdout document, alongside the fresh

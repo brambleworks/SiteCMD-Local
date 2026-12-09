@@ -46,8 +46,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<LocateArgs
 /// relative path and line. `--check` accepts the canonical check ID or its
 /// rule slug.
 pub fn run(args: &LocateArgs) -> Result<(u8, String), String> {
-    let root = std::fs::canonicalize(&args.path)
-        .map_err(|error| format!("cannot resolve {}: {error}", args.path.display()))?;
+    let root = super::resolve_checkout(&args.path)?;
     let connection = args.export.open()?;
     let key = ProjectFingerprintKey::from_bytes(connection.fingerprint_key);
     let rows = identities(&root, &key)?;

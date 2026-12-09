@@ -12,7 +12,9 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   lane and confines local fetches to loopback. Local text output strips control characters from
   issue titles and stack summaries.
 - `hosted/`: the account, request, polling, and report flow for public sites on the hosted scanner.
-- `arguments.rs`: shared diagnostics for unexpected arguments. Each command points to `--help`.
+- `arguments.rs`: shared option value reading and diagnostics. A long option can't supply the
+  preceding option's value. Diagnostics omit supplied values, and command usage errors point to
+  `--help`.
 - `audit.rs`, `audit_suppressions.rs`, `audit_interrupt.rs`: `sitecmd audit`, its report formats,
   baselines, the suppressions in the project's .sitecmd/config.json, and cooperative handling of
   SIGINT, SIGTERM, and SIGHUP in Unix audits. It preserves inherited ignored signals.

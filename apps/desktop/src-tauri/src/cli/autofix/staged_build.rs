@@ -125,7 +125,7 @@ pub(super) fn write_prepared(args: &PrepareJobArgs, prepared: &PreparedFix) -> R
     }
     if let Some(path) = &args.outputs {
         std::fs::write(path, outputs)
-            .map_err(|error| format!("{} could not be written: {error}", path.display()))?;
+            .map_err(|error| format!("Could not write the file named by --outputs: {error}"))?;
     }
     Ok(())
 }
@@ -156,10 +156,7 @@ pub(super) fn run(args: &BuildJobArgs, out: &mut dyn Write) -> Result<(), String
     if input.job_id != args.job_id {
         return Err("staged input names another job".into());
     }
-    let root = args
-        .path
-        .canonicalize()
-        .map_err(|error| format!("cannot resolve {}: {error}", args.path.display()))?;
+    let root = super::resolve_checkout(&args.path)?;
     if require_clean_checkout(&root)? != input.base_sha {
         return Err("checkout does not match the staged base commit".into());
     }

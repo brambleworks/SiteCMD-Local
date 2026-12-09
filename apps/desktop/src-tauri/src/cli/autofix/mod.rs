@@ -1,5 +1,9 @@
 //! `sitecmd autofix`: local template fixes and the stages of a Connect fix job.
 
+use std::path::{Path, PathBuf};
+
+use super::arguments::{next_value, unknown_command_or_option};
+
 pub mod apply;
 pub mod artifact;
 pub mod brief;
@@ -96,13 +100,9 @@ pub(crate) fn is_job_id(value: &str) -> bool {
     })
 }
 
-pub(crate) fn next_value(
-    args: &mut impl Iterator<Item = String>,
-    flag: &str,
-) -> Result<String, String> {
-    args.next()
-        .filter(|value| !value.starts_with("--"))
-        .ok_or_else(|| format!("{flag} requires a value"))
+fn resolve_checkout(path: &Path) -> Result<PathBuf, String> {
+    path.canonicalize()
+        .map_err(|error| format!("Could not resolve --path as a checkout directory: {error}"))
 }
 
 pub fn parse_args(args: Vec<String>) -> Result<AutofixCommand, String> {
@@ -113,7 +113,7 @@ pub fn parse_args(args: Vec<String>) -> Result<AutofixCommand, String> {
         Some("prepare-job") => prepare_job::parse(args).map(AutofixCommand::PrepareJob),
         Some("build-job") => staged_build::parse(args).map(AutofixCommand::BuildJob),
         Some("publish-job") => publish_job::parse(args).map(AutofixCommand::PublishJob),
-        Some(token) => Err(super::arguments::unexpected_argument(token)),
+        Some(token) => Err(unknown_command_or_option(token)),
         None => Err(
             "autofix needs a command: apply, locate, prepare-job, build-job, or publish-job".into(),
         ),
@@ -322,7 +322,7 @@ mod tests {
     fn rejects_an_unknown_subcommand_and_a_missing_value() {
         assert!(parse_args(vec!["rewrite".into()])
             .unwrap_err()
-            .contains("An extra argument was given."));
+            .contains("Unknown command."));
         assert!(parse_args(vec!["apply".into(), "--only".into()])
             .unwrap_err()
             .contains("--only"));

@@ -1,6 +1,8 @@
 //! SiteCMD CLI for local scanning and connected CI/CD pipelines.
 
-use sitecmd_runtime::cli::arguments::unexpected_argument;
+use sitecmd_runtime::cli::arguments::{
+    next_value, parse_fail_on, unexpected_argument, unknown_command_or_option,
+};
 use sitecmd_runtime::cli::check::{self, CheckArgs};
 use sitecmd_runtime::cli::connected::{self, GateArgs};
 use sitecmd_runtime::cli::connected_submit::{self, DeployArgs, SubmitArgs};
@@ -25,7 +27,7 @@ mod validators;
 use audit_dispatch::dispatch_audit;
 use autofix_dispatch::dispatch_autofix;
 use help::*;
-use validators::{parse_categories, parse_category, parse_fail_on, parse_positive_seconds};
+use validators::{parse_categories, parse_category, parse_positive_seconds};
 
 fn parse_init_args(mut args: impl Iterator<Item = String>) -> Result<InitArgs, String> {
     let mut url: Option<String> = None;
@@ -83,7 +85,7 @@ fn parse_scan_args(mut args: impl Iterator<Item = String>) -> Result<ScanArgs, S
                 match value.as_str() {
                     "json" => json = true,
                     "text" => json = false,
-                    _ => return Err(format!("Unknown output format: {}. Use: text, json", value)),
+                    _ => return Err("--output must be text or json.".into()),
                 }
             }
             "--timeout" => {
@@ -153,7 +155,10 @@ fn parse_fix_args(mut args: impl Iterator<Item = String>) -> Result<FixArgs, Str
                 type_filter = Some(next_value(&mut args, "--type")?);
             }
             "--category" => {
-                category = Some(parse_category(&next_value(&mut args, "--category")?)?);
+                category = Some(parse_category(
+                    &next_value(&mut args, "--category")?,
+                    "--category",
+                )?);
             }
             t => return Err(unexpected_argument(t)),
         }
@@ -257,14 +262,14 @@ fn take_deployment_flag(
             let value = next_value(args, "--ordering-epoch")?;
             ordering(facts).epoch = value
                 .parse::<u64>()
-                .map_err(|_| format!("Invalid number for --ordering-epoch: {value}"))?;
+                .map_err(|_| "--ordering-epoch must be a nonnegative whole number.")?;
         }
         "--publish-sequence" => {
             let value = next_value(args, "--publish-sequence")?;
             ordering(facts).publish_sequence = Some(
                 value
                     .parse::<u64>()
-                    .map_err(|_| format!("Invalid number for --publish-sequence: {value}"))?,
+                    .map_err(|_| "--publish-sequence must be a nonnegative whole number.")?,
             );
         }
         "--predecessor-deployment-id" => {
@@ -365,11 +370,6 @@ fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArg
         token_env,
         deployment: deployment.finish()?,
     })
-}
-
-fn next_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
-    args.next()
-        .ok_or_else(|| format!("Missing value for {}", flag))
 }
 
 fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, String> {
@@ -641,7 +641,7 @@ fn main() -> ExitCode {
         t => {
             eprintln!(
                 "Error: {}\nRun `sitecmd --help` for available commands.",
-                unexpected_argument(t)
+                unknown_command_or_option(t)
             );
             ExitCode::from(2)
         }

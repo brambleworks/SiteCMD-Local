@@ -64,16 +64,17 @@ fn category_options_accept_exactly_the_ten_keys() {
         "",
         "seo,email",
     ] {
-        let expected = format!(
-            "Unknown category: {}. Use: {keys}",
-            if key.is_empty() { "<empty>" } else { key }
-        );
+        let expected = format!("--category must be a category key. Choose from {keys}.");
         let fix_error = parse_fix_args(["--category", key].into_iter().map(str::to_string)).err();
         assert_eq!(fix_error, Some(expected.clone()), "fix accepts {key}");
         if key != "seo,email" {
             let scan_error =
                 parse_scan_args(["--categories", key].into_iter().map(str::to_string)).err();
-            assert_eq!(scan_error, Some(expected), "scan accepts {key}");
+            assert_eq!(
+                scan_error,
+                Some(format!("--categories must be a comma-separated list of category keys. Choose from {keys}.")),
+                "scan accepts {key}"
+            );
         }
     }
 }
@@ -99,7 +100,7 @@ fn categories_are_normalized_and_deduplicated() {
         let error = parse_scan_args(["--categories", value].into_iter().map(str::to_string))
             .err()
             .expect("empty category rejected");
-        assert_eq!(error, "Unknown category: <empty>. Use: security, domain_https, email, seo, ai_visibility, performance, accessibility, privacy, polish, reliability");
+        assert_eq!(error, "--categories must be a comma-separated list of category keys. Choose from security, domain_https, email, seo, ai_visibility, performance, accessibility, privacy, polish, reliability.");
     }
     let fix = parse_fix_args(
         ["--category", " EMAIL ", "--type", "config"]

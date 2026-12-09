@@ -61,7 +61,9 @@ pub fn write_artifact(dir: &Path, manifest: &Manifest, tree: Option<&str>) -> Re
         Some(_) => return Err("invalid template tree ID".into()),
         None => String::new(),
     };
-    std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    std::fs::create_dir_all(dir).map_err(|error| {
+        format!("Could not create the directory named by --artifact-dir: {error}")
+    })?;
     let encoded = serde_json::to_string_pretty(manifest)
         .map_err(|error| format!("manifest could not be encoded: {error}"))?;
     std::fs::write(dir.join("manifest.json"), encoded)
@@ -118,7 +120,7 @@ pub fn has_something_to_publish(manifest: &Manifest, has_tree: bool) -> bool {
 
 pub fn write_outputs(path: &Path, publish: bool) -> Result<(), String> {
     std::fs::write(path, format!("publish={publish}\n"))
-        .map_err(|error| format!("{} could not be written: {error}", path.display()))
+        .map_err(|error| format!("Could not write the file named by --outputs: {error}"))
 }
 
 #[cfg(test)]

@@ -213,8 +213,7 @@ fn resolve_url(args: &ScanArgs) -> Result<String, String> {
                 return Ok(env_url.clone());
             }
             return Err(format!(
-                "Environment '{}' not found in .sitecmd/config.json. Available: {}",
-                env_name,
+                "--env must name an environment in .sitecmd/config.json. Available names: {}",
                 config
                     .environments
                     .keys()

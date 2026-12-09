@@ -114,7 +114,7 @@ pub(super) async fn run_gate_with(
         };
         if let Some((verdict, new)) = signal {
             std::fs::write(outputs, format!("verdict={verdict}\nnew={new}\n"))
-                .map_err(|error| format!("{} could not be written: {error}", outputs.display()))?;
+                .map_err(|error| format!("Could not write the file named by --outputs: {error}"))?;
         }
     }
     settle(
@@ -480,6 +480,22 @@ mod tests {
                 Some(format!("verdict={verdict}\nnew={new}\n").as_str())
             );
         }
+    }
+
+    #[tokio::test]
+    async fn gate_output_write_failure_does_not_echo_the_supplied_path() {
+        let (_repo, root, _head) = clean_checkout();
+        let workspace = tempfile::tempdir().unwrap();
+        let mut args = gate_args(workspace.path(), "SITECMD_TEST_GATE_OUTPUT_ERROR", root);
+        args.outputs = Some(workspace.path().join("synthetic-key-fixture/outputs"));
+        let (origin, _captured) =
+            respond_in_sequence(vec![(gate_verdict("pass", 0).to_string(), "200 OK")]).await;
+
+        let error = run_gate_with(args, through(&origin), &mut std::io::sink())
+            .await
+            .unwrap_err();
+        assert!(!error.contains("synthetic-key-fixture"));
+        assert!(error.contains("--outputs"), "{error}");
     }
 
     async fn assert_gate_refuses_malformed_response(variable_prefix: &str, response: Value) {

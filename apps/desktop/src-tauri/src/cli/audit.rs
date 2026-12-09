@@ -2,6 +2,7 @@ use sitecmd_protocol::engine_abi::EngineInfo;
 
 use crate::time::now_millis;
 
+use super::arguments::{next_value, parse_fail_on};
 #[cfg(test)]
 use crate::cli::audit_suppressions::{apply_project_suppressions, issue_fingerprint};
 use crate::cli::audit_suppressions::{
@@ -96,11 +97,11 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<AuditArgs, S
                     .iter()
                     .find(|(_, candidate)| *candidate == name)
                     .map(|(format, _)| *format)
-                    .ok_or_else(|| format!("Unknown format: {value}. Use: {}", format_names()))?;
+                    .ok_or_else(|| format!("--format must be one of {}.", format_names()))?;
             }
             "--fail-on" => {
                 let value = next_value(&mut args, "--fail-on")?;
-                fail_on = Some(value.parse::<Severity>()?);
+                fail_on = Some(parse_fail_on(&value)?);
             }
             "--output" => {
                 output = Some(PathBuf::from(next_value(&mut args, "--output")?));
@@ -127,11 +128,6 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<AuditArgs, S
         inspect_local_databases,
         baseline,
     })
-}
-
-fn next_value(args: &mut impl Iterator<Item = String>, option: &str) -> Result<String, String> {
-    args.next()
-        .ok_or_else(|| format!("Missing value for {option}"))
 }
 
 pub fn run_with_interrupt(
@@ -232,10 +228,7 @@ fn run_with_interrupt_at(
 
 pub fn write_report(output_path: &std::path::Path, rendered: &str) -> Result<(), String> {
     super::export::write_report_file(output_path, rendered).map_err(|error| {
-        format!(
-            "Could not write report to {}: {error}",
-            output_path.display()
-        )
+        format!("Could not write the report to the file named by --output: {error}")
     })
 }
 
@@ -265,7 +258,7 @@ fn read_baseline_fingerprints(
         .unwrap_or_else(|| std::path::Path::new("."));
     let name = path
         .file_name()
-        .ok_or_else(|| "Baseline must name a file.".to_string())?;
+        .ok_or_else(|| "--baseline must name a file.".to_string())?;
     let contents = cap_std::fs::Dir::open_ambient_dir(parent, cap_std::ambient_authority())
         .and_then(|dir| {
             crate::core::safe_fs::read_bounded_text_in(
@@ -274,18 +267,15 @@ fn read_baseline_fingerprints(
                 BASELINE_REPORT_LIMIT,
             )
         })
-        .map_err(|error| format!("Could not read baseline {}: {error}", path.display()))?;
+        .map_err(|error| format!("Could not read the file named by --baseline: {error}"))?;
     let regenerate = || {
-        format!("Baseline {} uses an unsupported fingerprint scheme; regenerate with sitecmd audit . --format json --output {}", path.display(), path.display())
+        "The file named by --baseline uses an unsupported fingerprint scheme. To regenerate it, run `sitecmd audit . --format json` and save the result with --output.".to_string()
     };
     let report: BaselineReport = serde_json::from_str(&contents).map_err(|error| {
         if error.is_data() {
             return regenerate();
         }
-        format!(
-            "Baseline {} is not a sitecmd audit JSON report: {error}",
-            path.display()
-        )
+        "The file named by --baseline is not a sitecmd audit JSON report.".into()
     })?;
     if report.fingerprint_version != crate::core::audit::fingerprints::SARIF_KEY {
         return Err(regenerate());

@@ -594,13 +594,7 @@ async fn standin_staged_template_refuses_missing_and_inexact_build_results() {
     let prepared = prepare_fixture(checkout.path(), &head, workspace.path()).await;
     let candidate = prepared.artifact_dir.join("publish");
 
-    for result in [
-        None,
-        Some(""),
-        Some("passed\n"),
-        Some("Passed"),
-        Some("--passed"),
-    ] {
+    for result in [None, Some(""), Some("passed\n"), Some("Passed")] {
         let (code, _, requests) = publish_fixture(
             &head,
             publish_root.path(),

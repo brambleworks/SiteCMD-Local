@@ -119,8 +119,7 @@ pub(super) fn write_patches(
 }
 
 pub fn run(args: &ApplyArgs) -> Result<(u8, String), String> {
-    let root = std::fs::canonicalize(&args.path)
-        .map_err(|error| format!("cannot resolve {}: {error}", args.path.display()))?;
+    let root = super::resolve_checkout(&args.path)?;
     let catalog = template_plan::catalog()?;
     let selected: Vec<_> = if args.only.is_empty() {
         catalog.iter().collect()
@@ -131,7 +130,7 @@ pub fn run(args: &ApplyArgs) -> Result<(u8, String), String> {
                 catalog
                     .iter()
                     .find(|fixer| &fixer.check_id == id)
-                    .ok_or_else(|| format!("no template fixer exists for {id}"))
+                    .ok_or("--only must name a check with a template fixer.")
             })
             .collect::<Result<_, _>>()?
     };
@@ -390,7 +389,10 @@ mod tests {
             path: temp.path().to_path_buf(),
         })
         .unwrap_err();
-        assert!(error.contains("no template fixer"), "{error}");
+        assert!(
+            error.contains("--only must name a check with a template fixer"),
+            "{error}"
+        );
     }
 
     #[test]

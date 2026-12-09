@@ -4,6 +4,153 @@ use std::process::Command;
 mod cli_binary;
 use cli_binary::cli_binary;
 
+const OPTION_VALUE_FIXTURE: &str =
+    "{site_id:synthetic-site-fixture,fingerprint_key:synthetic-key-fixture}";
+
+fn assert_safe_option_error(output: std::process::Output, expected: &str) {
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2), "expected {expected}");
+    for fragment in [
+        "synthetic-site-fixture",
+        "fingerprint_key",
+        "synthetic-key-fixture",
+    ] {
+        assert!(!stderr.contains(fragment), "expected {expected}");
+        assert!(
+            !String::from_utf8_lossy(&output.stdout).contains(fragment),
+            "expected {expected}"
+        );
+    }
+    assert!(
+        stderr.contains(expected),
+        "expected {expected}, got {stderr}"
+    );
+}
+
+#[test]
+fn missing_option_values_do_not_swallow_an_inline_connection_secret() {
+    let token = format!("--connection-export={OPTION_VALUE_FIXTURE}");
+    for (args, flag) in [
+        (&["deploy"][..], "--ordering-epoch"),
+        (&["deploy"][..], "--publish-sequence"),
+        (&["connected", "--submit"][..], "--ordering-epoch"),
+        (&["connected", "--submit"][..], "--publish-sequence"),
+        (&["audit", "."][..], "--format"),
+        (&["rules"][..], "--format"),
+        (
+            &["autofix", "publish-job", "job_0123456789abcdef"][..],
+            "--build-result",
+        ),
+    ] {
+        let output = Command::new(cli_binary())
+            .args(args)
+            .arg(flag)
+            .arg(&token)
+            .output()
+            .unwrap();
+        assert_safe_option_error(output, &format!("Missing value for {flag}"));
+    }
+}
+
+#[test]
+fn invalid_option_values_do_not_echo_the_supplied_secret() {
+    let directory = tempfile::tempdir().unwrap();
+    for (args, flag) in [
+        (&["deploy"][..], "--ordering-epoch"),
+        (&["connected", "--submit"][..], "--publish-sequence"),
+        (&["scan"][..], "--timeout"),
+        (&["scan"][..], "--categories"),
+        (&["scan"][..], "--output"),
+        (&["watch"][..], "--interval"),
+        (&["fix"][..], "--category"),
+        (&["rules"][..], "--format"),
+        (&["audit", "."][..], "--format"),
+        (&["audit", "."][..], "--fail-on"),
+        (&["audit", "."][..], "--baseline"),
+        (&["autofix", "apply"][..], "--only"),
+        (&["autofix", "locate"][..], "--path"),
+    ] {
+        let output = Command::new(cli_binary())
+            .current_dir(directory.path())
+            .args(args)
+            .arg(flag)
+            .arg(OPTION_VALUE_FIXTURE)
+            .output()
+            .unwrap();
+        assert_safe_option_error(output, flag);
+    }
+}
+
+#[test]
+fn runtime_option_validation_does_not_echo_the_supplied_secret() {
+    use sitecmd_runtime::cli::{write_config, CliConfig};
+
+    let directory = tempfile::tempdir().unwrap();
+    let dot_dir = directory.path().join(".sitecmd");
+    write_config(&dot_dir, &CliConfig::new("https://example.com", "Fixture")).unwrap();
+    std::fs::write(
+        dot_dir.join("last-scan.json"),
+        r#"{"url":"https://example.com","mode":"predeploy","scanType":"health",
+            "categories":[],"durationMs":1,"timestamp":"2026-11-14T00:00:00Z",
+            "issues":[{"checkId":"security.csp","category":"security","title":"CSP",
+            "description":"","status":"fail","severity":"high"}]}"#,
+    )
+    .unwrap();
+
+    for (args, flag) in [
+        (&["fix"][..], "--type"),
+        (&["fix"][..], "--id"),
+        (&["scan"][..], "--env"),
+        (&["watch"][..], "--env"),
+    ] {
+        let output = Command::new(cli_binary())
+            .current_dir(directory.path())
+            .args(args)
+            .arg(flag)
+            .arg(OPTION_VALUE_FIXTURE)
+            .output()
+            .unwrap();
+        assert_safe_option_error(output, flag);
+    }
+
+    let blocking_file = "synthetic-key-fixture";
+    std::fs::write(directory.path().join(blocking_file), "").unwrap();
+    let path = format!("{blocking_file}/report");
+    for (args, flag) in [
+        (&["audit", "."][..], "--output"),
+        (&["engine", "info"][..], "--save"),
+    ] {
+        let output = Command::new(cli_binary())
+            .current_dir(directory.path())
+            .args(args)
+            .arg(flag)
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_safe_option_error(output, flag);
+    }
+}
+
+#[test]
+fn mistyped_commands_get_help_without_echoing_the_word() {
+    for (prefix, typo, hint) in [
+        (&[][..], "scna", "sitecmd --help"),
+        (&["autofix"][..], "loacte", "sitecmd autofix --help"),
+        (&["engine"][..], "inof", "sitecmd engine --help"),
+    ] {
+        let result = Command::new(cli_binary())
+            .args(prefix)
+            .arg(typo)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(!stderr.contains(typo));
+        assert!(stderr.contains("Unknown command."), "{stderr}");
+        assert!(stderr.contains(hint), "{stderr}");
+    }
+}
+
 #[test]
 fn extra_connection_argument_never_echoes_an_expanded_secret() {
     let fragment = "fingerprint_key:synthetic-key-fixture";
@@ -27,9 +174,6 @@ fn extra_connection_argument_never_echoes_an_expanded_secret() {
         &["autofix", "apply"],
         &["autofix", "build-job", "job_0123456789abcdef"],
         &["engine", "info"],
-        &["autofix"],
-        &["engine"],
-        &[],
     ] {
         let output = Command::new(cli_binary())
             .args(args)
@@ -41,11 +185,8 @@ fn extra_connection_argument_never_echoes_an_expanded_secret() {
         assert!(!stderr.contains("fingerprint_key"), "{args:?}");
         assert!(!stderr.contains("synthetic-key-fixture"), "{args:?}");
         assert!(stderr.contains("An extra argument was given."), "{args:?}");
-        let command = args
-            .first()
-            .map_or(String::new(), |name| format!(" {name}"));
         assert!(
-            stderr.contains(&format!("sitecmd{command} --help")),
+            stderr.contains(&format!("sitecmd {} --help", args[0])),
             "{args:?}"
         );
     }

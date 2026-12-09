@@ -5,6 +5,8 @@ use sha2::{Digest, Sha256};
 use sitecmd_engine_host::load;
 use std::{path::PathBuf, time::Instant};
 
+use super::arguments::{next_value, unexpected_argument, unknown_command_or_option};
+
 pub use sitecmd_engine_host::{embedded_module, unpinned, Interrupt};
 
 pub const HELP: &str = "Usage: sitecmd engine info [--json] [--save <path>]";
@@ -20,15 +22,10 @@ struct EngineInfo<'a> {
 }
 
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<String, String> {
-    let argument_error = |token: &str| {
-        format!(
-            "{}\nRun `sitecmd engine --help` for usage.",
-            super::arguments::unexpected_argument(token)
-        )
-    };
+    let usage_error = |error: String| format!("{error}\nRun `sitecmd engine --help` for usage.");
     match args.next().as_deref() {
         Some("info") => {}
-        Some(token) => return Err(argument_error(token)),
+        Some(token) => return Err(usage_error(unknown_command_or_option(token))),
         None => return Err(HELP.into()),
     }
     let mut json = false;
@@ -37,14 +34,11 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<String, String> {
         match option.as_str() {
             "--json" => json = true,
             "--save" => {
-                save = Some(
-                    args.next()
-                        .filter(|value| !value.starts_with("--"))
-                        .map(PathBuf::from)
-                        .ok_or("Missing path for --save")?,
-                );
+                save = Some(PathBuf::from(
+                    next_value(&mut args, "--save").map_err(usage_error)?,
+                ));
             }
-            token => return Err(argument_error(token)),
+            token => return Err(usage_error(unexpected_argument(token))),
         }
     }
 
@@ -60,8 +54,9 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<String, String> {
         load_ms,
     };
     if let Some(path) = save {
-        std::fs::write(&path, embedded_module())
-            .map_err(|error| format!("Could not save the engine to {}: {error}", path.display()))?;
+        std::fs::write(&path, embedded_module()).map_err(|error| {
+            format!("Could not write the engine to the file named by --save: {error}")
+        })?;
     }
     if json {
         serde_json::to_string_pretty(&info).map_err(|error| error.to_string())
