@@ -11,6 +11,13 @@ public repository history.
 
 ## [Unreleased]
 
+### Fixed
+
+- 2.3.0 was tagged but never published, because its release stopped before
+  building. 2.3.1 is the first release with the changes listed under 2.3.0.
+- The npm release stops when the registry reports an existing version without
+  an integrity value, instead of treating that version as already published.
+
 ## [2.3.0] - 2026-12-09
 
 ### Changed
