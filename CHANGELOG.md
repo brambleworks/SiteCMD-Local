@@ -11,6 +11,8 @@ public repository history.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-09
+
 ### Changed
 
 - `sitecmd connect` writes one GitHub Actions secret, `SITECMD_CONNECTION`,
