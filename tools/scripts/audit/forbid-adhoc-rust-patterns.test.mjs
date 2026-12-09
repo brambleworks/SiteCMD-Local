@@ -20,7 +20,7 @@ describe("forbid-adhoc-rust-patterns", () => {
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "sitecmd-rust-patterns-"));
-    for (const dir of ["cli", "core", "db"]) write(`${SRC}/${dir}/mod.rs`, "pub fn ok() {}\n");
+    for (const dir of ["cli", "core"]) write(`${SRC}/${dir}/mod.rs`, "pub fn ok() {}\n");
   });
 
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -29,16 +29,15 @@ describe("forbid-adhoc-rust-patterns", () => {
   // describing the rule, and the check matched the Markdown as a violation.
   it("ignores the patterns quoted in a guide", () => {
     write(`${SRC}/cli/AGENTS.md`, `- Never use \`${RAW_ERROR}\` or \`reqwest::Client::new\`.\n`);
-    write(`${SRC}/db/AGENTS.md`, `- The database layer never uses \`${RAW_ERROR}\`.\n`);
     const result = run();
     expect(result.status, result.stdout + result.stderr).toBe(0);
   });
 
   it("still rejects a raw error in production Rust", () => {
-    write(`${SRC}/db/store.rs`, `pub fn read() -> Result<(), String> { load()${RAW_ERROR} }\n`);
+    write(`${SRC}/cli/store.rs`, `pub fn read() -> Result<(), String> { load()${RAW_ERROR} }\n`);
     const result = run();
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain(`${SRC}/db/store.rs:1:`);
+    expect(result.stdout).toContain(`${SRC}/cli/store.rs:1:`);
   });
 
   it("still rejects an ad hoc HTTP client in production Rust", () => {
@@ -47,4 +46,11 @@ describe("forbid-adhoc-rust-patterns", () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toContain(`${SRC}/core/fetch.rs:1:`);
   });
+});
+
+// Bug: the script still listed a folder the branch deleted, so CI failed on the real tree while
+// the fixture-tree tests passed.
+it("passes on the repository's own tree", () => {
+  const result = spawnSync("bash", [SCRIPT], { encoding: "utf8" });
+  expect(result.status, result.stdout + result.stderr).toBe(0);
 });

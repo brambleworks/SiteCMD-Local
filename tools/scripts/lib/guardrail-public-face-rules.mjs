@@ -4,7 +4,7 @@ const CONTRIBUTING = "CONTRIBUTING.md";
 const CONNECTED_SPECS = "docs/engineering/connected-service";
 const LOCALHOST_FIXTURES = "apps/desktop/src-tauri/src/core/localhost.rs";
 const README = "README.md";
-const SITE_COPY = /\blive\s+(?:sites?|(?:download\s+)?pages?|urls?|websites?)\b/i;
+const SITE_COPY = /\blive\s+(?:sites?|pages?|urls?|websites?|download\s+pages?)\b/i;
 // Product-intent phrasing belongs in docs/qa, where reviewers read it.
 const INTENT_PHRASES =
   /SiteCMD should|treat that as product feedback|should make (?:that|the) [a-z-]+ (?:step )?obvious/i;

@@ -331,13 +331,21 @@ export function codeScanHostBoundaryFailures(read, listFiles) {
     `${native}/fix_templates/hosts.rs`,
   ];
   for (const path of rawReadPaths) {
-    if (
-      /\bfs\s*::\s*read(?:_to_string)?\b|\bfs\s*::\s*\{(?:[^;{}]*,)?\s*read(?:_to_string)?\s*(?:[,}]|as\b)|\bFile\s*::\s*open\s*\(/.test(
-        sources.get(path) ?? stripNonCode(read(path), path),
-      )
-    ) {
+    if (readsRawFiles(sources.get(path) ?? stripNonCode(read(path), path))) {
       failures.push(`Code Scan host readers must use the shared bounded readers: ${path}`);
     }
   }
   return failures;
+}
+
+/** A direct `fs::read`, `fs::read_to_string` or `File::open`, or either read in a grouped import. */
+function readsRawFiles(source) {
+  if (/\bfs\s*::\s*read(?:_to_string)?\b/.test(source) || /\bFile\s*::\s*open\s*\(/.test(source)) {
+    return true;
+  }
+  for (const [, names] of source.matchAll(/\bfs\s*::\s*\{([^;{}]*)\}/g)) {
+    if (names.split(",").some((name) => /^\s*read(?:_to_string)?(?:\s+as\b|\s*$)/.test(name)))
+      return true;
+  }
+  return false;
 }
