@@ -62,7 +62,7 @@ fn an_unencodable_check_does_not_omit_valid_occurrences() {
         severity: sitecmd_protocol::vocab::Severity::High,
         confidence: sitecmd_protocol::vocab::IssueConfidence::Confirmed,
     };
-    let key = ProjectFingerprintKey::from_bytes([7; 32]);
+    let key = random_fingerprint_key();
     let basis = ConnectedCodeBasis {
         commit_sha: None,
         kind: CodeBasisKind::Unknown,
@@ -150,7 +150,7 @@ fn an_unencodable_occurrence_does_not_repeat_the_incomplete_coverage_exception()
         &CodeCheckoutProvenance::default(),
         None,
         &[occurrence],
-        &ProjectFingerprintKey::from_bytes([7; 32]),
+        &random_fingerprint_key(),
         1,
         coverage,
     )
@@ -158,4 +158,11 @@ fn an_unencodable_occurrence_does_not_repeat_the_incomplete_coverage_exception()
     assert!(!snapshot.coverage.complete);
     assert!(snapshot.occurrences.is_empty());
     assert_eq!(snapshot.coverage.exceptions.len(), 1);
+}
+
+/// A fresh key per test: these tests check shape, not a known fingerprint.
+fn random_fingerprint_key() -> ProjectFingerprintKey {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).expect("test randomness");
+    ProjectFingerprintKey::from_bytes(bytes)
 }

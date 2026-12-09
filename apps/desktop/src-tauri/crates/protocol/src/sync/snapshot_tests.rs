@@ -144,7 +144,7 @@ fn a_desktop_cannot_assert_attested_provenance() {
 #[test]
 fn no_finding_content_survives_into_a_code_snapshot() {
     // Leak markers represent local finding text that the wire shape must exclude.
-    const SECRETS: [&str; 8] = [
+    const PRIVATE_TEXT: [&str; 8] = [
         "AKIAIOSFODNN7EXAMPLE",
         "/Users/example/project/src/lib/render.ts",
         "eval(userInput)",
@@ -155,7 +155,10 @@ fn no_finding_content_survives_into_a_code_snapshot() {
         "C:\\Users\\example\\secret.env",
     ];
 
-    let key = ProjectFingerprintKey::from_bytes([7u8; FINGERPRINT_KEY_LEN]);
+    // A fresh key: the test checks what leaves the payload, not a known fingerprint.
+    let mut key_bytes = [0u8; FINGERPRINT_KEY_LEN];
+    getrandom::fill(&mut key_bytes).expect("test randomness");
+    let key = ProjectFingerprintKey::from_bytes(key_bytes);
     let snapshot = CodeSnapshot {
         observed_at: 1_754_780_400_000,
         based_on_event_sequence: 0,
@@ -198,8 +201,11 @@ fn no_finding_content_survives_into_a_code_snapshot() {
     };
 
     let wire = serde_json::to_string(&snapshot).expect("serialize");
-    for secret in SECRETS {
-        assert!(!wire.contains(secret), "payload leaked {secret}:\n{wire}");
+    for private_text in PRIVATE_TEXT {
+        assert!(
+            !wire.contains(private_text),
+            "payload leaked {private_text}:\n{wire}"
+        );
     }
     // And the part that does travel is unresolvable without the key.
     assert!(!wire.contains("render.ts"), "{wire}");
