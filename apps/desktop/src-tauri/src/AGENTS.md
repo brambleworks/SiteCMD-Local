@@ -22,7 +22,7 @@ and outbound URL policy, credentials, and the client for the connected service. 
   required withheld-route count.
 - `connected_export.rs`: the versioned connection export and its file and environment readers.
   The export carries the site ID, fingerprint key version, and fingerprint key. An export with
-  an environment scope is refused with instructions to rotate it from the checkout.
+  an older format is refused with instructions to rotate it from the checkout.
 - `connected_ci.rs`, `deployment_input.rs`: CI submission, gate, and
   deployment contracts, payload decisions, and deployment flag parsing.
 - `http_client.rs` and `http_client/`: the shared pooled clients, bounded body readers,

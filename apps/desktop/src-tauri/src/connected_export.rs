@@ -109,12 +109,6 @@ struct ExportContent {
     fingerprint_key: String,
 }
 
-#[derive(Deserialize)]
-struct RetiredScopeField {
-    #[serde(rename = "environment_scope_key")]
-    _scope: serde::de::IgnoredAny,
-}
-
 impl Drop for ExportContent {
     fn drop(&mut self) {
         self.fingerprint_key.zeroize();
@@ -207,17 +201,15 @@ fn serialize_content(content: &ExportContent) -> Result<Zeroizing<Vec<u8>>, Stri
     Ok(serialized)
 }
 
+/// Any export this CLI can't decode, including an older format, gets the same next step.
+const UNREADABLE_EXPORT: &str = "SiteCMD can't read this connection export. Run `sitecmd connect <url> --rotate` from the repository checkout to write a new SITECMD_CONNECTION.";
+
 pub(crate) fn decode_site_connection(serialized: &str) -> Result<ImportedSiteConnection, String> {
     if serialized.len() > MAX_CONNECTION_EXPORT_BYTES {
         return Err("connection export is too large".into());
     }
-    let mut content: ExportContent = serde_json::from_str(serialized).map_err(|error| {
-        if error.is_data() && serde_json::from_str::<RetiredScopeField>(serialized).is_ok() {
-            "This connection export includes an unsupported environment scope. Run `sitecmd connect <url> --rotate` from the repository checkout to write a new SITECMD_CONNECTION.".to_string()
-        } else {
-            "connection export is not valid JSON".to_string()
-        }
-    })?;
+    let mut content: ExportContent =
+        serde_json::from_str(serialized).map_err(|_| UNREADABLE_EXPORT.to_string())?;
     validate_content(&content)?;
     let mut fingerprint_key = Zeroizing::new([0; KEY_LEN]);
     hex::decode_to_slice(&content.fingerprint_key, fingerprint_key.as_mut())
@@ -284,18 +276,29 @@ mod tests {
     }
 
     #[test]
-    fn export_with_retired_scope_field_reports_rotation_without_echoing_values() {
-        let export = serde_json::json!({
+    fn unreadable_exports_point_to_rotation_without_echoing_values() {
+        // Bug: a 2.2.x encrypted export failed as "not valid JSON" with no next step.
+        let scoped = serde_json::json!({
             "schema_version": 1,
             "site_id": "private-site-fixture",
             "environment_scope_key": "https://private-scope.example",
             "fingerprint_key_version": 3,
             "fingerprint_key": hex::encode([7; KEY_LEN]),
         });
-        assert_eq!(
-            decode_site_connection(&export.to_string()).unwrap_err(),
-            "This connection export includes an unsupported environment scope. Run `sitecmd connect <url> --rotate` from the repository checkout to write a new SITECMD_CONNECTION."
-        );
+        let encrypted = serde_json::json!({
+            "schema_version": 1,
+            "kdf": { "name": "argon2id", "salt": "private-salt-fixture" },
+            "cipher": { "name": "xchacha20poly1305", "ciphertext": "private-ciphertext-fixture" },
+        });
+        for export in [
+            scoped.to_string(),
+            encrypted.to_string(),
+            "private-text-fixture".to_string(),
+        ] {
+            let error = decode_site_connection(&export).unwrap_err();
+            assert_eq!(error, UNREADABLE_EXPORT);
+            assert!(!error.contains("private-"), "{error}");
+        }
     }
 
     #[test]

@@ -24,10 +24,10 @@ const ADDRESS: &str = "The address must be the site's https address, such as htt
 const WRITE_REFUSED: &str = "GitHub refused to write the connection secret. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.";
 const ROTATION_FAILED: &str = "SiteCMD couldn't save the new key to GitHub. \
     GitHub still has the old value and the old key is still active, so CI keeps working. \
-    Run sitecmd connect --rotate again after this attempt expires, which can take up to an hour.";
+    Run sitecmd connect <url> --rotate again after this attempt expires, which can take up to an hour.";
 const ROTATION_UNCONFIRMED: &str = "SiteCMD couldn't confirm the new key. \
     If the report didn't go through, SiteCMD still uses the old key and GitHub has the new value. \
-    In that case, CI submissions will fail until you run sitecmd connect --rotate again. \
+    In that case, CI submissions will fail until you run sitecmd connect <url> --rotate again. \
     Wait for this attempt to expire before retrying. It expires within an hour.";
 const DENIED: &str = "The request was denied in SiteCMD. Nothing was saved.";
 const EXPIRED: &str =

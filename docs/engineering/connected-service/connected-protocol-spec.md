@@ -463,7 +463,7 @@ is the record's identity epoch. Epoch migration uses complete coverage:
      not-yet-updated CI secret fails visibly in the user's own pipeline.
 - **Loss:** the key exists only in user custody, so losing every copy
   (every keychain entry, every export, the CI secret) is unrecoverable by
-  design. Recovery through `sitecmd connect --rotate` claims a new epoch,
+  design. Recovery through `sitecmd connect <url> --rotate` claims a new epoch,
   sends a project baseline, and reprovisions CI. Code occurrence records
   and correlation pairs recorded under the lost version become unresolvable
   history and are retired at completion. Web identity, deployments, and
@@ -1666,7 +1666,7 @@ site_url, key_version, rotation, repository }`. The required boolean
   for the unfinished connection automatically. While a rotation is staged,
   another approval answers `409 rotation_in_progress`. The staged rotation
   expires no later than one hour after code redemption. After it expires,
-  run `sitecmd connect --rotate` again to recover an unfinished rotation.
+  run `sitecmd connect <url> --rotate` again to recover an unfinished rotation.
 - **Minted bearer format.** Personal, CI, job, and connection tokens use
   `sitecmd_<kind>_` followed by 30 base62 body characters and a six-character
   base62 CRC32 checksum. The kinds are `pat`, `ci`, `job`, and `cnx`.
@@ -5010,7 +5010,7 @@ and exhausted retries, uses the connection recovery sentence for initial setup.
 After a rotation saves `SITECMD_CONNECTION`, the fallback confirms the saved
 secret and says "SiteCMD couldn't confirm the new key. If the report didn't go
 through, SiteCMD still uses the old key and GitHub has the new value. In that case,
-CI submissions will fail until you run sitecmd connect --rotate again. Wait for
+CI submissions will fail until you run sitecmd connect <url> --rotate again. Wait for
 this attempt to expire before retrying. It expires within an hour."
 For a first connection, the final success line follows the report's `workflow_state`: `installed`
 confirms the workflow is in place, `setup_pr_closed` explains that fixes await
