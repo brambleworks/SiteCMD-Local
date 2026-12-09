@@ -20,8 +20,10 @@ publish_package() (
   cd "$1"
   name=$(node -p 'require("./package.json").name')
   spec="$name@$VERSION"
+  # An empty answer is checked here: jq 1.6 (ubuntu-22.04) and jq 1.7 treat empty input differently.
   if published=$(npm view "$spec" dist.integrity --json 2>/dev/null); then
-    if ! packed=$(npm pack --json --dry-run | jq -er '.[0].integrity | strings | select(length > 0)') ||
+    if [ -z "$published" ] ||
+       ! packed=$(npm pack --json --dry-run | jq -er '.[0].integrity | strings | select(length > 0)') ||
        ! jq -e --arg packed "$packed" '. == $packed' <<<"$published" >/dev/null; then
       echo "::error::npm already has $spec with different or missing integrity." >&2
       return 1
@@ -29,7 +31,7 @@ publish_package() (
     echo "npm already has $spec with matching integrity."
     return 0
   fi
-  if ! jq -e '.error.code == "E404"' <<<"$published" >/dev/null; then
+  if [ -z "$published" ] || ! jq -e '.error.code == "E404"' <<<"$published" >/dev/null; then
     echo "::error::Could not check npm integrity for $spec." >&2
     return 1
   fi

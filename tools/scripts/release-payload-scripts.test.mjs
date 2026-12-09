@@ -63,6 +63,28 @@ function createUnsignedPayload({ cliTarget = LINUX_ARM, extraFields } = {}) {
   return { root, candidateHash: fileHash(manifest) };
 }
 
+/** A fake npm that logs its calls and answers `view` from NPM_VIEW and NPM_VIEW_STATUS. */
+function writeFakeNpm(root) {
+  fs.writeFileSync(
+    path.join(root, "npm"),
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$NPM_CALLS"
+case $1 in
+  pkg|publish) exit 0 ;;
+  view)
+    if [ "$3" = version ]; then printf '%s\\n' "$VERSION"; exit "$NPM_VIEW_STATUS"; fi
+    test "$3" = dist.integrity || exit 2
+    printf '%s\\n' "$NPM_VIEW"
+    exit "$NPM_VIEW_STATUS"
+    ;;
+  pack) printf '%s\\n' '[{"integrity":"sha512-local"}]' ;;
+  *) exit 2 ;;
+esac
+`,
+    { mode: 0o700 },
+  );
+}
+
 function run(script, cwd, env) {
   return spawnSync("bash", [path.join(SCRIPTS, script)], {
     cwd,
@@ -226,24 +248,7 @@ describe("release payload scripts", { timeout: 20_000 }, () => {
     (scenario, view, status, published) => {
       const root = createPackagedPayload();
       const calls = path.join(root, "npm-calls");
-      fs.writeFileSync(
-        path.join(root, "npm"),
-        `#!/bin/sh
-printf '%s\\n' "$*" >> "$NPM_CALLS"
-case $1 in
-  pkg|publish) exit 0 ;;
-  view)
-    if [ "$3" = version ]; then printf '%s\\n' "$VERSION"; exit "$NPM_VIEW_STATUS"; fi
-    test "$3" = dist.integrity || exit 2
-    printf '%s\\n' "$NPM_VIEW"
-    exit "$NPM_VIEW_STATUS"
-    ;;
-  pack) printf '%s\\n' '[{"integrity":"sha512-local"}]' ;;
-  *) exit 2 ;;
-esac
-`,
-        { mode: 0o700 },
-      );
+      writeFakeNpm(root);
 
       const result = run("publish-npm-packages.sh", root, {
         VERSION,
@@ -261,6 +266,33 @@ esac
       expect(log.match(/^publish /gm) ?? []).toHaveLength(published);
     },
   );
+
+  it.each([
+    ["missing_integrity", "0"],
+    ["empty_failure", "1"],
+  ])("npm_publish_refuses_an_empty_registry_answer_under_jq_1_6 (%s)", (scenario, viewStatus) => {
+    // Bug: on the release runner's jq 1.6, `jq -e` accepts empty input, so a version npm
+    // reported without integrity counted as already published and was skipped.
+    const root = createPackagedPayload();
+    const calls = path.join(root, "npm-calls");
+    writeFakeNpm(root);
+    const realJq = spawnSync("sh", ["-c", "command -v jq"], { encoding: "utf8" }).stdout.trim();
+    fs.writeFileSync(
+      path.join(root, "jq"),
+      `#!/bin/sh\ninput=$(cat)\nif [ -z "$input" ]; then exit 0; fi\nprintf '%s\\n' "$input" | exec "${realJq}" "$@"\n`,
+      { mode: 0o700 },
+    );
+    const result = run("publish-npm-packages.sh", root, {
+      VERSION,
+      PATH: `${root}${path.delimiter}${process.env.PATH}`,
+      RUNNER_TEMP: root,
+      NPM_CALLS: calls,
+      NPM_VIEW: "",
+      NPM_VIEW_STATUS: viewStatus,
+    });
+    expect(result.status, `${scenario}: ${result.stderr}`).toBe(1);
+    expect(fs.readFileSync(calls, "utf8").match(/^publish /gm) ?? []).toHaveLength(0);
+  });
 
   it("stages exactly the four CLI archives with their checksum sidecars", () => {
     // A missing or unexpected payload can enter the CLI signing plan.
