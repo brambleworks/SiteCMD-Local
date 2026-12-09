@@ -333,10 +333,7 @@ fn invalid_project_root_keeps_the_resolution_error() {
     };
     assert_eq!(
         error.to_string(),
-        format!(
-            "Could not resolve project root {}: {source}",
-            missing.display()
-        )
+        format!("Could not resolve the project root: {source}")
     );
 }
 
@@ -522,4 +519,17 @@ fn project_listing_rejects_paths_beyond_its_depth_budget() {
         list_project_with_limits(root.path(), 8, 1),
         Err(ListingError::Depth(1))
     ));
+}
+
+#[test]
+fn an_unresolvable_root_error_omits_the_supplied_path() {
+    // Bug: the root error repeated the path, so a secret passed as a path reached the log.
+    let parent = tempdir().unwrap();
+    let missing = parent.path().join("synthetic-key-deadbeefcafe");
+    let error = list_project(&missing).unwrap_err().to_string();
+    assert!(
+        error.starts_with("Could not resolve the project root"),
+        "{error}"
+    );
+    assert!(!error.contains("deadbeefcafe"), "{error}");
 }

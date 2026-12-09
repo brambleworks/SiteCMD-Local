@@ -27,8 +27,8 @@ pub(super) const MAX_PROJECT_DEPTH: usize = 48;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListingError {
-    #[error("Could not resolve project root {path}: {source}")]
-    Root { path: PathBuf, source: io::Error },
+    #[error("Could not resolve the project root: {0}")]
+    Root(#[source] io::Error),
     #[error("Could not read a project directory: {0}")]
     Directory(#[source] io::Error),
     #[error("Directory entry error: {0}")]
@@ -236,11 +236,7 @@ pub(super) fn list_project_with_limits(
     max_files: usize,
     max_depth: usize,
 ) -> Result<ProjectListing, ListingError> {
-    let root_error = |source| ListingError::Root {
-        path: root.to_owned(),
-        source,
-    };
-    let canonical_root = fs::canonicalize(root).map_err(root_error)?;
+    let canonical_root = fs::canonicalize(root).map_err(ListingError::Root)?;
     let dir = open_project_dir(&canonical_root).map_err(ListingError::Directory)?;
     let scope = GitignoreChain::for_root(&dir);
     let mut walker = Walker {
