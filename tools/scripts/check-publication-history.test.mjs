@@ -1064,7 +1064,6 @@ it("ignores_an_insteadof_mirror_when_pushinsteadof_reaches_the_push_server", () 
   expect(git(server, "rev-parse", branch)).toBe(clean);
 });
 
-// The fixture seeds a Git server before running the history guard and its Git subprocesses.
 it("distinguishes_a_rewritten_repository_path_with_trailing_whitespace", () => {
   // Trimming the resolved URL would conflate two distinct repository paths.
   const root = repository();
@@ -1073,39 +1072,43 @@ it("distinguishes_a_rewritten_repository_path_with_trailing_whitespace", () => {
   git(root, "config", `url.${publicUrl} .insteadOf`, publicUrl);
   expectRefusal(prePush(root, commit), commit, privatePath);
   expect(() => readFileSync(join(root, ".git", "local-ssh.log"))).toThrow(/ENOENT/);
-}, 15_000);
+});
 
-// The mirror case fetches from a local mirror and seeds a separate Git push server.
-it.each(["mirror", "hand-moved ref"])(
-  "ignores_a_%s_when_the_push_server_lacks_the_commit",
-  (kind) => {
-    // A tracking ref could claim engine commits were already public while the push server lacked them.
-    const root = repository();
-    const commit = commitFile(root, privatePath, "private\n");
-    git(
-      root,
-      "remote",
-      "add",
-      "tracking",
-      "https://tracking.example.net/brambleworks/SiteCMD-Local.git",
-    );
-    const tracking = "refs/remotes/tracking/main";
-    if (kind === "mirror") {
-      const mirror = join(root, ".git", "mirror.git");
-      git(root, "init", "--quiet", "--bare", mirror);
-      seedBare(mirror, root, commit);
-      git(root, "remote", "set-url", "--push", "tracking", pathToFileURL(mirror).href);
-      git(root, "fetch", "--quiet", pathToFileURL(mirror).href, `${branch}:${tracking}`);
-    } else {
-      git(root, "update-ref", tracking, commit);
-    }
-    const server = repository();
-    const unknown = commitFile(server, "README.md", "# Server only\n");
-    seedBare(join(root, ".git", "public.git"), server, unknown);
-    expectRefusal(prePush(root, commit), commit, privatePath);
-  },
-  15_000,
-);
+// Each case builds another Git repository and fetches objects into the push server.
+for (const [kind, timeout] of [
+  ["mirror", 9_000],
+  ["hand-moved ref", 7_000],
+]) {
+  it(
+    `ignores_a_${kind}_when_the_push_server_lacks_the_commit`,
+    () => {
+      // A tracking ref could claim engine commits were already public while the push server lacked them.
+      const root = repository();
+      const commit = commitFile(root, privatePath, "private\n");
+      git(
+        root,
+        "remote",
+        "add",
+        "tracking",
+        "https://tracking.example.net/brambleworks/SiteCMD-Local.git",
+      );
+      const tracking = "refs/remotes/tracking/main";
+      if (kind === "mirror") {
+        const mirror = join(root, ".git", "mirror.git");
+        git(root, "clone", "--quiet", "--bare", "--local", ".", mirror);
+        git(root, "remote", "set-url", "--push", "tracking", pathToFileURL(mirror).href);
+        git(root, "fetch", "--quiet", pathToFileURL(mirror).href, `${branch}:${tracking}`);
+      } else {
+        git(root, "update-ref", tracking, commit);
+      }
+      const server = repository();
+      const unknown = commitFile(server, "README.md", "# Server only\n");
+      seedBare(join(root, ".git", "public.git"), server, unknown);
+      expectRefusal(prePush(root, commit), commit, privatePath);
+    },
+    timeout,
+  );
+}
 
 it("names_the_push_url_when_the_server_cannot_list_refs", () => {
   // A failed remote lookup could leave the public boundary unverified.

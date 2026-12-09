@@ -100,7 +100,8 @@ access, and the Web Scan vocabulary.
   the WAL generation before copying and after staging. It retries once when either input
   changes and skips inspection if the retry is unstable. It removes the copies when inspection
   ends. Snapshot directories start with `sitecmd-sqlite-v1-`. The next SQLite inspection uses the
-  owner marker, process liveness, and lease to reclaim abandoned copies. See
+  owner marker and exclusive lease to reclaim abandoned copies. Unix audits print one notice when
+  other users can write to the temporary directory and the sticky bit is unset. See
   `sqlite_discovery_does_not_offer_an_oversized_database` in `engine_io_tests.rs`.
   Tests in `database_snapshot/sqlite.rs` cover the combined WAL budget, growth compared
   with pre-copy metadata, and refusal of writes through the inspection connection. Path scope

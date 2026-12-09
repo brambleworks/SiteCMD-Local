@@ -35,8 +35,9 @@ behavior lives in the runtime; see `../../src/cli/AGENTS.md`.
    default, reads `std::env::args_os`, rejects non-Unicode arguments with exit 2, and matches the
    first argument.
 2. The parser for that command builds the runtime's argument struct, such as
-   `sitecmd_runtime::cli::scan::ScanArgs`. Unexpected positional arguments are reported without
-   displaying the supplied value. `--help` and `-h` print help and exit 0.
+   `sitecmd_runtime::cli::scan::ScanArgs`. The shared `cli::arguments::unexpected_argument`
+   diagnostic omits positional values and displays only a valid option name before `=`.
+   Unexpected arguments point to the command's `--help`. `--help` and `-h` print help and exit 0.
 3. Asynchronous commands run on one Tokio runtime from `build_runtime` in `src/main.rs`.
 4. Results print to stdout. A failed local scan prints `Scan failed: ...` to stderr. In JSON
    mode, hosted scans include the error code in the stdout document, alongside the fresh

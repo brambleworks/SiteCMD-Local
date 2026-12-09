@@ -72,7 +72,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<PrepareJob
                 outputs = Some(PathBuf::from(super::next_value(&mut args, "--outputs")?))
             }
             "--path" => path = PathBuf::from(super::next_value(&mut args, "--path")?),
-            other => return Err(format!("Unknown option: {other}")),
+            token => return Err(crate::cli::arguments::unexpected_argument(token)),
         }
     }
     Ok(PrepareJobArgs {

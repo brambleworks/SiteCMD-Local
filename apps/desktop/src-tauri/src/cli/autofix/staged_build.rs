@@ -54,7 +54,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<BuildJobAr
             "--staged-sha256" => staged_sha256 = Some(super::next_value(&mut args, &flag)?),
             "--result-dir" => result_dir = Some(super::next_value(&mut args, &flag)?.into()),
             "--path" => path = super::next_value(&mut args, &flag)?.into(),
-            _ => return Err(format!("Unknown option: {flag}")),
+            token => return Err(crate::cli::arguments::unexpected_argument(token)),
         }
     }
     let staged_sha256 = staged_sha256

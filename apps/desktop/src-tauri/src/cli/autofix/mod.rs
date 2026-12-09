@@ -113,7 +113,7 @@ pub fn parse_args(args: Vec<String>) -> Result<AutofixCommand, String> {
         Some("prepare-job") => prepare_job::parse(args).map(AutofixCommand::PrepareJob),
         Some("build-job") => staged_build::parse(args).map(AutofixCommand::BuildJob),
         Some("publish-job") => publish_job::parse(args).map(AutofixCommand::PublishJob),
-        Some(other) => Err(format!("Unknown autofix command: {other}")),
+        Some(token) => Err(super::arguments::unexpected_argument(token)),
         None => Err(
             "autofix needs a command: apply, locate, prepare-job, build-job, or publish-job".into(),
         ),
@@ -322,7 +322,7 @@ mod tests {
     fn rejects_an_unknown_subcommand_and_a_missing_value() {
         assert!(parse_args(vec!["rewrite".into()])
             .unwrap_err()
-            .contains("Unknown autofix command"));
+            .contains("An extra argument was given."));
         assert!(parse_args(vec!["apply".into(), "--only".into()])
             .unwrap_err()
             .contains("--only"));

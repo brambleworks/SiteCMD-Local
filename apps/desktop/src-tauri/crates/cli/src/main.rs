@@ -1,5 +1,6 @@
 //! SiteCMD CLI for local scanning and connected CI/CD pipelines.
 
+use sitecmd_runtime::cli::arguments::unexpected_argument;
 use sitecmd_runtime::cli::check::{self, CheckArgs};
 use sitecmd_runtime::cli::connected::{self, GateArgs};
 use sitecmd_runtime::cli::connected_submit::{self, DeployArgs, SubmitArgs};
@@ -26,8 +27,6 @@ use autofix_dispatch::dispatch_autofix;
 use help::*;
 use validators::{parse_categories, parse_category, parse_fail_on, parse_positive_seconds};
 
-const EXTRA_ARGUMENT: &str = "An extra argument was given.";
-
 fn parse_init_args(mut args: impl Iterator<Item = String>) -> Result<InitArgs, String> {
     let mut url: Option<String> = None;
     let mut name: Option<String> = None;
@@ -45,16 +44,8 @@ fn parse_init_args(mut args: impl Iterator<Item = String>) -> Result<InitArgs, S
             "--yes" | "-y" => {
                 yes = true;
             }
-            t if t.starts_with('-') => {
-                return Err(format!("Unknown option: {}", t));
-            }
-            t => {
-                if url.is_none() {
-                    url = Some(t.to_string());
-                } else {
-                    return Err(EXTRA_ARGUMENT.into());
-                }
-            }
+            t if !t.starts_with('-') && url.is_none() => url = Some(token),
+            t => return Err(unexpected_argument(t)),
         }
     }
 
@@ -116,9 +107,14 @@ fn parse_scan_args(mut args: impl Iterator<Item = String>) -> Result<ScanArgs, S
                 connect_origin = Some(next_value(&mut args, "--connect-origin")?);
             }
             t if t.starts_with('-') => {
-                return Err(format!("Unknown option: {}", t));
+                return Err(unexpected_argument(t));
             }
-            _ => return Err("An extra argument was given. Use --url to set the scan URL.".into()),
+            t => {
+                return Err(format!(
+                    "{} Use --url to set the scan URL.",
+                    unexpected_argument(t)
+                ))
+            }
         }
     }
 
@@ -159,10 +155,7 @@ fn parse_fix_args(mut args: impl Iterator<Item = String>) -> Result<FixArgs, Str
             "--category" => {
                 category = Some(parse_category(&next_value(&mut args, "--category")?)?);
             }
-            t if t.starts_with('-') => {
-                return Err(format!("Unknown option: {}", t));
-            }
-            _ => return Err(EXTRA_ARGUMENT.into()),
+            t => return Err(unexpected_argument(t)),
         }
     }
 
@@ -195,10 +188,7 @@ fn parse_watch_args(mut args: impl Iterator<Item = String>) -> Result<WatchArgs,
             "--env" => {
                 env_name = Some(next_value(&mut args, "--env")?);
             }
-            t if t.starts_with('-') => {
-                return Err(format!("Unknown option: {}", t));
-            }
-            _ => return Err(EXTRA_ARGUMENT.into()),
+            t => return Err(unexpected_argument(t)),
         }
     }
 
@@ -229,10 +219,7 @@ fn parse_check_args(mut args: impl Iterator<Item = String>) -> Result<CheckArgs,
             "--fail-on" => {
                 fail_on = Some(parse_fail_on(&next_value(&mut args, "--fail-on")?)?);
             }
-            t if t.starts_with('-') => {
-                return Err(format!("Unknown option: {}", t));
-            }
-            _ => return Err(EXTRA_ARGUMENT.into()),
+            t => return Err(unexpected_argument(t)),
         }
     }
 
@@ -323,8 +310,7 @@ fn parse_connected_args(mut args: impl Iterator<Item = String>) -> Result<Submit
             "--path" => {
                 project_path = Some(next_value(&mut args, "--path")?.into());
             }
-            t if t.starts_with('-') => return Err(format!("Unknown option: {}", t)),
-            _ => return Err(EXTRA_ARGUMENT.into()),
+            t => return Err(unexpected_argument(t)),
         }
     }
     if !submit {
@@ -370,8 +356,7 @@ fn parse_deploy_args(mut args: impl Iterator<Item = String>) -> Result<DeployArg
                 token_env = next_value(&mut args, "--token-env")?;
                 validate_env_name(&token_env, "--token-env")?;
             }
-            t if t.starts_with('-') => return Err(format!("Unknown option: {}", t)),
-            _ => return Err(EXTRA_ARGUMENT.into()),
+            t => return Err(unexpected_argument(t)),
         }
     }
     Ok(DeployArgs {
@@ -426,8 +411,7 @@ fn parse_gate_args(mut args: impl Iterator<Item = String>) -> Result<GateArgs, S
             "--outputs" => {
                 outputs = Some(next_value(&mut args, "--outputs")?.into());
             }
-            t if t.starts_with('-') => return Err(format!("Unknown option: {}", t)),
-            _ => return Err(EXTRA_ARGUMENT.into()),
+            t => return Err(unexpected_argument(t)),
         }
     }
     Ok(GateArgs {
@@ -654,8 +638,11 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
 
-        _ => {
-            eprintln!("Error: Unknown command.\nRun `sitecmd --help` for available commands.");
+        t => {
+            eprintln!(
+                "Error: {}\nRun `sitecmd --help` for available commands.",
+                unexpected_argument(t)
+            );
             ExitCode::from(2)
         }
     }

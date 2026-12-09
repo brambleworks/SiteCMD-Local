@@ -92,24 +92,19 @@ fn reap_stale(parent: &Dir) -> io::Result<()> {
         let Some(name) = name.to_str() else {
             continue;
         };
-        let Some(pid) = snapshot_pid(name) else {
-            continue;
-        };
-        if owner_may_be_alive(pid) {
-            continue;
+        if is_snapshot_name(name) {
+            let _ = reap_snapshot(parent, name);
         }
-        let _ = reap_snapshot(parent, name);
     }
     Ok(())
 }
 
-fn snapshot_pid(name: &str) -> Option<i32> {
-    let (pid, nonce) = name.strip_prefix(PREFIX)?.split_once('-')?;
-    if !valid_nonce(nonce) {
-        return None;
-    }
-    let pid: i32 = pid.parse().ok()?;
-    (pid > 0).then_some(pid)
+fn is_snapshot_name(name: &str) -> bool {
+    name.strip_prefix(PREFIX)
+        .and_then(|suffix| suffix.split_once('-'))
+        .is_some_and(|(pid, nonce)| {
+            valid_nonce(nonce) && pid.parse::<i32>().is_ok_and(|pid| pid > 0)
+        })
 }
 
 fn valid_nonce(nonce: &str) -> bool {
@@ -128,7 +123,6 @@ fn reap_snapshot(parent: &Dir, name: &str) -> io::Result<()> {
     if !lease.metadata()?.is_file() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    lease.try_lock().map_err(io::Error::from)?;
     let mut marker = Vec::new();
     (&lease)
         .take(name.len() as u64 + 1)
@@ -136,6 +130,8 @@ fn reap_snapshot(parent: &Dir, name: &str) -> io::Result<()> {
     if marker != name.as_bytes() {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    // A snapshot creator holds the lease before writing the complete ownership marker.
+    lease.try_lock().map_err(io::Error::from)?;
     remove_snapshot(directory, lease)
 }
 
@@ -176,45 +172,19 @@ fn remove_snapshot(directory: Dir, lease: File) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn owner_may_be_alive(pid: i32) -> bool {
-    // SAFETY: A positive PID and signal zero only query process existence.
-    let result = unsafe { libc::kill(pid, 0) };
-    result == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-}
-
-#[cfg(windows)]
-fn owner_may_be_alive(pid: i32) -> bool {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
-
-    const SYNCHRONIZE: u32 = 0x0010_0000;
-    const ERROR_INVALID_PARAMETER: i32 = 87;
-    const WAIT_OBJECT_0: u32 = 0;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> RawHandle;
-        fn WaitForSingleObject(handle: RawHandle, milliseconds: u32) -> u32;
-    }
-
-    // SAFETY: Request a non-inheritable handle to wait on a positive PID.
-    let handle = unsafe { OpenProcess(SYNCHRONIZE, 0, pid as u32) };
-    if handle.is_null() {
-        return io::Error::last_os_error().raw_os_error() != Some(ERROR_INVALID_PARAMETER);
-    }
-    // SAFETY: OpenProcess returned a valid owned handle. A zero wait only probes its state.
-    let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-    unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) != WAIT_OBJECT_0 }
-}
-
-#[cfg(unix)]
 fn verify_temp_root(directory: &Dir) -> io::Result<()> {
     use cap_std::fs::MetadataExt;
     let metadata = directory.dir_metadata()?;
     // SAFETY: geteuid has no preconditions.
     let user = unsafe { libc::geteuid() };
-    if (metadata.uid() == 0 || metadata.uid() == user)
-        && (metadata.mode() & 0o022 == 0 || metadata.mode() & 0o1000 != 0)
-    {
+    if metadata.mode() & 0o022 != 0 && metadata.mode() & 0o1000 == 0 {
+        static NOTICE: std::sync::Once = std::sync::Once::new();
+        NOTICE.call_once(|| {
+            eprintln!("SQLite inspection was skipped because the temporary directory is writable by other users and doesn't have the sticky bit set.");
+        });
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if metadata.uid() == 0 || metadata.uid() == user {
         Ok(())
     } else {
         Err(io::ErrorKind::PermissionDenied.into())

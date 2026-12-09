@@ -20,8 +20,16 @@ struct EngineInfo<'a> {
 }
 
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<String, String> {
-    if args.next().as_deref() != Some("info") {
-        return Err(HELP.into());
+    let argument_error = |token: &str| {
+        format!(
+            "{}\nRun `sitecmd engine --help` for usage.",
+            super::arguments::unexpected_argument(token)
+        )
+    };
+    match args.next().as_deref() {
+        Some("info") => {}
+        Some(token) => return Err(argument_error(token)),
+        None => return Err(HELP.into()),
     }
     let mut json = false;
     let mut save = None;
@@ -36,7 +44,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<String, String> {
                         .ok_or("Missing path for --save")?,
                 );
             }
-            _ => return Err(format!("Unknown option: {option}")),
+            token => return Err(argument_error(token)),
         }
     }
 

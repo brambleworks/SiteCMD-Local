@@ -16,7 +16,8 @@ pub(crate) fn parse_login_args(
                     .ok_or("--connect-origin requires a URL")?;
                 connect_origin = Some(value);
             }
-            _ => return Err("expected only --connect-origin <url>".into()),
+            "--connect-origin" => return Err("--connect-origin can only be given once.".into()),
+            token => return Err(super::unexpected_argument(token)),
         }
     }
     Ok(LoginArgs { connect_origin })
@@ -34,7 +35,12 @@ pub(crate) fn dispatch_login(args: impl Iterator<Item = String>, logout: bool) -
     let parsed = match parse_login_args(args.into_iter()) {
         Ok(parsed) => parsed,
         Err(error) => {
-            eprintln!("{error}");
+            let hint = if logout {
+                "Run `sitecmd logout --help` for usage."
+            } else {
+                "Run `sitecmd login --help` for usage."
+            };
+            eprintln!("Error: {error}\n{hint}");
             return ExitCode::from(2);
         }
     };

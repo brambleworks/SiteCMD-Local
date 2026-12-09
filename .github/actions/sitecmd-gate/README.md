@@ -45,7 +45,7 @@ paths to the service. The CI token authorizes the request.
 ## One command, not a pipeline
 
 The action installs the CLI and runs `sitecmd gate`. There is no separate scan
-step, because the connection export already names the environment being graded
+step, because the connection export already names the site being graded
 and a second step would be a second chance to grade the wrong one. The gate
 audits the checkout in front of it, every time.
 

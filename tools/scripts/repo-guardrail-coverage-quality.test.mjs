@@ -576,7 +576,7 @@ it.each([
     "a test module named by a path attribute",
   ],
 ])("allows direct .sitecmd access in %s through %s", (file, planted) => {
-  const failures = guardrailFailuresFor(repoGuardrailFailures, (overlay) => {
+  const failures = guardrailFailuresFor(sitecmdArtifactFailures, (overlay) => {
     overlay.set(file, `${planted}${realRead(file)}`);
   });
   expect(failures).not.toContain(`${file} must use the shared bounded readers`);
@@ -584,7 +584,7 @@ it.each([
 
 it("rejects direct .sitecmd access in a module compiled outside tests", () => {
   expectGuardrailFailure(
-    repoGuardrailFailures,
+    sitecmdArtifactFailures,
     (overlay) => {
       const file = "apps/desktop/src-tauri/src/cli/fix.rs";
       overlay.set(

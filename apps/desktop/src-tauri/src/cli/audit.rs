@@ -112,15 +112,10 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<AuditArgs, S
                 inspect_local_databases = true;
             }
             "--help" | "-h" => return Err("help requested".into()),
-            option if option.starts_with('-') => {
-                return Err(format!("Unknown option: {option}"));
+            value if !value.starts_with('-') && project_path.is_none() => {
+                project_path = Some(PathBuf::from(token));
             }
-            value => {
-                if project_path.is_some() {
-                    return Err("An extra path argument was given.".into());
-                }
-                project_path = Some(PathBuf::from(value));
-            }
+            token => return Err(super::arguments::unexpected_argument(token)),
         }
     }
 

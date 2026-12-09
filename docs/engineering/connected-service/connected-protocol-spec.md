@@ -444,14 +444,11 @@ is the record's identity epoch. Epoch migration uses complete coverage:
      occurrences and correlation pairs from the previous version. Until
      completion, the previous version remains current for enforcement.
 
-     When an incomplete connection baseline completes a rotation, a group
-     with occurrences under the previous version and none in the new
-     baseline closes as "no longer tracked". This is a tracking closure.
-     It generates no resolved alert, fix attempt success, or verified good
-     credit. Consumers that count fixes exclude these closures. Groups with
-     occurrences under the new version stay open. A later finding reopens
-     a group closed as "no longer tracked". Complete rotation baselines
-     follow the existing lifecycle rules.
+     A completed connection rotation retires previous-version occurrences
+     without establishing absence. A group with no in-scope occurrence
+     under the current key is dormant. It keeps its stored state, drops
+     out of open issue counts and listings, and can't start a fix attempt.
+     It shows again when a later snapshot reports it under the current key.
 
   4. The rotation response and `GET /v1/sites/{site}/state` report the
      migration status: current version, pending claim if any, the key
@@ -1262,9 +1259,9 @@ snapshot }`, with one code snapshot with project coverage and the 4 MiB submissi
 under the approved connection token. It uses the desktop lane and the
 producer `connect:<code_id>`, with submission sequence 1. On a site with no
 `bootstrapped_at`, it imports an empty group set and the code snapshot as
-its bootstrap. An incomplete first baseline stores the coverage manifest
-the same way as an incomplete CI snapshot. Files the snapshot didn't read
-remain unscanned and count toward neither clean results nor verified absence.
+its bootstrap. Connect doesn't retain the coverage manifest or per-file
+scan records. An incomplete snapshot can't prove absence, so nothing it
+didn't read counts as clean or verified absent.
 For a rotation, Connect validates and stages the snapshot under the one-hour
 setup grant until the provisioning report commits. It can stage either
 complete or incomplete project coverage.

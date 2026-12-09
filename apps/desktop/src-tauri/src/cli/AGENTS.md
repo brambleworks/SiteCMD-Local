@@ -12,9 +12,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   lane and confines local fetches to loopback. Local text output strips control characters from
   issue titles and stack summaries.
 - `hosted/`: the account, request, polling, and report flow for public sites on the hosted scanner.
+- `arguments.rs`: shared diagnostics for unexpected arguments. Each command points to `--help`.
 - `audit.rs`, `audit_suppressions.rs`, `audit_interrupt.rs`: `sitecmd audit`, its report formats,
   baselines, the suppressions in the project's .sitecmd/config.json, and cooperative handling of
-  SIGINT, SIGTERM, and SIGHUP for Unix audits.
+  SIGINT, SIGTERM, and SIGHUP in Unix audits. It preserves inherited ignored signals.
 - `rules.rs`: `sitecmd rules`. `engine.rs`: `sitecmd engine info`.
 - `autofix/`: `sitecmd autofix apply` and the `prepare-job`, `build-job`, and `publish-job` stages
   used by GitHub Actions. `autofix/staged_build.rs`
@@ -84,8 +85,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   concurrent replacements, and stores that still need attention.
 - **Connection setup.** `connect` builds a candidate before requesting a code. On incomplete
   coverage, it warns on stderr with reasons and up to 20 skipped file paths, then requests the
-  code for either initial setup or `--rotate`. It reports a nonzero withheld-route count from the
-  baseline receipt to stderr before provisioning the connection secret. Secrets token requests,
+  code for either initial setup or `--rotate`. Unread files don't establish absence. On rotation,
+  groups with only previous-version occurrences stop appearing as open when the key takes effect.
+  It reports a nonzero withheld-route count from the baseline receipt to stderr before
+  provisioning the connection secret. Secrets token requests,
   GitHub public key reads, and secret writes retry transient failures. The old key stays active until the
   provisioning report commits. The failed-write and unconfirmed-report messages explain the CI
   impact and ask users to retry once the staged attempt expires. GitHub refusals keep their
@@ -181,6 +184,7 @@ Hosted and connected tests use loopback doubles; no account or external network 
 - `lane.rs`
 - `audit.rs`
 - `audit_interrupt.rs`
+- `arguments.rs`
 - `connected.rs`
 - `connected_submit.rs`
 - `credential_store.rs`

@@ -1,5 +1,6 @@
 //! Project configuration, scan artifacts, and connected-service commands.
 
+pub mod arguments;
 pub mod audit;
 #[cfg(unix)]
 pub mod audit_interrupt;

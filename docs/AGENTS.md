@@ -11,8 +11,8 @@ and accepted decisions only.
 - `engineering/engine-boundary.md`: how a reader verifies the CLI's filesystem and network
   boundary, SQLite snapshot cleanup, and the engine module's empty import list.
 - `engineering/connected-service/connected-protocol-spec.md`: the connected-service wire contract,
-  including the versioned `SITECMD_CONNECTION` export, incomplete connection baselines, staged
-  key rotation, App CI authority selection, explicit ordering seeds, the staged autofix workflow,
+  including the versioned `SITECMD_CONNECTION` export, incomplete connection baselines, dormant
+  groups after key rotation, App CI authority selection, explicit ordering seeds, the staged autofix workflow,
   the one-check read that serves a hosted fix guide, and the site list's `last_scan_at` (the latest
   applied scan). No surface carries a score.
 - `engineering/connected-service/alert-delivery-spec.md`: alert and report delivery.

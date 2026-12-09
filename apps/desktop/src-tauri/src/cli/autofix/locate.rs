@@ -32,7 +32,7 @@ pub(super) fn parse(mut args: impl Iterator<Item = String>) -> Result<LocateArgs
                 export = ExportSource::for_env(super::next_value(&mut args, "--connection-env")?)?;
             }
             "--check" => check = Some(super::next_value(&mut args, "--check")?),
-            other => return Err(format!("Unknown option: {other}")),
+            token => return Err(crate::cli::arguments::unexpected_argument(token)),
         }
     }
     Ok(LocateArgs {

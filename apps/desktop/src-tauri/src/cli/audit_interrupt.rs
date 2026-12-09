@@ -11,7 +11,7 @@ extern "C" fn on_interrupt(signal: libc::c_int) {
     INTERRUPTED.store(true, Ordering::Release);
 }
 
-/// Cancel on the first delivery of each signal and let repeated delivery use the OS default.
+/// Cancel on the first delivery of each handled signal and preserve inherited ignores.
 pub fn install() -> std::io::Result<Interrupt> {
     // SAFETY: sigaction is initialized before registration, and the handler only stores to an atomic.
     unsafe {
@@ -20,7 +20,13 @@ pub fn install() -> std::io::Result<Interrupt> {
         action.sa_flags = libc::SA_RESETHAND;
         libc::sigemptyset(&mut action.sa_mask);
         for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            if libc::sigaction(signal, &action, std::ptr::null_mut()) != 0 {
+            let mut inherited: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(signal, std::ptr::null(), &mut inherited) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if inherited.sa_sigaction != libc::SIG_IGN
+                && libc::sigaction(signal, &action, std::ptr::null_mut()) != 0
+            {
                 return Err(std::io::Error::last_os_error());
             }
         }

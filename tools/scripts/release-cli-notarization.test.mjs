@@ -5,8 +5,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { releaseCliFixture } from "./lib/release-cli-test-fixture.mjs";
 
-// The release scripts launch separate build, signing, notary, and archive commands.
-const RELEASE_TEST_TIMEOUT_MS = 15_000;
 const fixtures = [];
 const fixture = (options) => {
   const created = releaseCliFixture(options);
@@ -18,14 +16,14 @@ afterEach(() => {
   for (const created of fixtures.splice(0)) created.clean();
 });
 
-describe("CLI release notarization", { timeout: RELEASE_TEST_TIMEOUT_MS }, () => {
+describe("CLI release notarization", () => {
   let unsigned;
 
   beforeAll(() => {
     unsigned = releaseCliFixture();
     const result = unsigned.build();
     expect(result.status, result.stderr).toBe(0);
-  }, RELEASE_TEST_TIMEOUT_MS);
+  });
 
   afterAll(() => unsigned?.clean());
 
@@ -84,21 +82,28 @@ describe("CLI release notarization", { timeout: RELEASE_TEST_TIMEOUT_MS }, () =>
     expect(calls.some((call) => call.args.includes("stapler"))).toBe(false);
   });
 
-  it.each([
-    ["Invalid", { status: "Invalid" }],
+  // The signing script starts keychain, signature, archive, and notary subprocesses.
+  for (const [reason, options, timeout] of [
+    ["Invalid", { status: "Invalid" }, 6_000],
     ["In Progress", { status: "In Progress" }],
     ["missing status", { status: null }],
-    ["missing submission id", { id: null }],
-    ["transport failure", { submitExit: 1 }],
+    ["missing submission id", { id: null }, 8_000],
+    ["transport failure", { submitExit: 1 }, 7_000],
     ["unavailable notary log", { logFailure: true }],
-  ])("refuses to package a CLI with %s", (_name, options) => {
-    const created = fixture(options);
-    const result = sign(created);
-    expect(result.status, result.stderr).toBe(1);
-    expect(
-      fs.existsSync(path.join(created.root, "sitecmd-cli_1.5.0_darwin-universal.tar.gz")),
-    ).toBe(false);
-  });
+  ]) {
+    it(
+      `refuses to package a CLI with ${reason}`,
+      () => {
+        const created = fixture(options);
+        const result = sign(created);
+        expect(result.status, result.stderr).toBe(1);
+        expect(
+          fs.existsSync(path.join(created.root, "sitecmd-cli_1.5.0_darwin-universal.tar.gz")),
+        ).toBe(false);
+      },
+      timeout,
+    );
+  }
 
   it("assesses the standalone CLI's online notarization beside its signature", () => {
     const created = fixture();
@@ -113,6 +118,7 @@ describe("CLI release notarization", { timeout: RELEASE_TEST_TIMEOUT_MS }, () =>
     });
   });
 
+  // The signing script prepares the keychain and invokes codesign twice before comparing teams.
   it("rejects a CLI signed by another macOS team before notarization", () => {
     // The builder can submit a CLI signed by the wrong Developer ID team.
     const created = fixture();
@@ -125,8 +131,9 @@ describe("CLI release notarization", { timeout: RELEASE_TEST_TIMEOUT_MS }, () =>
     expect(
       fs.existsSync(path.join(created.root, "sitecmd-cli_1.5.0_darwin-universal.tar.gz")),
     ).toBe(false);
-  });
+  }, 7_000);
 
+  // This case signs and notarizes the binary, then extracts it and runs three signature checks.
   it("rejects a signed macOS archive whose team differs from its fragment", () => {
     // Valid macOS signatures can belong to a team other than the one recorded for the release.
     const created = fixture();
@@ -138,13 +145,14 @@ describe("CLI release notarization", { timeout: RELEASE_TEST_TIMEOUT_MS }, () =>
       name: "codesign",
       args: ["-dv", "--verbose=4", "cli-check/sitecmd"],
     });
-  });
+  }, 7_000);
 
+  // This case signs, notarizes, and then runs the archive and signature verifier.
   it("fails artifact verification when the CLI's online notarization is refused", () => {
     const created = fixture({ assessmentFailure: true });
     expect(sign(created).status).toBe(0);
     created.prepareVerification();
     const result = created.run("verify-unix-artifacts.sh", { EXPECTED_VERSION: "1.5.0" });
     expect(result.status, result.stderr).toBe(1);
-  });
+  }, 7_000);
 });

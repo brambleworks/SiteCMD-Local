@@ -326,9 +326,9 @@ fn warn_incomplete_coverage(
         notice(stderr, note)?;
     }
     let outcome = if rotate {
-        "When the new key takes effect, issues found only in files this scan couldn't read will close as \"no longer tracked\". They'll reopen if a later connected scan finds them again."
+        "After the new key takes effect, issues found only in files this scan couldn't read stop showing as open issues until a later connected scan finds them again."
     } else {
-        "On a first connection, SiteCMD records files Code Scan couldn't read as not scanned. Only scanned files can count as clean."
+        "Nothing in files Code Scan couldn't read counts as fixed or clean."
     };
     notice(stderr, outcome)
 }

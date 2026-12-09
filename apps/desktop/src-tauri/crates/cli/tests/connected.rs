@@ -18,6 +18,18 @@ fn extra_connection_argument_never_echoes_an_expanded_secret() {
         &["check"],
         &["rules"],
         &["audit", "."],
+        &["login"],
+        &["logout"],
+        &["connect", "https://example.com"],
+        &["autofix", "locate"],
+        &["autofix", "prepare-job", "job_0123456789abcdef"],
+        &["autofix", "publish-job", "job_0123456789abcdef"],
+        &["autofix", "apply"],
+        &["autofix", "build-job", "job_0123456789abcdef"],
+        &["engine", "info"],
+        &["autofix"],
+        &["engine"],
+        &[],
     ] {
         let output = Command::new(cli_binary())
             .args(args)
@@ -26,11 +38,73 @@ fn extra_connection_argument_never_echoes_an_expanded_secret() {
             .unwrap();
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(2));
-        assert!(!stderr.contains(fragment), "{stderr}");
+        assert!(!stderr.contains("fingerprint_key"), "{args:?}");
+        assert!(!stderr.contains("synthetic-key-fixture"), "{args:?}");
+        assert!(stderr.contains("An extra argument was given."), "{args:?}");
+        let command = args
+            .first()
+            .map_or(String::new(), |name| format!(" {name}"));
         assert!(
-            stderr.contains(&format!("sitecmd {} --help", args[0])),
-            "{stderr}"
+            stderr.contains(&format!("sitecmd{command} --help")),
+            "{args:?}"
         );
+    }
+}
+
+#[test]
+fn unknown_connection_option_never_echoes_an_inline_secret() {
+    let field = "fingerprint_key";
+    let key = "synthetic-key-fixture";
+    let site = "synthetic-site-fixture";
+    let value = format!("{{site_id:{site},{field}:{key}}}");
+    for args in [
+        &["gate"][..],
+        &["connected"],
+        &["deploy"],
+        &["init"],
+        &["scan"],
+        &["fix"],
+        &["watch"],
+        &["check"],
+        &["rules"],
+        &["audit"],
+        &["connect"],
+        &["login"],
+        &["logout"],
+        &["autofix", "locate"],
+        &["autofix", "prepare-job", "job_0123456789abcdef"],
+        &["autofix", "publish-job", "job_0123456789abcdef"],
+        &["autofix", "apply"],
+        &["autofix", "build-job", "job_0123456789abcdef"],
+        &["engine", "info"],
+        &["autofix"],
+        &["engine"],
+        &[],
+    ] {
+        for (token, diagnostic) in [
+            (
+                format!("--connection-export={value}"),
+                "Unknown option: --connection-export",
+            ),
+            (format!("--{value}"), "Unknown option."),
+        ] {
+            let output = Command::new(cli_binary())
+                .args(args)
+                .arg(token)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(output.status.code(), Some(2), "{args:?}");
+            assert!(!stderr.contains(field), "{args:?}");
+            assert!(!stderr.contains(key), "{args:?}");
+            assert!(!stderr.contains(site), "{args:?}");
+            assert!(stderr.contains(diagnostic), "{args:?}");
+            let command = args.first().copied().unwrap_or("scan");
+            assert!(
+                stderr.contains(&format!("sitecmd {command} --help")),
+                "{args:?}"
+            );
+        }
     }
 }
 

@@ -30,9 +30,11 @@ The module returns findings to the host, which formats the report.
 Opt-in SQLite inspection copies the database and any WAL into a temporary
 directory whose name starts with `sitecmd-sqlite-v1-`. Normal exit and
 cooperative cancellation remove the copies. On Unix, a first SIGINT,
-SIGTERM, or SIGHUP cancels the audit cooperatively. The next SQLite
-inspection checks the same temporary location for abandoned copies and
-removes recognized snapshots whose owning process has exited.
+SIGTERM, or SIGHUP cancels the audit cooperatively when the process inherits
+a non-ignored disposition. The next SQLite inspection checks the same
+temporary location and removes recognized snapshots with unheld leases.
+If other users can write to the temporary directory and the sticky bit is
+unset, Unix audits print a notice and skip SQLite inspection.
 
 ## 2. Inspect the shipped module
 

@@ -53,8 +53,7 @@ fn parse_format(mut args: impl Iterator<Item = String>) -> Result<bool, String> 
                     _ => return Err(format!("Unknown format: {value}. Use: text, json")),
                 };
             }
-            option if option.starts_with('-') => return Err(format!("Unknown option: {option}")),
-            _ => return Err(super::EXTRA_ARGUMENT.into()),
+            token => return Err(super::unexpected_argument(token)),
         }
     }
     Ok(json)

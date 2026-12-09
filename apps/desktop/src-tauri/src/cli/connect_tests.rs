@@ -585,7 +585,7 @@ mod standin_coverage {
             .any(|expected| *path == format!("{expected}: file is not text"))));
         assert_eq!(
             hint,
-            "Run sitecmd audit --format json to list every skipped file.\nTo scan a skipped file, address the reason listed for it, then run sitecmd audit from the checkout.\nPut files that should be outside the audit in a directory listed in .gitignore.\nOn a first connection, SiteCMD records files Code Scan couldn't read as not scanned. Only scanned files can count as clean.\n"
+            "Run sitecmd audit --format json to list every skipped file.\nTo scan a skipped file, address the reason listed for it, then run sitecmd audit from the checkout.\nPut files that should be outside the audit in a directory listed in .gitignore.\nNothing in files Code Scan couldn't read counts as fixed or clean.\n"
         );
     }
 
@@ -619,7 +619,7 @@ mod standin_coverage {
             "Run sitecmd audit --format json to list every skipped file.",
             "To scan a skipped file, address the reason listed for it, then run sitecmd audit from the checkout.",
             "Put files that should be outside the audit in a directory listed in .gitignore.",
-            "When the new key takes effect, issues found only in files this scan couldn't read will close as \"no longer tracked\". They'll reopen if a later connected scan finds them again.",
+            "After the new key takes effect, issues found only in files this scan couldn't read stop showing as open issues until a later connected scan finds them again.",
         ] {
             assert!(warning.lines().any(|actual| actual == line), "{warning}");
         }
