@@ -14,6 +14,8 @@ const GH_PROMPT: &str = "Add both secrets with the GitHub CLI? [y/N]";
 const MANUAL_PROMPT: &str = "Press Enter after adding both secrets, or type q to quit.";
 const STOPPED: &str = "Secret setup stopped before confirmation.";
 const DISPLAY_FAILED: &str = "SiteCMD couldn't display the repository secrets.";
+// Each stdin write must fit in the minimum atomic write size of an empty pipe.
+const MAX_GITHUB_CLI_SECRET_BYTES: usize = 512;
 
 #[derive(Clone, Copy)]
 pub(super) struct GitHubCli<'a> {
@@ -53,7 +55,9 @@ pub(super) fn provision(
     input: &mut impl BufRead,
     output: &mut impl Write,
 ) -> Result<(), &'static str> {
-    if gh.can_manage_secrets(repository) {
+    if ci_token.len().max(connection.len()) <= MAX_GITHUB_CLI_SECRET_BYTES
+        && gh.can_manage_secrets(repository)
+    {
         notice(output, GH_PROMPT)
             .map_err(|_| "SiteCMD couldn't display the secret setup prompt.")?;
         let answer = read_answer(input).ok_or(STOPPED)?;
@@ -91,7 +95,8 @@ pub(super) fn provision(
         notice(output, MANUAL_PROMPT).map_err(|_| DISPLAY_FAILED)?;
         match read_answer(input).as_deref() {
             Some("") => return Ok(()),
-            None | Some("q") => return Err(STOPPED),
+            None => return Err(STOPPED),
+            Some(answer) if answer.trim().eq_ignore_ascii_case("q") => return Err(STOPPED),
             Some(_) => {}
         }
     }
@@ -110,10 +115,6 @@ impl GitHubCli<'_> {
     }
 
     fn set_secret(self, repository: &str, name: &str, value: &[u8]) -> Outcome {
-        // Keep writes within the minimum atomic write size of an empty pipe.
-        if value.len() > 512 {
-            return Outcome::Failed;
-        }
         self.run(&["secret", "set", name, "--repo", repository], Some(value))
     }
 

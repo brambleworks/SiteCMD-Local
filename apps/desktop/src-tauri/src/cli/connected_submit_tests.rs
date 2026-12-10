@@ -787,6 +787,7 @@ async fn unbound_tokens_send_a_signed_upload_without_inventing_ordering() {
         let payload: serde_json::Value =
             serde_json::from_str(upload.split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(payload["deployment"]["commit_sha"], sha);
+        assert_eq!(payload["snapshot"]["code_basis"]["commit_sha"], sha);
         assert!(payload["deployment"].get("ordering").is_none());
         assert!(payload["deployment"].get("published").is_none());
         assert_eq!(
@@ -826,38 +827,118 @@ async fn ordered_deployment_from_github_actions_carries_the_oidc_witness() {
 }
 
 #[tokio::test]
-async fn unresolved_short_deployment_commit_stops_before_any_request() {
+async fn github_actions_deploy_with_an_unattested_token_preserves_the_short_commit() {
+    let (_repo, checkout, _) = clean_checkout();
+    for explicit_ordering in [false, true] {
+        let mut args = deploy_args("SITECMD_TEST_UNATTESTED_DEPLOY");
+        args.deployment.commit_sha = "0000000".parse().unwrap();
+        if explicit_ordering {
+            apply_publish_ordering_from_head(&deployment_head(None), &mut args.deployment).unwrap();
+        }
+        let (_, requests) = respond_during(
+            vec![
+                (UNATTESTED_HEAD.into(), "200 OK"),
+                (ENTITLEMENT_SUSPENDED_PROBLEM.into(), "403 Forbidden"),
+            ],
+            async |origin| {
+                deploy(
+                    args,
+                    &checkout,
+                    through(&origin),
+                    github_oidc_env,
+                    async |_| panic!("an unattested deploy must not request a witness"),
+                )
+                .await
+            },
+        )
+        .await;
+        assert_eq!(requests.len(), 2, "unattested deploy never sent its commit");
+        let record = &requests[1];
+        assert!(request_line(record).starts_with("POST "));
+        assert!(!record.contains("x-github-oidc-token:"));
+        let payload: serde_json::Value =
+            serde_json::from_str(record.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(payload["commit_sha"], "0000000");
+    }
+}
+
+#[tokio::test]
+async fn github_actions_upload_with_an_unattested_token_preserves_the_short_commit() {
+    let (_repo, checkout, _) = clean_checkout();
+    let storage = tempfile::tempdir().unwrap();
+    for first_attestation in ["unattested", "github_oidc"] {
+        let args = live_submit_args(
+            storage.path(),
+            "SITECMD_TEST_UNATTESTED_UPLOAD",
+            Some(checkout.clone()),
+            "0000000",
+        );
+        let first_head = serde_json::json!({
+            "submission_attestation": first_attestation,
+            "ordering_authority": null
+        });
+        let (result, requests) = respond_during(
+            vec![
+                (first_head.to_string(), "200 OK"),
+                (UNATTESTED_HEAD.into(), "200 OK"),
+                ("{}".into(), "200 OK"),
+            ],
+            async |origin| {
+                submit(
+                    args,
+                    through(&origin),
+                    &mut std::io::sink(),
+                    audit_checkout,
+                    github_oidc_env,
+                    async |_| panic!("an unattested upload must not request a witness"),
+                )
+                .await
+            },
+        )
+        .await;
+        assert!(
+            result.is_ok(),
+            "unattested upload rejected the short commit"
+        );
+        assert_eq!(requests.len(), 3);
+        let upload = &requests[2];
+        assert!(request_line(upload).contains("/sync/ci"));
+        assert!(!upload.contains("x-github-oidc-token:"));
+        let payload: serde_json::Value =
+            serde_json::from_str(upload.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(payload["deployment"]["commit_sha"], "0000000");
+    }
+}
+
+#[tokio::test]
+async fn unresolved_short_witnessed_deployment_commit_stops_before_oidc_and_post() {
     let (_repo, checkout, _) = clean_checkout();
     let mut args = deploy_args("SITECMD_TEST_DEPLOY_UNRESOLVED");
     args.deployment.commit_sha = "0000000".parse().unwrap();
-    let (result, requests) = respond_during(
-        vec![
-            (github_head("run-41"), "200 OK"),
-            (ENTITLEMENT_SUSPENDED_PROBLEM.into(), "403 Forbidden"),
-        ],
-        async |origin| {
+    let (result, requests) =
+        respond_during(vec![(github_head("run-41"), "200 OK")], async |origin| {
             let result = deploy(
                 args,
                 &checkout,
                 through(&origin),
                 github_oidc_env,
-                async |_| Ok(Zeroizing::new("oidc-witness".into())),
+                async |_| panic!("an unresolved commit must not request a witness"),
             )
             .await;
             settle(result, |notice| notice)
-        },
-    )
-    .await;
+        })
+        .await;
     assert_eq!(
         requests.len(),
-        0,
-        "the CLI contacted SiteCMD before resolving the commit"
+        1,
+        "the CLI sent the deployment before resolving the commit"
     );
+    assert!(request_line(&requests[0]).starts_with("GET "));
     assert!(result.unwrap_err().contains("full 40-character commit SHA"));
 }
 
 #[tokio::test]
-async fn unresolved_short_upload_commit_stops_before_the_first_head_read() {
+async fn unresolved_short_witnessed_upload_commit_stops_before_oidc_and_post() {
     let (_repo, checkout, _) = clean_checkout();
     let storage = tempfile::tempdir().unwrap();
     let args = live_submit_args(
@@ -866,15 +947,28 @@ async fn unresolved_short_upload_commit_stops_before_the_first_head_read() {
         Some(checkout),
         "0000000",
     );
-    let result = submit(
-        args,
-        |_| panic!("could not resolve the commit before contacting SiteCMD"),
-        &mut std::io::sink(),
-        |_| panic!("could not resolve the commit before auditing"),
-        github_oidc_env,
-        async |_| panic!("could not resolve the commit before requesting a witness"),
+    let (result, requests) = respond_during(
+        vec![
+            (UNATTESTED_HEAD.into(), "200 OK"),
+            (github_head("run-41"), "200 OK"),
+        ],
+        async |origin| {
+            submit(
+                args,
+                through(&origin),
+                &mut std::io::sink(),
+                audit_checkout,
+                github_oidc_env,
+                async |_| panic!("an unresolved commit must not request a witness"),
+            )
+            .await
+        },
     )
     .await;
+    assert_eq!(requests.len(), 2);
+    assert!(requests
+        .iter()
+        .all(|request| request_line(request).starts_with("GET ")));
     assert!(settle(result, |notice| notice)
         .unwrap_err()
         .contains("full 40-character commit SHA"));
@@ -1324,18 +1418,14 @@ async fn a_deployment_record_refused_as_inactive_says_it_was_not_recorded() {
 }
 
 #[tokio::test]
-async fn a_published_deployment_refused_at_its_only_door_says_it_was_not_recorded() {
-    // Explicit ordering skips the head read, so the record, which carries the
-    // deployment, is the first and only door.
+async fn an_explicit_ordered_deployment_refused_at_the_record_says_it_was_not_recorded() {
     let mut args = deploy_args("SITECMD_TEST_PUBLISHED_INACTIVE");
     apply_publish_ordering_from_head(&deployment_head(None), &mut args.deployment)
         .expect("publish ordering");
-    let (origin, captured) = respond_in_sequence(vec![(
-        ACCOUNT_INACTIVE_PROBLEM
-            .parse()
-            .expect("fixture identifier"),
-        "403 Forbidden",
-    )])
+    let (origin, captured) = respond_in_sequence(vec![
+        (github_head("run-41"), "200 OK"),
+        (ACCOUNT_INACTIVE_PROBLEM.into(), "403 Forbidden"),
+    ])
     .await;
 
     let output = settle(
@@ -1356,9 +1446,10 @@ async fn a_published_deployment_refused_at_its_only_door_says_it_was_not_recorde
         "{output}"
     );
     let requests = captured.await.expect("capture");
-    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert!(requests[1].contains("x-github-oidc-token: oidc-witness\r\n"));
     assert_eq!(
-        request_line(&requests[0]),
+        request_line(&requests[1]),
         "POST /v1/sites/site_cli_submit/deployments HTTP/1.1"
     );
 }

@@ -79,6 +79,19 @@ async fn quit_or_eof_at_manual_prompt_never_reports_the_secrets_as_added() {
 }
 
 #[tokio::test]
+async fn uppercase_or_padded_q_quits_manual_setup_before_enter_can_confirm() {
+    for input in [b"Q\n\n".as_slice(), b"q \n\n", b" \tQ \n\n"] {
+        let harness = Harness::new(success(1)).await;
+        let (result, output) = harness
+            .run_with(Cursor::new(input), harness.missing_gh().as_os_str())
+            .await;
+        assert!(result.is_err(), "a padded or uppercase q did not quit");
+        assert_manual(&output);
+        assert!(!harness.routes().iter().any(|route| route == CONFIRM));
+    }
+}
+
+#[tokio::test]
 async fn expired_connection_at_each_bearer_door_says_to_run_connect_again() {
     for step in 2..=4 {
         let mut replies = success(1);

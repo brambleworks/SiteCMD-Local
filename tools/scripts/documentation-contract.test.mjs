@@ -69,7 +69,7 @@ function checkCountClaims(source) {
 }
 
 describe("maintained CLI documentation", () => {
-  it("gates pull requests and pushes and uploads even when the push gate fails", () => {
+  it("gates pull requests and uploads on pushes after setup even when the gate fails", () => {
     const example = read("README.md").split("### Example GitHub Actions workflow")[1];
     const source = example.match(/```yaml\n([\s\S]*?)\n```/)[1];
     const workflow = workflowFields(source);
@@ -83,6 +83,7 @@ describe("maintained CLI documentation", () => {
     const setup = steps.find((step) => scalar(step.get("uses"))?.includes("/setup-sitecmd@"));
     expect.soft(scalar(setup.get("uses"))).toMatch(/@[a-f0-9]{40}$/);
     expect.soft(setup.get("uses").comment).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect.soft(scalar(setup.get("id"))).toBe("install");
     const gate = steps.find((step) => runCommand(step)?.startsWith("sitecmd gate"));
     const submit = steps.find((step) => runCommand(step)?.startsWith("sitecmd connected --submit"));
     expect.soft(runCommand(gate)).toBe("sitecmd gate");
@@ -93,7 +94,9 @@ describe("maintained CLI documentation", () => {
       "${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}";
     expect(scalar(gate.get("if"))).toBe(withSecrets);
     expect(scalar(setup.get("if"))).toBe(withSecrets);
-    expect(scalar(submit.get("if"))).toBe("${{ !cancelled() && github.event_name == 'push' }}");
+    expect(scalar(submit.get("if"))).toBe(
+      "${{ !cancelled() && github.event_name == 'push' && steps.install.outcome == 'success' }}",
+    );
     expect(runCommand(submit)).toContain('--commit "$GITHUB_SHA"');
     expect(gate.has("continue-on-error")).toBe(false);
     expect(job.has("continue-on-error")).toBe(false);

@@ -2777,15 +2777,18 @@ CI token:
   `submission_attestation: "github_oidc"`. The CLI sends that upload signed
   and without ordering. It uses an authority furnished by a subsequent head
   read to form future ordered claims, including after rotation.
-- **Ordered deployment writes.** The CLI sends the GitHub Actions witness
-  in `X-GitHub-OIDC-Token` on `POST /v1/sites/{site}/deployments` when the
-  write claims publish order. If it can't obtain the witness, it stops before
-  posting the deployment.
+- **Ordered deployment writes.** The CLI reads `deployment-head` to
+  determine whether the token uses GitHub OIDC, including when the person
+  supplied ordering flags. For an ordered write using GitHub OIDC, it sends
+  the witness in `X-GitHub-OIDC-Token` on `POST /v1/sites/{site}/deployments`.
+  If it can't obtain the witness, it stops before posting the deployment.
 - **Witnessed commit SHA.** Deployment records and CI submissions carrying
   a GitHub Actions witness send the full 40-character `commit_sha`. The
-  server checks it against the witness exactly. In GitHub Actions, the CLI
-  expands a short `--commit` in the checkout before contacting the server
-  and stops locally if it can't resolve the prefix to one commit.
+  server checks it against the witness exactly. After reading the head for
+  a witnessed write, the CLI expands a short `--commit` in the checkout
+  and stops before requesting a witness or sending the write if it can't
+  resolve the prefix to one commit. Unattested writes preserve the supplied
+  `--commit` value.
 - **Runtime verification.** Completing a runtime or dead-click fix attempt
   requires a `fix_commit_sha` attested by CI. A completion without attestation
   answers `403 runtime_attestation_required`.
@@ -4611,8 +4614,10 @@ calls `gh secret set` only after an affirmative answer and sends each value
 on stdin. With no usable `gh`, a declined prompt, or a first write failure,
 it shows the repository's Actions secret settings link and each value once.
 Every GitHub CLI call has a 15-second timeout. A timeout uses manual setup,
-even when the first secret was written. The person presses Enter after adding
-the secrets or types q to quit. Any other text repeats the prompt without
+even when the first secret was written. If either value exceeds 512 bytes,
+the CLI shows both values for manual setup. The person presses Enter after
+adding the secrets or types q to quit. The quit response accepts either case
+and surrounding whitespace. Any other text repeats the prompt without
 showing the values again. A definitive second-write failure, EOF, or quitting
 leaves the provisioning report unsent and instructs the person to run the
 command again.

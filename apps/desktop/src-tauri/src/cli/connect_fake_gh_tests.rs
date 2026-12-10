@@ -102,6 +102,33 @@ async fn affirmative_gh_choice_puts_both_secrets_only_on_stdin() {
     assert_eq!(harness.routes().last().unwrap(), CONFIRM);
 }
 
+#[test]
+fn either_oversized_secret_uses_manual_setup_once_without_starting_gh() {
+    let oversized = "x".repeat(513);
+    let connection = r#"{"schema_version":1,"site_id":"site-repo","fingerprint_key_version":1}"#;
+    for (ci_token, export) in [
+        (oversized.as_str(), connection),
+        (CI_TOKEN, oversized.as_str()),
+    ] {
+        let gh = FakeGh::new(0, 0, 0, 0);
+        let mut output = Vec::new();
+        let result = super::super::connect_secrets::provision(
+            GitHubCli::new(Some(gh.0.path().as_os_str())),
+            "example-org/example-site",
+            ci_token.as_bytes(),
+            export.as_bytes(),
+            &mut Cursor::new(b"y\n\n"),
+            &mut output,
+        );
+        assert!(result.is_ok(), "an oversized secret prevented manual setup");
+        let display = std::str::from_utf8(&output).unwrap();
+        assert!(display.contains(MANUAL));
+        assert_eq!(display.matches(ci_token).count(), 1);
+        assert_eq!(display.matches(export).count(), 1);
+        assert!(!gh.0.path().join("calls").exists(), "gh was invoked");
+    }
+}
+
 #[tokio::test]
 async fn declining_gh_or_pressing_enter_defaults_to_manual() {
     for input in [b"n\n\n".as_slice(), b"\n\n"] {

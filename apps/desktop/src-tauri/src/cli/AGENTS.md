@@ -69,8 +69,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   CI commands read `SITECMD_CONNECTION` by default or use `--connection-env` or
   `--connection-export`.
   Submit and deploy reject a selected publish authority with neither a current deployment
-  nor a publish watermark. In GitHub Actions, both resolve an abbreviated commit to a single
-  full SHA before contacting the service. An authority mismatch points to the chosen workflow.
+  nor a publish watermark. Both resolve an abbreviated commit to a single full SHA before
+  requesting a GitHub Actions witness. An authority mismatch points to the chosen workflow.
   The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard and the token is stored for that origin.

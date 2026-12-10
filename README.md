@@ -152,6 +152,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: brambleworks/SiteCMD-Local/.github/actions/setup-sitecmd@02710ea860eb85a232ea2c11432e4bbd7a152283 # v2.3.0
+        id: install
         if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
         with:
           version: "2.4.0"
@@ -162,7 +163,7 @@ jobs:
           SITECMD_CONNECTION: ${{ secrets.SITECMD_CONNECTION }}
         run: sitecmd gate
       - name: Submit findings
-        if: ${{ !cancelled() && github.event_name == 'push' }}
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.install.outcome == 'success' }}
         env:
           SITECMD_CI_TOKEN: ${{ secrets.SITECMD_CI_TOKEN }}
           SITECMD_CONNECTION: ${{ secrets.SITECMD_CONNECTION }}

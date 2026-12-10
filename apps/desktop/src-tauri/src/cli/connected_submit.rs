@@ -102,9 +102,6 @@ async fn submit(
     };
     let connection = args.connection_export.open()?;
     let root = checkout_root(args.project_path.as_deref())?;
-    if !args.dry_run {
-        prepare_actions_commit(&mut args.deployment, &root, &get_env)?;
-    }
     let client = token
         .as_ref()
         .map(|token| connect(token.trim()))
@@ -126,18 +123,13 @@ async fn submit(
     if let Some(notice) = audit_summary.notice() {
         eprintln!("{notice}");
     }
-    let snapshot = build_candidate_snapshot(
-        &connection,
-        &audit_summary,
-        Some(&args.deployment.commit_sha),
-    )?;
-    let findings = snapshot.occurrences.len();
-    let basis = snapshot.code_basis.kind;
     let request = if let Some(client) = &client {
-        audit_summary.write_coverage_notice(&snapshot.coverage, stderr)?;
         let head = read_submission_head(client, &connection.site_id, &args.token_env).await?;
         let request = oidc_request(client, &head)?;
         apply_submission_publish_ordering(&head, request.is_some(), &mut args.deployment)?;
+        if request.is_some() {
+            prepare_actions_commit(&mut args.deployment, &root)?;
+        }
         args.deployment.validate()?;
         request
     } else {
@@ -146,6 +138,16 @@ async fn submit(
         }
         None
     };
+    let snapshot = build_candidate_snapshot(
+        &connection,
+        &audit_summary,
+        Some(&args.deployment.commit_sha),
+    )?;
+    if client.is_some() {
+        audit_summary.write_coverage_notice(&snapshot.coverage, stderr)?;
+    }
+    let findings = snapshot.occurrences.len();
+    let basis = snapshot.code_basis.kind;
     let body = ci_submission_body(&connection.site_id, snapshot, args.deployment.clone())?;
     let Some(client) = client else {
         return Ok(body.into_string());
@@ -296,20 +298,22 @@ async fn deploy(
     };
     let token = read_ci_token(&args.token_env)?;
 
-    prepare_actions_commit(&mut args.deployment, checkout, &get_env)?;
     let client = connect(token.trim())?;
-    apply_current_publish_ordering(&client, &site_id, &mut args.deployment, &args.token_env)
-        .await?;
+    let head = client
+        .ci_deployment_head(&site_id)
+        .await
+        .map_err(|error| stop(&error, "deployment ordering read", &args.token_env))?;
+    apply_publish_ordering_from_head(&head, &mut args.deployment)?;
     args.deployment.validate()?;
-    let oidc_token = if args.deployment.ordering.is_some() {
+    let oidc_token = if args.deployment.ordering.is_some()
+        && head.submission_attestation == CiSubmissionAttestation::GithubOidc
+    {
         let failed = |error| format!("GitHub OIDC attestation failed: {error}");
-        let request = github_actions_oidc_request(
-            CiSubmissionAttestation::GithubOidc,
-            get_env,
-            &client.origin(),
-        )
-        .map_err(failed)?
-        .ok_or(GOVERNING_SUBMISSION_NEEDS_OIDC)?;
+        let request =
+            github_actions_oidc_request(head.submission_attestation, get_env, &client.origin())
+                .map_err(failed)?
+                .ok_or(GOVERNING_SUBMISSION_NEEDS_OIDC)?;
+        prepare_actions_commit(&mut args.deployment, checkout)?;
         Some(send_oidc(request).await.map_err(failed)?)
     } else {
         None
@@ -342,15 +346,8 @@ async fn deploy(
     ))
 }
 
-fn prepare_actions_commit(
-    deployment: &mut DeploymentFacts,
-    checkout: &Path,
-    get_env: impl Fn(&str) -> Option<String>,
-) -> Result<(), String> {
+fn prepare_actions_commit(deployment: &mut DeploymentFacts, checkout: &Path) -> Result<(), String> {
     const UNRESOLVED: &str = "SiteCMD couldn't resolve --commit to one full 40-character commit SHA. Use the full SHA, such as `--commit \"$GITHUB_SHA\"`, or run from the checkout containing that commit.";
-    if get_env("GITHUB_ACTIONS").as_deref() != Some("true") {
-        return Ok(());
-    }
     match deployment
         .commit_sha
         .len()
@@ -390,22 +387,6 @@ fn apply_submission_publish_ordering(
         return Err(GOVERNING_SUBMISSION_NEEDS_OIDC.into());
     }
     Ok(())
-}
-
-async fn apply_current_publish_ordering(
-    client: &ConnectedServiceClient,
-    site_id: &str,
-    deployment: &mut DeploymentFacts,
-    token_env: &str,
-) -> Result<(), ConnectStop> {
-    if deployment.published || deployment.ordering.is_some() {
-        return Ok(());
-    }
-    let head = client
-        .ci_deployment_head(site_id)
-        .await
-        .map_err(|error| stop(&error, "deployment ordering read", token_env))?;
-    Ok(apply_publish_ordering_from_head(&head, deployment)?)
 }
 
 fn apply_publish_ordering_from_head(
