@@ -14,7 +14,7 @@ const GH_PROMPT: &str = "Add both secrets with the GitHub CLI? [y/N]";
 const MANUAL_PROMPT: &str = "Press Enter after adding both secrets, or type q to quit.";
 const STOPPED: &str = "Secret setup stopped before confirmation.";
 const DISPLAY_FAILED: &str = "SiteCMD couldn't display the repository secrets.";
-// Each stdin write must fit in the minimum atomic write size of an empty pipe.
+// Each stdin write must fit an empty pipe without blocking, on every platform.
 const MAX_GITHUB_CLI_SECRET_BYTES: usize = 512;
 
 #[derive(Clone, Copy)]
