@@ -67,10 +67,6 @@ the timer's supported range.
   (`/tools/scripts/audit/check-rust-dependency-policy.mjs`).
 - `pnpm audit:deps:rust` fails on a yanked crate in `Cargo.lock` as well as on an unexpected
   advisory, and names the crate either way (`/tools/scripts/format-rust-audit-finding.mjs`).
-- `deny.toml` and `/tools/scripts/audit-rust-deps.mjs` accept one advisory, RUSTSEC-2026-0620
-  (curve25519-dalek's AVX-512 backend, which 4.x builds only on nightly), until crypto_box moves to
-  curve25519-dalek 5.1. The audit script fails once the advisory stops being reported, so the
-  exception is removed then.
 - No engine source path or engine crate name enters the tree:
   `/tools/scripts/lib/publication-history-rules.mjs`, run by the public tree check.
 - The CLI and runtime versions match each other and `Cargo.lock`, and every member declares
@@ -117,7 +113,7 @@ workspace with the stand-in in preflight, and the required CI workflow uses the 
 - The ABI between this workspace and the module is `crates/protocol/src/engine_abi/`.
 - The connected service implements the other side of the wire types in `crates/protocol/src/sync/`,
   specified in `/docs/engineering/connected-service/connected-protocol-spec.md`.
-- Connected-service and GitHub requests use Hyper's system proxy matcher through `hyper-util`,
+- Connected-service and GitHub Actions OIDC requests use Hyper's system proxy matcher through `hyper-util`,
   the same dependency reqwest uses for proxy selection.
 - `/.github/workflows/release.yml` builds `sitecmd-cli` for macOS universal, static musl Linux
   x86_64 and arm64, and Windows x86_64. `/packaging/npm/` and `/install.sh` distribute the result.

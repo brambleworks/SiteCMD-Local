@@ -166,7 +166,7 @@ async fn login_interrupt_after_save_finishes_old_revoke_and_warns_on_failure() {
         let interrupt = Interrupt::new();
         let event = interrupt.clone();
         let response = if failed_revoke {
-            fixture("secrets-unavailable")
+            fixture("unavailable")
         } else {
             (String::new(), "204 No Content")
         };

@@ -46,8 +46,8 @@ pub fn github_repository(remote_url: &str) -> Option<String> {
     repository_name(path.strip_suffix(".git").unwrap_or(&path))
 }
 
-fn git(path: &Path, args: &[&str]) -> Result<GitRun, String> {
-    run_git_command(path, args, crate::constants::AUTOFIX_GIT_TIMEOUT, None)
+pub(super) fn git(path: &Path, args: &[&str]) -> Result<GitRun, String> {
+    run_git_command(path, args, crate::constants::GIT_TIMEOUT)
 }
 
 /// Audit the checkout root, even when invoked from one of its subdirectories.

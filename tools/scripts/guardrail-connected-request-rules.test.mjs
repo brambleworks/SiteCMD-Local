@@ -1,4 +1,4 @@
-// Fix-job result summaries leaked arbitrary CI tool output to SiteCMD.
+// Machine requests exclude unconstrained text.
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { repoGuardrailIo } from "./check-repo-guardrails.mjs";
@@ -12,22 +12,22 @@ describe("connected request privacy", () => {
       connectedRequestFailures(publicRustSources(repoGuardrailIo(process.cwd()).listFiles), read),
     ).toEqual([]);
   });
-  it("runs in the repository gate and catches a reintroduced result summary", () => {
+  it("runs in the repository gate and catches a free text added to CI token issuance", () => {
     const io = repoGuardrailIo(process.cwd());
     const originalRead = io.read;
     io.read = (file) => {
       const source = originalRead(file);
-      return file.endsWith("connected_service/autofix_jobs.rs")
+      return file.endsWith("connected_codes/types.rs")
         ? source.replace(
-            "pub struct ResultReport {",
-            "pub struct ResultReport {\n    pub summary: String,",
+            "pub struct CiTokenRequest {",
+            "pub struct CiTokenRequest {\n    pub summary: String,",
           )
         : source;
     };
     // The gate's own entry point, not the whole repository gate: that ran
     // every guardrail and took most of CI's five seconds.
     expect(connectedServicePayloadFailures(io.read, io.exists, io.listFiles).join("\n")).toContain(
-      "ResultReport.summary",
+      "CiTokenRequest.summary",
     );
     expect(read("tools/scripts/check-repo-guardrails.mjs")).toContain(
       "connectedServicePayloadFailures(read, exists, listFiles)",
@@ -38,7 +38,7 @@ describe("connected request privacy", () => {
     const file = "apps/desktop/src-tauri/src/connected_future.rs";
     for (const source of [
       "#[derive(Serialize)] struct NewRequest { summary: String }",
-      "#[derive(Serialize)] struct NewRequest { summary: OutcomeCode }",
+      "#[derive(Serialize)] struct NewRequest { summary: CheckId }",
       "#[derive(Serialize)] enum NewRequest { Blocked { reason: Option<String> } }",
       "#[derive(Serialize)] struct NewRequest<'a> { text: &'a str }",
       "#[derive(Serialize)] struct NewRequest { text: serde_json::Value }",

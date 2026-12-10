@@ -1,8 +1,7 @@
 //! Host configuration and filesystem support for template fixes.
 
-pub mod build_check;
 pub mod hosts;
-pub mod subprocess;
+pub mod package_manifest;
 pub mod writers;
 
 use std::ffi::{OsStr, OsString};

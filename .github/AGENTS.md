@@ -158,8 +158,8 @@ pnpm exec vitest run tools/scripts/release-workflow-scripts.test.mjs
 - The Actions install releases from releases.sitecmd.com, signed with the updater key in
   `actions/setup-sitecmd/updater-public-key.pub`, the same key `/install.sh` uses.
 - The gate Action calls the connected service through `sitecmd gate`, using the site ID,
-  fingerprint key, and key version in the export that `sitecmd connect` writes. SiteCMD
-  writes the separate CI token.
+  fingerprint key, and key version in the connection export. The person adds the export
+  and CI token as repository secrets during `sitecmd connect`.
 - The release workflow calls `scripts/release/` and publishes
   `/packaging/npm/` through npm trusted publishing.
 - `/tools/scripts/` holds every script these workflows run.

@@ -31,12 +31,13 @@ archive with SiteCMD's updater signing key before it runs any product code.
 ## Repository secrets
 
 Run `sitecmd connect <url>` from the repository checkout with the site's URL,
-then approve the connection in the SiteCMD dashboard.
+then approve the connection in the SiteCMD dashboard. Add both secrets using
+the CLI's instructions, or choose to add them with your signed-in GitHub CLI.
 
-| Action input | GitHub Actions secret                    | Contents                                              |
-| ------------ | ---------------------------------------- | ----------------------------------------------------- |
-| `connection` | `SITECMD_CONNECTION`, written by the CLI | The site identifier, fingerprint key, and key version |
-| `ci-token`   | `SITECMD_CI_TOKEN`, written by SiteCMD   | The bearer that may ask for a verdict on this site    |
+| Action input | GitHub Actions secret | Contents                                              |
+| ------------ | --------------------- | ----------------------------------------------------- |
+| `connection` | `SITECMD_CONNECTION`  | The site identifier, fingerprint key, and key version |
+| `ci-token`   | `SITECMD_CI_TOKEN`    | The CI token for this site                            |
 
 The Action passes the versioned connection export in its environment. The
 fingerprint key gives code locations a stable identity without sending their
@@ -53,12 +54,9 @@ Add `.sitecmd/config.json` to CODEOWNERS and require code owner review before me
 
 ## What the gate can and cannot do
 
-It asks one question and gets one answer: which of this checkout's findings are
-new against the baseline. It cannot list the site's existing findings, read its
-history, change its lifecycle, or establish a baseline of its own. That is not
-a convention, it is the credential: a CI secret is readable by anyone who can
-edit a workflow file, so the token is bound to one site and to this one
-operation.
+The gate compares this checkout's findings to the site's baseline and returns a
+verdict. The same site-scoped CI token also authorizes reading the deployment
+cursor, recording deployments, and submitting CI findings.
 
 Because nothing is persisted, running the gate on every branch of every pull
 request is safe. A branch full of new findings is a build failure, never a

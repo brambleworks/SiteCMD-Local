@@ -213,7 +213,7 @@ async fn deployment_does_not_fail_on_the_first_bad_gateway() {
     ];
     let (result, requests) = respond_during(responses, async |origin| {
         test_client(&origin)
-            .record_ci_deployment(SITE_ID, &facts(), skip_retry_delay)
+            .record_ci_deployment(SITE_ID, &facts(), None, skip_retry_delay)
             .await
     })
     .await;

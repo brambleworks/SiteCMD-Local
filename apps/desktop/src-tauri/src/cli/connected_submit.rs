@@ -11,6 +11,7 @@ use crate::connected_ci::{
     PublishOrdering,
 };
 use crate::connected_export::ExportSource;
+use crate::connected_service::deployment_ordering::CiSubmissionAttestation;
 use crate::connected_service::{CiDeploymentHead, ConnectedServiceClient, ConnectedServiceError};
 use crate::connected_snapshot::{collapse_code_observations, ObservedOccurrence};
 use crate::core::audit::{
@@ -43,17 +44,13 @@ pub struct DeployArgs {
     pub deployment: DeploymentFacts,
 }
 
-/// Explain why a governing submission needs GitHub OIDC and how another runner
-/// can submit unattested evidence without silently losing ordering authority.
+/// Governing writes use the witness from the workflow selected for the site.
 const GOVERNING_SUBMISSION_NEEDS_OIDC: &str = "\
-This CI token governs the site's publish ordering, and the connected service accepts a governing \
-submission only from GitHub Actions presenting an OIDC witness. Run this step from the workflow \
-the token was minted for, with `permissions: id-token: write`. On any other runner, record the \
-publish fact first with `sitecmd deploy --deployment-id <ID> --commit <SHA>`, then re-run this \
-submission: once that deployment is the site's head, its code evidence submits as unattested \
-presence instead of silently losing the ordering it was about to claim.";
+Run this step in the GitHub Actions workflow selected for this site with `permissions: id-token: write`. \
+SiteCMD requires GitHub OIDC for writes that claim a deployment's publish order.";
 
-const SITE_WORKFLOW: &str = "Use SITECMD_CI_TOKEN from SiteCMD's workflow on the default branch.";
+const SITE_WORKFLOW: &str =
+    "Use SITECMD_CI_TOKEN in the workflow you selected on the default branch.";
 const OTHER_PIPELINE: &str = "For another pipeline, open the site's Tokens settings page and choose Create CI Token. That token sends evidence without OIDC and can't govern deploy ordering.";
 
 /// Audit and submit this checkout's findings for a deployment.
@@ -262,12 +259,23 @@ async fn run_deploy_with(
     args: DeployArgs,
     connect: impl Fn(&str) -> Result<ConnectedServiceClient, String>,
 ) -> Result<String, String> {
-    settle(deploy(args, connect).await, |notice| notice)
+    settle(
+        deploy(
+            args,
+            connect,
+            |name| std::env::var(name).ok(),
+            GitHubActionsOidcRequest::send,
+        )
+        .await,
+        |notice| notice,
+    )
 }
 
 async fn deploy(
     mut args: DeployArgs,
     connect: impl Fn(&str) -> Result<ConnectedServiceClient, String>,
+    get_env: impl Fn(&str) -> Option<String>,
+    send_oidc: impl AsyncFnOnce(GitHubActionsOidcRequest) -> Result<Zeroizing<String>, String>,
 ) -> Result<String, ConnectStop> {
     args.deployment.validate()?;
     let site_id = match &args.site_id {
@@ -287,10 +295,26 @@ async fn deploy(
     apply_current_publish_ordering(&client, &site_id, &mut args.deployment, &args.token_env)
         .await?;
     args.deployment.validate()?;
+    let oidc_token = if args.deployment.ordering.is_some() {
+        let failed = |error| format!("GitHub OIDC attestation failed: {error}");
+        let request = github_actions_oidc_request(
+            CiSubmissionAttestation::GithubOidc,
+            get_env,
+            &client.origin(),
+        )
+        .map_err(failed)?
+        .ok_or(GOVERNING_SUBMISSION_NEEDS_OIDC)?;
+        Some(send_oidc(request).await.map_err(failed)?)
+    } else {
+        None
+    };
     let receipt = client
-        .record_ci_deployment(&site_id, &args.deployment, |delay| {
-            Box::pin(tokio::time::sleep(delay))
-        })
+        .record_ci_deployment(
+            &site_id,
+            &args.deployment,
+            oidc_token.as_deref().map(String::as_str),
+            |delay| Box::pin(tokio::time::sleep(delay)),
+        )
         .await
         .map_err(|error| stop(&error, "deployment", &args.token_env).unrecorded(""))?;
 
@@ -360,9 +384,7 @@ fn apply_publish_ordering_from_head(
         return Ok(());
     }
     let Some(authority) = head.ordering_authority.as_ref() else {
-        // Generic CI credentials can still record deployment history and
-        // unattested evidence. The service only exposes the publish cursor
-        // when this credential's stored authority matches the selected authority.
+        // An unbound workflow token can submit signed evidence without claiming publish order.
         return Ok(());
     };
     if authority.kind != "publish_attestation" {
@@ -462,7 +484,7 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
             "the variable named by --token-env"
         };
         return Some(format!(
-            "The CI token in {token_label} is unknown or revoked. {SITE_WORKFLOW} SiteCMD writes a new workflow token to the repository's Actions secrets after revocation. {OTHER_PIPELINE}"
+            "The CI token in {token_label} is unknown or revoked. {SITE_WORKFLOW} Run `sitecmd connect <url> --rotate` to replace both repository secrets. {OTHER_PIPELINE}"
         ));
     }
     // The two refusals that say when to come back name the wait the service's
@@ -504,7 +526,7 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
         }
         "deployment_authority_mismatch" => {
             "This CI token's workflow doesn't govern this site's deploy ordering. \
-             Ordering follows the SiteCMD workflow selected for this site."
+             Ordering follows the workflow you selected for this site."
         }
         "provenance_rejected" => {
             let cause = match error
@@ -514,7 +536,7 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
                 .and_then(serde_json::Value::as_str)
             {
                 Some("repository_mismatch" | "repository_id_mismatch") => {
-                    "This job doesn't match the trusted repository."
+                    "This job doesn't match the trusted repository. Run `sitecmd connect <url> --rotate` from the repository checkout to replace the connection."
                 }
                 Some("workflow_mismatch") => "This job doesn't match the trusted workflow.",
                 Some("ref_mismatch") => "This job doesn't match the trusted ref.",
@@ -533,9 +555,12 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
             "The service could not read this request's body type. Install the current CLI release."
         }
         "concurrent_write" => "Another write landed first and nothing was applied. Re-run this step.",
+        "runtime_attestation_required" => {
+            "Finish this runtime fix from a GitHub Actions job that attests the fix commit."
+        }
         "stale_key_version" | "key_commitment_mismatch" | "unclaimed_key_version"
         | "rotation_incomplete" => {
-            "The connection export in this pipeline was made under a different project fingerprint key. From the repository checkout, run `sitecmd connect <url>` with the site's URL. To replace the keys for an existing connection, run `sitecmd connect <url> --rotate`. After approval, SiteCMD writes SITECMD_CONNECTION to the repository's GitHub Actions secrets."
+            "The connection export in this pipeline was made under a different project fingerprint key. From the repository checkout, run `sitecmd connect <url>` with the site's URL. To replace the keys for an existing connection, run `sitecmd connect <url> --rotate` and add both replacement secrets."
         }
         "malformed_request" => {
             "The service couldn't read this payload. Check the command's inputs before retrying."

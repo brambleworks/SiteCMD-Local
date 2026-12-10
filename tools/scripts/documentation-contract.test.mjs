@@ -104,7 +104,7 @@ describe("maintained CLI documentation", () => {
       expect(boundary).toContain(check);
     }
     expect(boundary).toContain(
-      "your code never reaches SiteCMD, and the only place anything code-derived leaves your machine is your own repository, on your explicit autofix command, in requests the open host builds and checks.",
+      "The CLI host controls which files the engine reads and which data the CLI sends to SiteCMD.",
     );
   });
 
@@ -123,21 +123,17 @@ describe("maintained CLI documentation", () => {
   });
 
   // Bug: Omitting a route or mislabeling its payload makes the network boundary incomplete.
-  it("documents GitHub installation token revocation and every request destination", () => {
+  it("documents the GitHub CLI and every request destination", () => {
     const boundary = prose(ENGINE_BOUNDARY).split("## 3. Trace the requests")[1].split("## 4. ")[0];
     for (const destination of [
-      "Connect's API",
+      "The SiteCMD API",
       "the localhost page",
       "local databases only with `--inspect-local-databases`",
-      "your own GitHub repository",
+      "the person's GitHub CLI",
       "`sitecmd connect`",
-      "`api.github.com`",
-      "sealed `SITECMD_CONNECTION`",
-      "`DELETE /installation/token`",
       "`actions.githubusercontent.com`",
       "`*.actions.githubusercontent.com`",
-      "`prepare-job`",
-      "OIDC token",
+      "a witness",
       "request token and audience",
       "The connection setup and OIDC requests carry no source code.",
     ]) {
@@ -155,7 +151,7 @@ describe("maintained CLI documentation", () => {
     "`local-engine.cwasm`",
     "against the pin",
     "checks imports on the deserialized module",
-    "The Action's publish workflow runs `sitecmd autofix publish-job`",
+    "person's GitHub CLI to write two repository secrets",
   ])("documents the host behavior %s", (detail) => {
     expect(prose(ENGINE_BOUNDARY)).toContain(detail);
   });

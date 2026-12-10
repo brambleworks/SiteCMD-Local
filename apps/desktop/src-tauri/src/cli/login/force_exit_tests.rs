@@ -64,11 +64,7 @@ async fn login_second_interrupt_exits_without_waiting_for_save() {
         let sent = Arc::new(AtomicBool::new(false));
         let observed = sent.clone();
         let double = ConnectDouble::serve_with_after_delete_hook(
-            vec![
-                fixture("issued"),
-                fixture("login"),
-                fixture("secrets-unavailable"),
-            ],
+            vec![fixture("issued"), fixture("login"), fixture("unavailable")],
             Arc::new(move || {
                 observed.store(true, Ordering::SeqCst);
             }),

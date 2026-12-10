@@ -25,9 +25,9 @@ access, and the Web Scan vocabulary.
   used only with `--inspect-local-databases`.
 - `database_snapshot/`: read-only SQLite and PostgreSQL schema snapshots for offered targets.
   SQLite inspects tables with a root b-tree page so virtual modules aren't required.
-- `fix_templates/`: host support for template fixes: host detection, file writers, the fix
-  job's build check, and its deny-by-default subprocess environment. `fixes.rs` adapts fix
-  text and template requests to the module.
+- `fix_templates/`: host support for template fixes: host detection, file writers, the
+  package manifest reader, and symlink checks. `fixes.rs` adapts fix text and template requests
+  to the module.
 - `git.rs`: hardened Git commands for tracked-file checks and checkout provenance.
 - `code_provenance.rs`: checkout identity at the audit boundary.
 - `scan_types.rs`: Web Scan results; it re-exports the protocol vocabulary.
@@ -39,7 +39,7 @@ access, and the Web Scan vocabulary.
 
 - `audit/mod.rs`: `audit_project(root, options)` runs a Code Scan. The CLI supplies its
   interrupt and evaluation time through `audit_with_interrupt_at`. Connected snapshots also
-  receive the wire report through `connected_audit_at`, and autofix can observe engine file reads.
+  receive the wire report through `connected_audit_at`, and the audit budget tests can observe engine file reads.
 - `project_listing::list_project`: the validated project walk.
 - `engine_io::ProjectIo`: passed to `sitecmd_engine_host::wants::answer`.
 
@@ -77,7 +77,7 @@ access, and the Web Scan vocabulary.
 - Project detection uses scoped, bounded metadata reads. The host boundary lint covers the
   fix-template readers and Code Scan inventory. See
   `metadata_offers_do_not_read_past_the_byte_limit` in `audit/metadata_offer_tests.rs`,
-  `package_json_refuses_linked_and_oversized_manifests` in `fix_templates/build_check.rs`,
+  `package_json_refuses_linked_and_oversized_manifests` in `fix_templates/package_manifest.rs`,
   and `host_detection_refuses_linked_and_oversized_vercel_configs` in `fix_templates/hosts.rs`.
 - Dependency manifests and lockfiles share a byte allowance. See
   `npm_lockfile_offers_obey_the_dependency_byte_limit` in `engine_io_tests.rs` and
@@ -119,10 +119,6 @@ access, and the Web Scan vocabulary.
   reads a moved submodule commit as dirty. See `checkout_with_a_configured_filter_never_requests_status`,
   `untracked_source_is_dirty_when_status_hides_untracked`, and
   `a_clean_checkout_with_a_submodule_stays_clean` in `git_tests.rs`.
-- Fix-job subprocesses receive only `PATH`, `HOME`, and `CI` in their own environment.
-  Staged workflows run install and build in a dedicated contents-read job without secrets or OIDC
-  permissions. Subprocess output shares a fixed byte cap across both streams. See the tests in
-  `fix_templates/subprocess.rs`.
 
 ## Testing
 
@@ -159,4 +155,3 @@ localhost maintenance database and run
 - `database_snapshot/sqlite.rs`
 - `database_snapshot/sqlite_scratch.rs`
 - `git.rs`
-- `fix_templates/subprocess.rs`

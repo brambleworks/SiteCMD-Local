@@ -23,7 +23,7 @@ pub fn run(args: InitArgs) -> Result<(), String> {
         );
     }
 
-    let manifest = crate::core::fix_templates::build_check::package_json(&cwd);
+    let manifest = crate::core::fix_templates::package_manifest::package_json(&cwd);
     let url = resolve_url(&args, manifest.as_ref())?;
 
     let name = resolve_name(&args, &cwd, manifest.as_ref());
@@ -301,7 +301,7 @@ mod tests {
         std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"test\"").unwrap();
         let fw = detect_framework(
             dir.path(),
-            crate::core::fix_templates::build_check::package_json(dir.path()).as_ref(),
+            crate::core::fix_templates::package_manifest::package_json(dir.path()).as_ref(),
         );
         assert_eq!(fw.as_deref(), Some("Rust"));
     }
@@ -312,7 +312,7 @@ mod tests {
         std::fs::write(dir.path().join("go.mod"), "module example.com/test").unwrap();
         let fw = detect_framework(
             dir.path(),
-            crate::core::fix_templates::build_check::package_json(dir.path()).as_ref(),
+            crate::core::fix_templates::package_manifest::package_json(dir.path()).as_ref(),
         );
         assert_eq!(fw.as_deref(), Some("Go"));
     }
@@ -324,7 +324,7 @@ mod tests {
         std::fs::write(dir.path().join("package.json"), pkg).unwrap();
         let fw = detect_framework(
             dir.path(),
-            crate::core::fix_templates::build_check::package_json(dir.path()).as_ref(),
+            crate::core::fix_templates::package_manifest::package_json(dir.path()).as_ref(),
         );
         assert_eq!(fw.as_deref(), Some("Next.js"));
     }
@@ -336,7 +336,7 @@ mod tests {
         std::fs::write(dir.path().join("package.json"), pkg).unwrap();
         let fw = detect_framework(
             dir.path(),
-            crate::core::fix_templates::build_check::package_json(dir.path()).as_ref(),
+            crate::core::fix_templates::package_manifest::package_json(dir.path()).as_ref(),
         );
         assert_eq!(fw.as_deref(), Some("React"));
     }
@@ -347,7 +347,8 @@ mod tests {
         let pkg = r#"{"name":"my-site","homepage":"https://example.com"}"#;
         std::fs::write(dir.path().join("package.json"), pkg).unwrap();
 
-        let manifest = crate::core::fix_templates::build_check::package_json(dir.path()).unwrap();
+        let manifest =
+            crate::core::fix_templates::package_manifest::package_json(dir.path()).unwrap();
         let args = InitArgs {
             url: None,
             name: None,

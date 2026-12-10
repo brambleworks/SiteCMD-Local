@@ -9,7 +9,24 @@ This changelog begins with SiteCMD's first public release. Private development
 tags and their generated artifacts are intentionally not carried into the
 public repository history.
 
-## [Unreleased]
+## [2.4.0]
+
+### Changed
+
+- `sitecmd connect` guides you through adding `SITECMD_CI_TOKEN` and
+  `SITECMD_CONNECTION` yourself or adds both with your signed-in GitHub CLI
+  if you choose. Select your workflow and default branch with `--workflow`
+  and `--branch`.
+- When you rotate the connection, the new keys take effect the first time
+  CI uses the replacement token.
+- Ordered `sitecmd deploy` writes require a GitHub Actions job with
+  `permissions: id-token: write`.
+
+### Removed
+
+- Removed the `prepare-job`, `build-job`, and `publish-job` autofix commands.
+  Use `sitecmd autofix apply` for local template fixes and
+  `sitecmd autofix locate` to look up findings.
 
 ### Changed
 

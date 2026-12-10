@@ -5,7 +5,7 @@ use std::time::Instant;
 use sitecmd_engine_host::wants::{self, ReadBudget};
 use sitecmd_engine_host::{Engine, Interrupt};
 use sitecmd_protocol::engine_abi::{
-    Done, FixTextTarget, RelPath, SessionBegin, Step, Task, Want, WantAnswer, AUDIT_MAX_FILE_BYTES,
+    Done, FixTextTarget, SessionBegin, Step, Task, Want, AUDIT_MAX_FILE_BYTES,
 };
 
 use super::audit::AuditDeadline;
@@ -13,24 +13,9 @@ use super::engine_io::ProjectIo;
 use super::project_listing::ProjectListing;
 
 pub(crate) fn request(task: Task, project: Option<&ProjectListing>) -> Result<Done, String> {
-    request_with_file(task, project, |_, _| {})
-}
-
-pub(crate) fn request_with_file(
-    task: Task,
-    project: Option<&ProjectListing>,
-    handed_file: impl FnMut(&RelPath, &[u8]),
-) -> Result<Done, String> {
     let deadline = AuditDeadline::from_env().map_err(|error| error.to_string())?;
     let engine = sitecmd_engine_host::load().map_err(|error| error.to_string())?;
-    run_fix_session(
-        &engine,
-        &Interrupt::new(),
-        deadline.at,
-        task,
-        project,
-        handed_file,
-    )
+    run_fix_session(&engine, &Interrupt::new(), deadline.at, task, project)
 }
 
 fn run_fix_session(
@@ -39,7 +24,6 @@ fn run_fix_session(
     deadline: Instant,
     task: Task,
     project: Option<&ProjectListing>,
-    mut handed_file: impl FnMut(&RelPath, &[u8]),
 ) -> Result<Done, String> {
     let mut session = engine
         .session_with_deadline(interrupt, deadline)
@@ -54,15 +38,12 @@ fn run_fix_session(
     };
     let mut step = session.begin(&request).map_err(|error| error.to_string())?;
     if let Step::Wants { wants } = &step {
-        let (Some(project), [want @ Want::File { path }]) = (project, wants.as_slice()) else {
+        let (Some(project), [want @ Want::File { .. }]) = (project, wants.as_slice()) else {
             return Err("The engine requested unexpected inputs for a fix.".into());
         };
         let mut budget = ReadBudget::new(AUDIT_MAX_FILE_BYTES, AUDIT_MAX_FILE_BYTES);
         let (answer, bytes) =
             wants::answer(&request, &mut budget, &ProjectIo::new(project), want).into_parts();
-        if matches!(answer, WantAnswer::File { .. }) {
-            handed_file(path, &bytes);
-        }
         step = session
             .resume(vec![answer], &bytes)
             .map_err(|error| error.to_string())?;
@@ -133,8 +114,7 @@ mod tests {
         let worker = thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_millis(200);
             let task = Task::FixText { targets: vec![] };
-            let outcome =
-                run_fix_session(&engine, &session_interrupt, deadline, task, None, |_, _| {});
+            let outcome = run_fix_session(&engine, &session_interrupt, deadline, task, None);
             finished.send(outcome).unwrap();
         });
         let outcome = result.recv_timeout(Duration::from_secs(2));

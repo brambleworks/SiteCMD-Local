@@ -93,11 +93,7 @@ async fn interrupted_save_case(commits: bool, reason: &'static str, expected: &s
     let release = Arc::new((Mutex::new(false), Condvar::new()));
     let response_sent = Arc::new(AtomicBool::new(false));
     let event = response_sent.clone();
-    let mut responses = vec![
-        fixture("issued"),
-        fixture("login"),
-        fixture("secrets-unavailable"),
-    ];
+    let mut responses = vec![fixture("issued"), fixture("login"), fixture("unavailable")];
     if commits {
         responses.extend([
             (String::new(), "204 No Content"),

@@ -19,19 +19,11 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   baselines, the suppressions in the project's .sitecmd/config.json, and cooperative handling of
   SIGINT, SIGTERM, and SIGHUP in Unix audits. It preserves inherited ignored signals.
 - `rules.rs`: `sitecmd rules`. `engine.rs`: `sitecmd engine info`.
-- `autofix/`: `sitecmd autofix apply` and the `prepare-job`, `build-job`, and `publish-job` stages
-  used by GitHub Actions. `autofix/staged_build.rs`
-  defines the staged tree and result formats. `autofix/github_api.rs` calls api.github.com;
-  `autofix/exit_check.rs` checks the text sent to GitHub against the file answers.
+- `autofix/`: `sitecmd autofix apply` for local templates and `sitecmd autofix locate` for finding identities.
 - `login.rs`, `login/`, `credential_store.rs`, `credential_store/`: `sitecmd login` and `logout`,
   and per-origin token storage in the keyring or a private file.
-- `connect.rs`, `connect_repo.rs`, `connect_seal.rs`: `sitecmd connect`, which warns about
-  incomplete coverage before requesting approval and writes `SITECMD_CONNECTION` to GitHub
-  Actions secrets after dashboard approval.
-- `connected.rs`: checkout audits and `sitecmd gate`. `connected_submit.rs` runs
-  `sitecmd connected --submit`, its `--dry-run` preview, and `sitecmd deploy`. A governing
-  submission without an OIDC witness stops at the first deployment head read, before the audit.
-- `init.rs`, `fix.rs`, `watch.rs`, `check.rs`: `sitecmd init`, `fix`, `watch`, and `check`.
+- `connect.rs`, `connect_repo.rs`, `connect_workflow.rs`, `connect_secrets.rs`:
+  interactive repository approval, baseline, CI token issuance, and secret provisioning.
 - `export.rs` and `export/`: the artifacts a full local scan writes to the project's .sitecmd
   folder, including last-scan.json, issues.md, issues.json, and rules.md.
 - `impact.rs`, `output.rs`: impact classification and terminal-only suppression details.
@@ -85,18 +77,13 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - **Logout.** Revoke the tokens from every readable store and remove each matching local copy
   under the credential lock when a storage directory is configured. Report signed-out copies,
   concurrent replacements, and stores that still need attention.
-- **Connection setup.** `connect` builds a candidate before requesting a code. On incomplete
-  coverage, it warns on stderr with reasons and up to 20 skipped file paths, then requests the
-  code. After approval, the server's `rotation` decision sets the coverage outcome and the
-  recovery and success messages. Unread files don't establish absence. On rotation, groups
-  with only previous-version occurrences stop appearing as open when the key takes effect.
-  It reports a nonzero withheld-route count from the baseline receipt to stderr before
-  provisioning the connection secret. Secrets token requests,
-  GitHub public key reads, and secret writes retry transient failures. The old key stays active until the
-  provisioning report commits. The failed-write and unconfirmed-report messages explain the CI
-  impact and ask users to retry once the staged attempt expires. GitHub refusals keep their
-  recovery messages. A pending CI token write leaves setup successful and prints that SiteCMD
-  will write `SITECMD_CI_TOKEN` automatically.
+- **Connection setup.** `connect` selects the default branch and the workflow before requesting
+  a code. On incomplete coverage, it warns with reasons and up to 20 skipped file paths. The approved
+  `rotation` decision sets the coverage outcome and the success message. It reports withheld routes
+  from the baseline receipt. Both secret values go through the person's GitHub CLI on stdin after
+  express consent or are displayed once for manual setup. The CLI reports provisioning after both
+  writes or manual confirmation. A rotation takes effect on the first CI request authenticated by
+  the replacement token.
 
 ## Invariants
 
@@ -129,20 +116,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `fresh_scan_cache_is_reused_for_the_requested_url_and_same_origin_redirect`,
   `cache_for_a_different_page_on_the_same_origin_requires_a_scan`, and
   `cache_without_a_requested_url_requires_a_scan` in `check.rs` pin the cache contract.
-- Autofix brief publication checks the audited location against the project fingerprint key:
-  `standin_brief_refuses_a_different_file_for_the_claimed_identity` in
-  `autofix/brief_publish.rs` and
-  `missing_export_rejects_the_brief_without_requesting_an_issue_token` in
-  `autofix/publish_job_tests.rs`.
-- Autofix reports structured outcomes to Connect and keeps diagnostics in the caller's logs:
-  `artifact_rejection_sends_structured_result_without_manifest_diagnostics` in
-  `autofix/publish_job_tests.rs`.
-- Prepare claims the job and writes a source-free description of the staged Git tree. Build
-  verifies its SHA-256 from the prepare job output, reconstructs it from a clean base checkout,
-  and verifies the Git tree ID before install or build. Only that runner runs repository code.
-  Publish consumes the build job output as data and verifies the regenerated Git tree against
-  the prepared candidate before committing or requesting an installation token. See the staged
-  job tests in `autofix/prepare_job_tests.rs` and `../../crates/cli/tests/autofix_stages.rs`.
+- GitHub CLI output is discarded during secret provisioning. The fake GitHub CLI tests check
+  the arguments, environment, stdin, and both confirmation paths.
 - Code Scan wire issues and reports omit source excerpts and code lines. See
   `code_issue_wire_output_omits_source_excerpts` and
   `code_scan_report_wire_output_omits_source_excerpts` in `../../crates/protocol/src/code_scan.rs`.
@@ -154,7 +129,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `submit_creates_no_local_database` in `connected_submit_snapshot_tests.rs` tests this behavior.
 - `SITECMD_TOKEN` never applies to an origin read from repository configuration:
   `credential_store/tests.rs`.
-- Connection exports carry the site metadata and fingerprint key without an installation token.
+- Connection exports carry the site metadata and fingerprint key without service credentials.
   See `connection_secret_round_trips_without_an_unused_environment_scope` in `../connected_export.rs`.
 - Messages that tell the reader to run `sitecmd <name>` name a real subcommand:
   `/tools/scripts/lib/guardrail-cli-surface-rules.mjs`.
@@ -174,10 +149,8 @@ Hosted and connected tests use loopback doubles; no account or external network 
 
 - The connected service: every call goes through `../connected_service.rs`, specified in
   `/docs/engineering/connected-service/connected-protocol-spec.md`.
-- GitHub: `connect` and `autofix` call api.github.com, and CI submissions and fix jobs request
-  GitHub Actions OIDC tokens. Both use the shared credentialed HTTPS transport and system
-  proxy matcher. `connect` seals the export to the repository public key. Autofix publication sends
-  patches and issues only to the site's own repository.
+- GitHub Actions OIDC uses the shared credentialed HTTPS transport. The person's GitHub CLI
+  handles repository secret writes when invited by `sitecmd connect`.
 - `/.github/actions/sitecmd-gate/` runs `sitecmd gate`; `/README.md` documents every command here.
 
 ## Guide triggers

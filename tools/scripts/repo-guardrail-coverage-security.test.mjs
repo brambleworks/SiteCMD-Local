@@ -15,19 +15,13 @@ describe.concurrent(
   { timeout: GUARDRAIL_TEST_TIMEOUT_MS },
   () => {
     it("fails when an Unreleased changelog list has a blank line between entries", () => {
-      // A loose list in CHANGELOG.md failed the engine's release checks once its pin moved here.
       expectGuardrailFailure(
         releaseArtifactSafetyFailures,
         (fixtureRoot) => {
-          const changelog = readFixtureFile(fixtureRoot, "CHANGELOG.md");
           writeFixtureFile(
             fixtureRoot,
             "CHANGELOG.md",
-            mustMutate(
-              changelog,
-              "## [Unreleased]\n",
-              "## [Unreleased]\n\n### Fixed\n\n- First entry.\n\n- Second entry.\n",
-            ),
+            "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- First entry.\n\n- Second entry.\n",
           );
         },
         "CHANGELOG.md's Unreleased entries must be one tight list per heading",

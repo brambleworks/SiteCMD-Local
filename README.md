@@ -69,7 +69,7 @@ prints. A signed Windows zip is linked from the
 | `sitecmd scan`          | Run a scan and export the results to `.sitecmd/`         |
 | `sitecmd watch`         | Follow hosted scans, or rescan a local site              |
 | `sitecmd fix`           | Print fix prompts from the last scan                     |
-| `sitecmd autofix`       | Apply template fixes, or run a SiteCMD fix job           |
+| `sitecmd autofix`       | Apply template fixes and locate code findings            |
 | `sitecmd check`         | Run a regression check from a git hook                   |
 | `sitecmd gate`          | Fail a build on findings new against the site's baseline |
 | `sitecmd init [url]`    | Set up a project's `.sitecmd/` configuration             |
@@ -121,12 +121,51 @@ with the provider-issued `--deployment-id` and the source revision with its
 `--commit` SHA. Set `--target` to `production`, `preview`, `staging`, or
 `development` when the pipeline has a deployment target.
 
+### Example GitHub Actions workflow
+
+Save this example in `.github/workflows/sitecmd.yml` and change `main` if
+your default branch has a different name. Run `sitecmd connect <url>` in a
+terminal from the checkout and approve the repository in SiteCMD. Use
+`--branch <NAME>` or `--workflow <PATH>` to select the branch or workflow
+without a prompt. Add `SITECMD_CI_TOKEN` and `SITECMD_CONNECTION` in the
+repository's Actions secrets, or answer `y` if the CLI offers to add them
+with your signed-in GitHub CLI.
+
+```yaml
+name: SiteCMD
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  sitecmd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: brambleworks/SiteCMD-Local/.github/actions/setup-sitecmd@v2.4.0
+        with:
+          version: "2.4.0"
+      - name: Check the baseline and submit findings
+        env:
+          SITECMD_CI_TOKEN: ${{ secrets.SITECMD_CI_TOKEN }}
+          SITECMD_CONNECTION: ${{ secrets.SITECMD_CONNECTION }}
+        run: |
+          sitecmd gate
+          sitecmd connected --submit --deployment-id "github-${GITHUB_RUN_ID}" --commit "$GITHUB_SHA"
+```
+
 ## Where your data lives
 
 Source-processing code in this repository runs on the execution host: your
 machine for the CLI, or the CI runner executing an action. SiteCMD does not
 upload source code or raw file paths from that host to its connected service.
-CLI reports, autofix artifacts, and published fix briefs contain file and line
+CLI reports contain file and line
 metadata without source text or source-derived digests. Human CLI summaries
 also omit excerpts. Code findings return the rule, file, and line with
 SiteCMD's guidance. Report output published by a CI workflow is handled by that
@@ -155,9 +194,8 @@ repository is public:
   from `SITECMD_CONNECTION` by default. Use `--connection-env <NAME>` to name a
   different variable or `--connection-export <PATH>` to read a file. Pass
   `--deployment-id` and `--commit` to identify the deployment. Supply explicit
-  publish ordering flags to preview ordering that a live run would derive
-  from the site. `sitecmd connect` writes `SITECMD_CONNECTION` to the
-  repository's Actions secrets after dashboard approval.
+  publish ordering flags to preview ordering that a submission would derive
+  from the site.
 - Site operators reading SiteCMD's identity out of an access log get the same
   treatment at [sitecmd.com/scanner](https://sitecmd.com/scanner): every kind
   of request, why some look hostile, and how to block them.

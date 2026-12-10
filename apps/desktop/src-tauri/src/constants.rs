@@ -58,20 +58,11 @@ pub const POSTGRES_INSPECTION_TIMEOUT: Duration = Duration::from_secs(30);
 pub static USER_AGENT: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| sitecmd_protocol::agent::user_agent(env!("CARGO_PKG_VERSION")));
 
-/// A local git operation in the fix engine (apply, commit, rev-parse).
-pub const AUTOFIX_GIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Time allowed for a local Git command.
+pub const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// A git operation that talks to GitHub (fetch, push).
-pub const AUTOFIX_GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
-
-/// The package manager install the fix job runs before the build check.
-pub const AUTOFIX_INSTALL_TIMEOUT: Duration = Duration::from_secs(600);
-
-/// The repository's own build script in the fix job.
-pub const AUTOFIX_BUILD_TIMEOUT: Duration = Duration::from_secs(900);
-
-/// How much of a build or git log the fix engine keeps in memory.
-pub const AUTOFIX_MAX_LOG_BYTES: usize = 256 * 1024;
+/// Maximum retained output per stream from a local Git command.
+pub const GIT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
 
 /// Request budget for gate and CI evidence submission.
 pub const CONNECTED_SUBMIT_TIMEOUT: Duration = Duration::from_secs(60);

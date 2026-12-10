@@ -88,6 +88,7 @@ pub(super) fn audit_project_with_text_budget(
     native_module_report(result, &listing, now_ms)
 }
 
+#[cfg(test)]
 pub(crate) fn audit_observing_files(
     root: &Path,
     mut handed_file: impl FnMut(&[u8]),

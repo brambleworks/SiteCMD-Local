@@ -104,8 +104,8 @@ hook or guardrail without explicit permission.
 Use the existing authority instead of copying logic:
 
 - local and credentialed HTTP clients: `http_client::for_local_scan` for loopback scans and
-  `http_client::credentialed_transport_for_url` for the connected service, GitHub API, and
-  GitHub Actions OIDC, using reqwest's system proxy matcher for credentialed requests;
+  `http_client::credentialed_transport_for_url` for the connected service and GitHub Actions OIDC,
+  using reqwest's system proxy matcher for credentialed requests;
 - outbound URL policy: `network_policy::validate_url` and
   `http_client::CredentialedTransport::validate_url` for credentialed requests;
 - sensitive-operation logging: `audit_log::record`;

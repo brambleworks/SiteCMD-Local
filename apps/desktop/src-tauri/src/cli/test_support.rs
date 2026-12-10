@@ -53,13 +53,8 @@ pub(crate) fn clean_checkout() -> (tempfile::TempDir, PathBuf, String) {
     .expect("source file");
 
     let git = |args: &[&str]| {
-        let run = crate::core::git::run_git_command(
-            &root,
-            args,
-            crate::constants::AUTOFIX_GIT_TIMEOUT,
-            None,
-        )
-        .expect("git command");
+        let run = crate::core::git::run_git_command(&root, args, crate::constants::GIT_TIMEOUT)
+            .expect("git command");
         assert!(run.ok(), "git {args:?}: {}", run.stderr);
     };
     git(&["init", "-q", "-b", "main"]);

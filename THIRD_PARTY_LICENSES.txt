@@ -35,32 +35,6 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ================================================================================
-SHA-256: 0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13
-Packages: cargo:fiat-crypto@0.2.9
-Upstream files: LICENSE-MIT
-================================================================================
-The MIT License (MIT)
-
-Copyright (c) 2015-2020 the fiat-crypto authors (see the AUTHORS file).
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-================================================================================
 SHA-256: 003736bc98408b53511b9cc8ff5d1af3bf0a8f17d53841cc39d8ab1b96a195b0
 Packages: cargo:cpubits@0.1.1
 Upstream files: LICENSE-MIT
@@ -668,34 +642,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-================================================================================
-SHA-256: 0c1240e29b4a2c528bcc3ccc38a98b1dba5e3e6b465da910208935f082e2ced6
-Packages: cargo:fiat-crypto@0.2.9
-Upstream files: LICENSE-BSD-1
-================================================================================
-The BSD 1-Clause License (BSD-1-Clause)
-
-Copyright (c) 2015-2020 the fiat-crypto authors (see the AUTHORS file)
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-    1. Redistributions of source code must retain the above copyright
-       notice, this list of conditions and the following disclaimer.
-
-THIS SOFTWARE IS PROVIDED BY the fiat-crypto authors "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
-THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
-PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL Berkeley Software Design,
-Inc. BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ================================================================================
 SHA-256: 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594
 Packages: cargo:miniz_oxide@0.8.9, cargo:pin-project-lite@0.2.19, cargo:portable-atomic-util@0.2.7, cargo:portable-atomic@1.15.0, cargo:simdutf8@0.1.5, cargo:sync_wrapper@1.0.2
@@ -1410,7 +1356,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ================================================================================
 SHA-256: 209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b
-Packages: cargo:rand@0.10.2, cargo:rand_core@0.6.4
+Packages: cargo:rand@0.10.2
 Upstream files: LICENSE-MIT
 ================================================================================
 Copyright 2018 Developers of the Rand project
@@ -1483,7 +1429,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ================================================================================
 SHA-256: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
-Packages: cargo:adler2@2.0.1, cargo:allocator-api2@0.2.21, cargo:ambient-authority@0.0.2, cargo:anyhow@1.0.104, cargo:async-channel@2.5.0, cargo:async-executor@1.14.1, cargo:async-io@2.6.0, cargo:async-lock@3.4.2, cargo:async-process@2.5.0, cargo:async-recursion@1.1.1, cargo:async-signal@0.2.14, cargo:async-task@4.7.1, cargo:async-trait@0.1.92, cargo:atomic-waker@1.1.2, cargo:blocking@1.6.2, cargo:cap-fs-ext@4.0.3, cargo:cap-primitives@4.0.3, cargo:cap-std@4.0.3, cargo:concurrent-queue@2.5.0, cargo:curve25519-dalek-derive@0.1.1, cargo:displaydoc@0.2.7, cargo:endi@1.1.1, cargo:event-listener-strategy@0.5.4, cargo:event-listener@5.4.2, cargo:fastrand@2.5.0, cargo:fs-set-times@0.20.3, cargo:futures-lite@2.6.1, cargo:hermit-abi@0.5.2, cargo:io-extras@0.19.0, cargo:io-lifetimes@2.0.4, cargo:io-lifetimes@3.0.1, cargo:itoa@1.0.18, cargo:leb128fmt@0.1.0, cargo:linux-raw-sys@0.12.1, cargo:once_cell@1.21.4, cargo:ordered-stream@0.2.0, cargo:parking@2.2.1, cargo:pastey@0.1.1, cargo:pin-project-lite@0.2.19, cargo:piper@0.2.5, cargo:polling@3.11.0, cargo:portable-atomic-util@0.2.7, cargo:portable-atomic@1.15.0, cargo:proc-macro-crate@3.5.0, cargo:proc-macro2@1.0.107, cargo:quote@1.0.47, cargo:rustc-hash@2.1.3, cargo:rustix-linux-procfs@0.1.1, cargo:rustix@1.1.6, cargo:rustversion@1.0.23, cargo:semver@1.0.28, cargo:serde@1.0.230, cargo:serde_core@1.0.230, cargo:serde_derive@1.0.230, cargo:serde_json@1.0.157, cargo:serde_repr@0.1.21, cargo:simd_cesu8@1.2.0, cargo:syn@2.0.119, cargo:syn@3.0.3, cargo:thiserror-impl@2.0.20, cargo:thiserror@2.0.20, cargo:unicode-ident@1.0.24, cargo:wasi@0.11.1+wasi-snapshot-preview1, cargo:wasi@0.14.7+wasi-0.2.4, cargo:wasip2@1.0.4+wasi-0.2.12, cargo:wasm-encoder@0.254.2, cargo:wasmparser@0.254.2, cargo:wasmprinter@0.254.2, cargo:wit-bindgen@0.57.1, cargo:zmij@1.0.23, cargo:zvariant_utils@4.2.0
+Packages: cargo:adler2@2.0.1, cargo:allocator-api2@0.2.21, cargo:ambient-authority@0.0.2, cargo:anyhow@1.0.104, cargo:async-channel@2.5.0, cargo:async-executor@1.14.1, cargo:async-io@2.6.0, cargo:async-lock@3.4.2, cargo:async-process@2.5.0, cargo:async-recursion@1.1.1, cargo:async-signal@0.2.14, cargo:async-task@4.7.1, cargo:async-trait@0.1.92, cargo:atomic-waker@1.1.2, cargo:blocking@1.6.2, cargo:cap-fs-ext@4.0.3, cargo:cap-primitives@4.0.3, cargo:cap-std@4.0.3, cargo:concurrent-queue@2.5.0, cargo:displaydoc@0.2.7, cargo:endi@1.1.1, cargo:event-listener-strategy@0.5.4, cargo:event-listener@5.4.2, cargo:fastrand@2.5.0, cargo:fs-set-times@0.20.3, cargo:futures-lite@2.6.1, cargo:hermit-abi@0.5.2, cargo:io-extras@0.19.0, cargo:io-lifetimes@2.0.4, cargo:io-lifetimes@3.0.1, cargo:itoa@1.0.18, cargo:leb128fmt@0.1.0, cargo:linux-raw-sys@0.12.1, cargo:once_cell@1.21.4, cargo:ordered-stream@0.2.0, cargo:parking@2.2.1, cargo:pastey@0.1.1, cargo:pin-project-lite@0.2.19, cargo:piper@0.2.5, cargo:polling@3.11.0, cargo:portable-atomic-util@0.2.7, cargo:portable-atomic@1.15.0, cargo:proc-macro-crate@3.5.0, cargo:proc-macro2@1.0.107, cargo:quote@1.0.47, cargo:rustc-hash@2.1.3, cargo:rustix-linux-procfs@0.1.1, cargo:rustix@1.1.6, cargo:rustversion@1.0.23, cargo:semver@1.0.28, cargo:serde@1.0.230, cargo:serde_core@1.0.230, cargo:serde_derive@1.0.230, cargo:serde_json@1.0.157, cargo:serde_repr@0.1.21, cargo:simd_cesu8@1.2.0, cargo:syn@2.0.119, cargo:syn@3.0.3, cargo:thiserror-impl@2.0.20, cargo:thiserror@2.0.20, cargo:unicode-ident@1.0.24, cargo:wasi@0.11.1+wasi-snapshot-preview1, cargo:wasi@0.14.7+wasi-0.2.4, cargo:wasip2@1.0.4+wasi-0.2.12, cargo:wasm-encoder@0.254.2, cargo:wasmparser@0.254.2, cargo:wasmprinter@0.254.2, cargo:wit-bindgen@0.57.1, cargo:zmij@1.0.23, cargo:zvariant_utils@4.2.0
 Upstream files: LICENSE, LICENSE-MIT
 ================================================================================
 Permission is hereby granted, free of charge, to any
@@ -1959,37 +1905,6 @@ Packages: cargo:enumflags2@0.7.12
 Upstream files: LICENSE-MIT
 ================================================================================
 Copyright (c) 2017-2023 Maik Klein, Maja Kądziołka
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-================================================================================
-SHA-256: 304b898acad7f02e03d6d8832d682a3b43ee729ab5d3a069af5a36979083b6b4
-Packages: cargo:inout@0.1.4
-Upstream files: LICENSE-MIT
-================================================================================
-Copyright (c) 2022 The RustCrypto Project Developers
-Copyright (c) 2022 Artyom Pavlov
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3692,36 +3607,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 ================================================================================
-SHA-256: 5c7bd92d1f096f12203dc1b601e3cb17484fa1b023e30b6b8edcc80e416237ec
-Packages: cargo:cipher@0.4.4
-Upstream files: LICENSE-MIT
-================================================================================
-Copyright (c) 2016-2020 RustCrypto Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-================================================================================
 SHA-256: 5d5050b4897d9f5b5e7055fca74329a98183620f45d803f9bed81d9e24956968
 Packages: cargo:enumflags2@0.7.12
 Upstream files: LICENSE-APACHE
@@ -3794,36 +3679,6 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
-================================================================================
-SHA-256: 5f48cbaa21c857be3080d8e7bca0f55633a09c5fb7ba1ab3aa1360345a2bf525
-Packages: cargo:salsa20@0.10.2
-Upstream files: LICENSE-MIT
-================================================================================
-Copyright (c) 2019 Eric McCorkle
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ================================================================================
 SHA-256: 61d383b05b87d78f94d2937e2580cce47226d17823c0430fbcad09596537efcf
 Packages: cargo:crc32fast@1.5.0
@@ -4264,76 +4119,6 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ================================================================================
-SHA-256: 6737ef630c5e038c2c1d1f45e25f00e51e9493dab7fbfb6b4a3a178e76c8187b
-Packages: cargo:curve25519-dalek@4.1.3
-Upstream files: LICENSE
-================================================================================
-Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
-Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-1. Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright
-notice, this list of conditions and the following disclaimer in the
-documentation and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
-IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
-TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-========================================================================
-
-Portions of curve25519-dalek were originally derived from Adam Langley's
-Go ed25519 implementation, found at <https://github.com/agl/ed25519/>,
-under the following licence:
-
-========================================================================
-
-Copyright (c) 2012 The Go Authors. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-   * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-   * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-   * Neither the name of Google Inc. nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
-IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-================================================================================
 SHA-256: 68653aaa727a2bfa31b7a751e31701ce33c49d695c12dd291a07d1c54da4c14b
 Packages: cargo:bstr@1.13.1
 Upstream files: COPYING
@@ -4371,36 +4156,6 @@ freely, subject to the following restrictions:
    misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
 ================================================================================
-SHA-256: 6b50510a0400c72172355cc5d2ba0f2c5c2eb33149b8f96539dc345fdc484920
-Packages: cargo:universal-hash@0.5.1
-Upstream files: LICENSE-MIT
-================================================================================
-Copyright (c) 2019-2020 RustCrypto Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-================================================================================
 SHA-256: 6b7374c39a57e57fc2c38eb529c4c88340152b10f51dd5ae2d819dfa67f61715
 Packages: cargo:bstr@1.13.1
 Upstream files: LICENSE-MIT
@@ -4427,38 +4182,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ================================================================================
-SHA-256: 6d99fffea918d1f7dfe567029c7bd21d6fcaf310ad28c44e6511a0e1f68c79ea
-Packages: cargo:poly1305@0.8.0
-Upstream files: LICENSE-MIT
-================================================================================
-Copyright (c) 2015-2019 RustCrypto Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-================================================================================
 SHA-256: 6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51
-Packages: cargo:rand_core@0.10.1, cargo:rand_core@0.6.4
+Packages: cargo:rand_core@0.10.1
 Upstream files: LICENSE-APACHE
 ================================================================================
                               Apache License
@@ -6719,37 +6444,6 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ================================================================================
-SHA-256: 949ab7b3e7140fee216f06fe3a2bd67d68dd511f8ea73c1e01c98cb348e9c8ae
-Packages: cargo:aead@0.5.2
-Upstream files: LICENSE-MIT
-================================================================================
-Copyright (c) 2019 The RustCrypto Project Developers
-Copyright (c) 2019 MobileCoin, LLC
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-================================================================================
 SHA-256: 950d712c518a02fcb7cff96950aee304a1cc5283361712c980ea21e8d6d669a5
 Packages: cargo:cipher@0.5.2
 Upstream files: LICENSE-MIT
@@ -6848,37 +6542,6 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
 ================================================================================
-SHA-256: 9c768944eb4a0422ca2efc25ea9fb2fb9e7fbd3fdb04e86b87366339cb7466db
-Packages: cargo:blake2@0.10.6
-Upstream files: LICENSE-MIT
-================================================================================
-Copyright (c) 2015-2016 The blake2-rfc Developers, Cesar Barros
-Copyright (c) 2017 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-================================================================================
 SHA-256: 9e0a97848ea543aef745c98e84fde696a9a3e0735538f6daefdd3cb1942effc1
 Packages: cargo:hyper-util@0.1.20
 Upstream files: LICENSE
@@ -6932,26 +6595,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-================================================================================
-SHA-256: 9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f
-Packages: cargo:fiat-crypto@0.2.9
-Upstream files: LICENSE-APACHE
-================================================================================
-The Apache License, Version 2.0 (Apache-2.0)
-
-Copyright 2015-2020 the fiat-crypto authors (see the AUTHORS file)
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
 ================================================================================
 SHA-256: a07450fd4496cb8b58466e6d529f1f502444eee4a235659337e9194d694739d6
 Packages: cargo:stringprep@0.1.5
@@ -7009,7 +6652,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ================================================================================
 SHA-256: a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2
-Packages: cargo:ambient-authority@0.0.2, cargo:arbitrary@1.4.2, cargo:async-channel@2.5.0, cargo:async-executor@1.14.1, cargo:async-io@2.6.0, cargo:async-lock@3.4.2, cargo:async-process@2.5.0, cargo:async-recursion@1.1.1, cargo:async-signal@0.2.14, cargo:async-task@4.7.1, cargo:atomic-waker@1.1.2, cargo:autocfg@1.5.1, cargo:base64@0.22.1, cargo:base64@0.23.1, cargo:bitflags@2.13.1, cargo:blocking@1.6.2, cargo:bstr@1.13.1, cargo:bumpalo@3.20.3, cargo:cap-fs-ext@4.0.3, cargo:cap-primitives@4.0.3, cargo:cap-std@4.0.3, cargo:cc@1.4.3, cargo:cfg-if@1.0.4, cargo:concurrent-queue@2.5.0, cargo:core-foundation-sys@0.8.7, cargo:core-foundation@0.10.1, cargo:core-foundation@0.9.4, cargo:crossbeam-deque@0.8.7, cargo:crossbeam-epoch@0.9.20, cargo:crossbeam-utils@0.8.22, cargo:curve25519-dalek-derive@0.1.1, cargo:displaydoc@0.2.7, cargo:either@1.17.0, cargo:equivalent@1.0.2, cargo:errno@0.3.14, cargo:event-listener-strategy@0.5.4, cargo:event-listener@5.4.2, cargo:fastrand@2.5.0, cargo:find-msvc-tools@0.1.11, cargo:flate2@1.1.9, cargo:fnv@1.0.7, cargo:form_urlencoded@1.2.3, cargo:fs-set-times@0.20.3, cargo:futures-lite@2.6.1, cargo:gimli@0.33.0, cargo:hashbrown@0.16.1, cargo:hashbrown@0.17.1, cargo:heck@0.5.0, cargo:hermit-abi@0.5.2, cargo:httparse@1.10.1, cargo:hyper-rustls@0.27.9, cargo:idna@1.1.0, cargo:idna_adapter@1.2.2, cargo:indexmap@2.14.0, cargo:io-extras@0.19.0, cargo:io-lifetimes@2.0.4, cargo:io-lifetimes@3.0.1, cargo:itertools@0.14.0, cargo:js-sys@0.3.104, cargo:leb128fmt@0.1.0, cargo:linux-raw-sys@0.12.1, cargo:lock_api@0.4.14, cargo:log@0.4.33, cargo:num-bigint@0.4.8, cargo:num-complex@0.4.6, cargo:num-integer@0.1.47, cargo:num-iter@0.1.46, cargo:num-rational@0.4.2, cargo:num-traits@0.2.19, cargo:num@0.4.3, cargo:object@0.39.1, cargo:once_cell@1.21.4, cargo:openssl-probe@0.2.1, cargo:ordered-stream@0.2.0, cargo:parking@2.2.1, cargo:parking_lot@0.12.5, cargo:parking_lot_core@0.9.12, cargo:percent-encoding@2.3.2, cargo:piper@0.2.5, cargo:pkg-config@0.3.34, cargo:polling@3.11.0, cargo:postcard@1.1.3, cargo:postgres-protocol@0.6.12, cargo:postgres-types@0.2.14, cargo:regex-automata@0.4.18, cargo:regex-syntax@0.8.11, cargo:regex@1.13.1, cargo:rustc_version@0.4.1, cargo:rustix-linux-procfs@0.1.1, cargo:rustix@1.1.6, cargo:rustls-native-certs@0.8.4, cargo:rustls@0.23.46, cargo:scopeguard@1.2.0, cargo:secret-service@5.2.0, cargo:security-framework-sys@2.17.0, cargo:security-framework@3.7.0, cargo:signal-hook-registry@1.4.8, cargo:simd_cesu8@1.2.0, cargo:similar@3.2.1, cargo:smallvec@1.15.2, cargo:socket2@0.6.5, cargo:stable_deref_trait@1.2.1, cargo:system-configuration-sys@0.6.0, cargo:system-configuration@0.7.0, cargo:tempfile@3.27.0, cargo:tokio-postgres@0.7.18, cargo:unicode-bidi@0.3.18, cargo:unicode-normalization@0.1.25, cargo:unicode-properties@0.1.4, cargo:unicode-security@0.1.3, cargo:url@2.5.9, cargo:uuid@1.24.1, cargo:vcpkg@0.2.15, cargo:version_check@0.9.5, cargo:wasi@0.11.1+wasi-snapshot-preview1, cargo:wasi@0.14.7+wasi-0.2.4, cargo:wasip2@1.0.4+wasi-0.2.12, cargo:wasm-bindgen-futures@0.4.77, cargo:wasm-bindgen-macro-support@0.2.127, cargo:wasm-bindgen-macro@0.2.127, cargo:wasm-bindgen-shared@0.2.127, cargo:wasm-bindgen@0.2.127, cargo:wasm-encoder@0.254.2, cargo:wasmparser@0.254.2, cargo:wasmprinter@0.254.2, cargo:web-sys@0.3.104, cargo:wit-bindgen@0.57.1
+Packages: cargo:ambient-authority@0.0.2, cargo:arbitrary@1.4.2, cargo:async-channel@2.5.0, cargo:async-executor@1.14.1, cargo:async-io@2.6.0, cargo:async-lock@3.4.2, cargo:async-process@2.5.0, cargo:async-recursion@1.1.1, cargo:async-signal@0.2.14, cargo:async-task@4.7.1, cargo:atomic-waker@1.1.2, cargo:autocfg@1.5.1, cargo:base64@0.22.1, cargo:base64@0.23.1, cargo:bitflags@2.13.1, cargo:blocking@1.6.2, cargo:bstr@1.13.1, cargo:bumpalo@3.20.3, cargo:cap-fs-ext@4.0.3, cargo:cap-primitives@4.0.3, cargo:cap-std@4.0.3, cargo:cc@1.4.3, cargo:cfg-if@1.0.4, cargo:concurrent-queue@2.5.0, cargo:core-foundation-sys@0.8.7, cargo:core-foundation@0.10.1, cargo:core-foundation@0.9.4, cargo:crossbeam-deque@0.8.7, cargo:crossbeam-epoch@0.9.20, cargo:crossbeam-utils@0.8.22, cargo:displaydoc@0.2.7, cargo:either@1.17.0, cargo:equivalent@1.0.2, cargo:errno@0.3.14, cargo:event-listener-strategy@0.5.4, cargo:event-listener@5.4.2, cargo:fastrand@2.5.0, cargo:find-msvc-tools@0.1.11, cargo:flate2@1.1.9, cargo:fnv@1.0.7, cargo:form_urlencoded@1.2.3, cargo:fs-set-times@0.20.3, cargo:futures-lite@2.6.1, cargo:gimli@0.33.0, cargo:hashbrown@0.16.1, cargo:hashbrown@0.17.1, cargo:heck@0.5.0, cargo:hermit-abi@0.5.2, cargo:httparse@1.10.1, cargo:hyper-rustls@0.27.9, cargo:idna@1.1.0, cargo:idna_adapter@1.2.2, cargo:indexmap@2.14.0, cargo:io-extras@0.19.0, cargo:io-lifetimes@2.0.4, cargo:io-lifetimes@3.0.1, cargo:itertools@0.14.0, cargo:js-sys@0.3.104, cargo:leb128fmt@0.1.0, cargo:linux-raw-sys@0.12.1, cargo:lock_api@0.4.14, cargo:log@0.4.33, cargo:num-bigint@0.4.8, cargo:num-complex@0.4.6, cargo:num-integer@0.1.47, cargo:num-iter@0.1.46, cargo:num-rational@0.4.2, cargo:num-traits@0.2.19, cargo:num@0.4.3, cargo:object@0.39.1, cargo:once_cell@1.21.4, cargo:openssl-probe@0.2.1, cargo:ordered-stream@0.2.0, cargo:parking@2.2.1, cargo:parking_lot@0.12.5, cargo:parking_lot_core@0.9.12, cargo:percent-encoding@2.3.2, cargo:piper@0.2.5, cargo:pkg-config@0.3.34, cargo:polling@3.11.0, cargo:postcard@1.1.3, cargo:postgres-protocol@0.6.12, cargo:postgres-types@0.2.14, cargo:regex-automata@0.4.18, cargo:regex-syntax@0.8.11, cargo:regex@1.13.1, cargo:rustc_version@0.4.1, cargo:rustix-linux-procfs@0.1.1, cargo:rustix@1.1.6, cargo:rustls-native-certs@0.8.4, cargo:rustls@0.23.46, cargo:scopeguard@1.2.0, cargo:secret-service@5.2.0, cargo:security-framework-sys@2.17.0, cargo:security-framework@3.7.0, cargo:signal-hook-registry@1.4.8, cargo:simd_cesu8@1.2.0, cargo:similar@3.2.1, cargo:smallvec@1.15.2, cargo:socket2@0.6.5, cargo:stable_deref_trait@1.2.1, cargo:system-configuration-sys@0.6.0, cargo:system-configuration@0.7.0, cargo:tempfile@3.27.0, cargo:tokio-postgres@0.7.18, cargo:unicode-bidi@0.3.18, cargo:unicode-normalization@0.1.25, cargo:unicode-properties@0.1.4, cargo:unicode-security@0.1.3, cargo:url@2.5.9, cargo:uuid@1.24.1, cargo:vcpkg@0.2.15, cargo:version_check@0.9.5, cargo:wasi@0.11.1+wasi-snapshot-preview1, cargo:wasi@0.14.7+wasi-0.2.4, cargo:wasip2@1.0.4+wasi-0.2.12, cargo:wasm-bindgen-futures@0.4.77, cargo:wasm-bindgen-macro-support@0.2.127, cargo:wasm-bindgen-macro@0.2.127, cargo:wasm-bindgen-shared@0.2.127, cargo:wasm-bindgen@0.2.127, cargo:wasm-encoder@0.254.2, cargo:wasmparser@0.254.2, cargo:wasmprinter@0.254.2, cargo:web-sys@0.3.104, cargo:wit-bindgen@0.57.1
 Upstream files: LICENSE, LICENSE-APACHE
 ================================================================================
                               Apache License
@@ -7465,7 +7108,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ================================================================================
 SHA-256: a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5
-Packages: cargo:aead@0.5.2, cargo:aes@0.9.4, cargo:blake2@0.10.6, cargo:block-buffer@0.10.4, cargo:block-buffer@0.12.1, cargo:block-padding@0.4.2, cargo:cbc@0.2.1, cargo:chacha20@0.10.2, cargo:cipher@0.4.4, cargo:cipher@0.5.2, cargo:const-oid@0.10.2, cargo:cpubits@0.1.1, cargo:cpufeatures@0.2.17, cargo:cpufeatures@0.3.0, cargo:crypto-common@0.1.7, cargo:crypto-common@0.2.2, cargo:crypto_box@0.9.1, cargo:crypto_secretbox@0.1.1, cargo:digest@0.10.7, cargo:digest@0.11.3, cargo:hkdf@0.13.0, cargo:hmac@0.13.0, cargo:hybrid-array@0.4.14, cargo:inout@0.1.4, cargo:inout@0.2.6, cargo:md-5@0.11.0, cargo:opaque-debug@0.3.1, cargo:poly1305@0.8.0, cargo:salsa20@0.10.2, cargo:sha2@0.10.9, cargo:sha2@0.11.0, cargo:universal-hash@0.5.1
+Packages: cargo:aes@0.9.4, cargo:block-buffer@0.10.4, cargo:block-buffer@0.12.1, cargo:block-padding@0.4.2, cargo:cbc@0.2.1, cargo:chacha20@0.10.2, cargo:cipher@0.5.2, cargo:const-oid@0.10.2, cargo:cpubits@0.1.1, cargo:cpufeatures@0.2.17, cargo:cpufeatures@0.3.0, cargo:crypto-common@0.1.7, cargo:crypto-common@0.2.2, cargo:digest@0.10.7, cargo:digest@0.11.3, cargo:hkdf@0.13.0, cargo:hmac@0.13.0, cargo:hybrid-array@0.4.14, cargo:inout@0.2.6, cargo:md-5@0.11.0, cargo:sha2@0.10.9, cargo:sha2@0.11.0
 Upstream files: LICENSE-APACHE
 ================================================================================
                               Apache License
@@ -7913,36 +7556,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-================================================================================
-SHA-256: ad64fcb9589f162720f3cc5010ad76ca6ad3764e11861f9192c489df176bb71d
-Packages: cargo:crypto_box@0.9.1
-Upstream files: LICENSE-MIT
-================================================================================
-Copyright (c) 2020-2023 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ================================================================================
 SHA-256: ae3ead0b640a2ee59f9789a9af84e65e631cfa3b13254f3f99a9ed73e0472239
 Packages: cargo:postgres-protocol@0.6.12, cargo:postgres-types@0.2.14, cargo:tokio-postgres@0.7.18
@@ -8524,36 +8137,6 @@ Upstream files: LICENSE-MIT
 Copyright (c) 2006-2009 Graydon Hoare
 Copyright (c) 2009-2013 Mozilla Foundation
 Copyright (c) 2016 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-================================================================================
-SHA-256: b6f6f01b03ee7e93c0ae96d62ed39527e98a120fb951afc9de456a741ef3f204
-Packages: cargo:crypto_secretbox@0.1.1
-Upstream files: LICENSE-MIT
-================================================================================
-Copyright (c) 2019-2023 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -10457,36 +10040,6 @@ SPDX-License-Identifier: Unicode-3.0
 
 Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
-================================================================================
-SHA-256: f59f5a78193597e04fd932ee9af86254d14d08be5c9d0e003ab888feccce2161
-Packages: cargo:opaque-debug@0.3.1
-Upstream files: LICENSE-MIT
-================================================================================
-Copyright (c) 2018-2024 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ================================================================================
 SHA-256: f7bdb3426d045cd50efd4953026e3eb5a83d0199f458a075602611b9344da5b9
 Packages: cargo:hex@0.4.3

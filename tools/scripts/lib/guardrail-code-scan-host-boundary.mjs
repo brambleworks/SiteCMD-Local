@@ -327,7 +327,7 @@ export function codeScanHostBoundaryFailures(read, listFiles) {
       boundedHostReaders.some((module) => isModuleFile(path, `${native}/${module}`)),
     ),
     `${runtime}/cli/init.rs`,
-    `${native}/fix_templates/build_check.rs`,
+    `${native}/fix_templates/package_manifest.rs`,
     `${native}/fix_templates/hosts.rs`,
   ];
   for (const path of rawReadPaths) {

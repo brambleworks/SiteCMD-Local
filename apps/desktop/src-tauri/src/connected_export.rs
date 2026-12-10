@@ -201,8 +201,7 @@ fn serialize_content(content: &ExportContent) -> Result<Zeroizing<Vec<u8>>, Stri
     Ok(serialized)
 }
 
-/// Any export this CLI can't decode, including an older format, gets the same next step.
-const UNREADABLE_EXPORT: &str = "SiteCMD can't read this connection export. Run `sitecmd connect <url> --rotate` from the repository checkout to write a new SITECMD_CONNECTION.";
+const UNREADABLE_EXPORT: &str = "SiteCMD can't read this connection export. Run `sitecmd connect <url> --rotate` from the repository checkout and add the two replacement secrets.";
 
 pub(crate) fn decode_site_connection(serialized: &str) -> Result<ImportedSiteConnection, String> {
     if serialized.len() > MAX_CONNECTION_EXPORT_BYTES {
@@ -277,7 +276,7 @@ mod tests {
 
     #[test]
     fn unreadable_exports_point_to_rotation_without_echoing_values() {
-        // Bug: a 2.2.x encrypted export failed as "not valid JSON" with no next step.
+        // Invalid exports must point to a recovery command without echoing input.
         let scoped = serde_json::json!({
             "schema_version": 1,
             "site_id": "private-site-fixture",

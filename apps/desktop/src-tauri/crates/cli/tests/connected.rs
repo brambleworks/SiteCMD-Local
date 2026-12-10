@@ -37,10 +37,6 @@ fn missing_option_values_do_not_swallow_an_inline_connection_secret() {
         (&["connected", "--submit"][..], "--publish-sequence"),
         (&["audit", "."][..], "--format"),
         (&["rules"][..], "--format"),
-        (
-            &["autofix", "publish-job", "job_0123456789abcdef"][..],
-            "--build-result",
-        ),
     ] {
         let output = Command::new(cli_binary())
             .args(args)
@@ -49,6 +45,49 @@ fn missing_option_values_do_not_swallow_an_inline_connection_secret() {
             .output()
             .unwrap();
         assert_safe_option_error(output, &format!("Missing value for {flag}"));
+    }
+}
+
+#[test]
+fn connect_refuses_to_expose_secrets_without_a_terminal() {
+    let output = Command::new(cli_binary())
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "connect",
+            "https://example.com",
+            "--repo",
+            "example/repo",
+            "--connect-origin",
+            "http://127.0.0.1:1",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("Run sitecmd connect in a terminal"));
+}
+
+#[test]
+fn autofix_help_only_lists_local_commands() {
+    let output = Command::new(cli_binary())
+        .args(["autofix", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stderr).unwrap();
+    assert!(help.contains("apply"));
+    assert!(help.contains("locate"));
+    for command in ["prepare-job", "build-job", "publish-job"] {
+        assert!(!help.contains(command));
+        let output = Command::new(cli_binary())
+            .args(["autofix", command])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("Unknown command."));
     }
 }
 
@@ -169,10 +208,7 @@ fn extra_connection_argument_never_echoes_an_expanded_secret() {
         &["logout"],
         &["connect", "https://example.com"],
         &["autofix", "locate"],
-        &["autofix", "prepare-job", "job_0123456789abcdef"],
-        &["autofix", "publish-job", "job_0123456789abcdef"],
         &["autofix", "apply"],
-        &["autofix", "build-job", "job_0123456789abcdef"],
         &["engine", "info"],
     ] {
         let output = Command::new(cli_binary())
@@ -213,10 +249,7 @@ fn unknown_connection_option_never_echoes_an_inline_secret() {
         &["login"],
         &["logout"],
         &["autofix", "locate"],
-        &["autofix", "prepare-job", "job_0123456789abcdef"],
-        &["autofix", "publish-job", "job_0123456789abcdef"],
         &["autofix", "apply"],
-        &["autofix", "build-job", "job_0123456789abcdef"],
         &["engine", "info"],
         &["autofix"],
         &["engine"],

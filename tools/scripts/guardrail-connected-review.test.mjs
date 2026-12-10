@@ -64,13 +64,6 @@ describe("Connected request boundaries", () => {
       "pub unit: MeasurementUnit",
     );
   });
-  it("omits the retired failure field and retry text", () => {
-    // Retired failure data left retry text with no way to render.
-    expect(read(`${rust}src/connected_service/autofix_jobs.rs`)).not.toContain("previous_failure");
-    expect(read(`${rust}src/cli/autofix/brief_publish.rs`)).not.toContain(
-      "The previous attempt did not resolve this finding.",
-    );
-  });
   it("checks transitive leaves, numeric arrays, and macro serializers", () => {
     // Nested types, numeric arrays, and macro serializers escaped the privacy check.
     const file = `${rust}src/connected_future.rs`;

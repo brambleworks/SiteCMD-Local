@@ -8,19 +8,24 @@ pub(crate) fn parse_connect_args(
 ) -> Result<ConnectArgs, String> {
     let mut url = None;
     let mut repository = None;
+    let mut branch = None;
+    let mut workflow = None;
     let mut rotate = false;
     let mut connect_origin = None;
     let mut path = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--repo" if repository.is_none() => repository = Some(value(&mut args, "--repo")?),
+            "--branch" if branch.is_none() => branch = Some(value(&mut args, "--branch")?),
+            "--workflow" if workflow.is_none() => workflow = Some(value(&mut args, "--workflow")?),
             "--rotate" if !rotate => rotate = true,
             "--connect-origin" if connect_origin.is_none() => {
                 connect_origin = Some(value(&mut args, "--connect-origin")?)
             }
             "--path" if path.is_none() => path = Some(value(&mut args, "--path")?.into()),
             arg if !arg.starts_with('-') && url.is_none() => url = Some(arg.to_string()),
-            flag @ ("--repo" | "--rotate" | "--connect-origin" | "--path") => {
+            flag @ ("--repo" | "--branch" | "--workflow" | "--rotate" | "--connect-origin"
+            | "--path") => {
                 return Err(format!("{flag} can only be given once."));
             }
             token => return Err(super::unexpected_argument(token)),
@@ -29,6 +34,8 @@ pub(crate) fn parse_connect_args(
     Ok(ConnectArgs {
         url: url.ok_or("sitecmd connect requires the site's HTTPS URL")?,
         repository,
+        branch,
+        workflow,
         rotate,
         connect_origin,
         path,
@@ -74,13 +81,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn connect_arguments_preserve_repository_rotation_origin_and_path() {
-        // Bug: the standalone command can drop rotation or route credentials to a repository-selected origin.
+    fn connect_arguments_keep_explicit_branch_and_workflow_pins() {
         let args = parse_connect_args(
             [
                 "https://example.com",
                 "--repo",
                 "owner/name",
+                "--branch",
+                "release/site",
+                "--workflow",
+                ".github/workflows/ci.yml",
                 "--rotate",
                 "--connect-origin",
                 "https://connect.example.com",
@@ -93,6 +103,8 @@ mod tests {
         .unwrap();
         assert_eq!(args.url, "https://example.com");
         assert_eq!(args.repository.as_deref(), Some("owner/name"));
+        assert_eq!(args.branch.as_deref(), Some("release/site"));
+        assert_eq!(args.workflow.as_deref(), Some(".github/workflows/ci.yml"));
         assert!(args.rotate);
         assert_eq!(
             args.connect_origin.as_deref(),
@@ -109,6 +121,10 @@ mod tests {
             vec!["--repo"],
             vec!["https://example.com", "--rotate", "--rotate"],
             vec!["https://example.com", "--repo", "--rotate"],
+            vec!["https://example.com", "--branch"],
+            vec!["https://example.com", "--workflow", "--rotate"],
+            vec!["https://example.com", "--branch", "a", "--branch", "b"],
+            vec!["https://example.com", "--workflow", "a", "--workflow", "b"],
             vec!["https://a.com", "https://b.com"],
             vec!["https://a.com", "--unknown"],
         ] {

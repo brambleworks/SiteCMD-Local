@@ -10,7 +10,7 @@ Commands:\n  \
   audit <path>            Run Code Scan against a source checkout\n  \
   rules                   List every Code Scan rule\n  \
   engine info             Inspect or save the embedded engine\n  \
-  autofix                 Apply template fixes, or run a SiteCMD fix job\n  \
+  autofix                 Apply template fixes and locate code findings\n  \
   scan                    Run a scan and export to .sitecmd/\n  \
   fix                     Output fix prompts from last scan\n  \
   watch                   Follow hosted scans or rescan a local site\n  \
@@ -154,12 +154,9 @@ A submission audits this checkout and sends its code findings bound to the\n\
 deployment. In GitHub Actions it requires `permissions: id-token: write` and\n\
 automatically presents GitHub's OIDC witness. A credential pinned to that\n\
 repository's immutable id, workflow, and optional ref can then earn exact\n\
-provenance. Other runners submit unattested presence evidence: they never mark\n\
-anything fixed or move lifecycle state, and a credential that governs the\n\
-site's publishing workflow is refused there rather than downgraded to it - use\n\
-`sitecmd deploy` for the publish fact and submit the evidence after. CI runs\n\
-carry no submission sequence; retry safety comes from a key derived from the\n\
-payload."
+provenance. Other runners can submit unattested presence evidence with a\n\
+generic CI token. Run the workflow you selected in SiteCMD to claim publish\n\
+order. CI retries use a key derived from the submission payload."
     );
 }
 
@@ -188,8 +185,10 @@ never needs the project fingerprint key, and the connection export carries it.\n
 Redelivering a deployment converges on the record already stored, so a retried\n\
 step is not an error; only the same id with different immutable facts is.\n\
 The command reads the site's ordering cursor and attaches the next causal\n\
-publish fact automatically. The explicit ordering flags are advanced overrides;\n\
-only a matching authority epoch and causal sequence or exact predecessor can\n\
+publish fact automatically. A write that claims publish order needs a GitHub\n\
+Actions job with `permissions: id-token: write`. The explicit ordering flags\n\
+are advanced overrides.\n\
+Only a matching authority epoch and causal sequence or exact predecessor can\n\
 move the site's current head. Other deployments remain history."
     );
 }
@@ -231,6 +230,8 @@ pub(crate) fn print_connect_help() {
 Usage:\n  sitecmd connect <url> [options]\n\n\
 Options:\n  \
   --repo owner/name      The GitHub repository, when origin does not name it\n  \
+  --branch <NAME>        Use this default branch\n  \
+  --workflow <PATH>      Use this workflow in .github/workflows\n  \
   --rotate               Replace the site's connection keys\n  \
   --connect-origin <url> The SiteCMD service origin to use\n  \
   --path <PATH>          Checkout to audit (default: working directory)\n  \
