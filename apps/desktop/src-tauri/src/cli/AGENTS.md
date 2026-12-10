@@ -69,7 +69,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   CI commands read `SITECMD_CONNECTION` by default or use `--connection-env` or
   `--connection-export`.
   Submit and deploy reject a selected publish authority with neither a current deployment
-  nor a publish watermark. An authority mismatch points to the workflow selected for this site.
+  nor a publish watermark. In GitHub Actions, both resolve an abbreviated commit to a single
+  full SHA before contacting the service. An authority mismatch points to the chosen workflow.
   The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot.
 - **Login.** A device code is approved in the dashboard and the token is stored for that origin.
@@ -77,11 +78,12 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - **Logout.** Revoke the tokens from every readable store and remove each matching local copy
   under the credential lock when a storage directory is configured. Report signed-out copies,
   concurrent replacements, and stores that still need attention.
-- **Connection setup.** `connect` selects the default branch and the workflow before requesting
-  a code. On incomplete coverage, it warns with reasons and up to 20 skipped file paths. The approved
+- **Connection setup.** `connect` confirms the workflow and shows it with the default branch before
+  requesting a code. On incomplete coverage, it warns with reasons and up to 20 skipped file paths. The approved
   `rotation` decision sets the coverage outcome and the success message. It reports withheld routes
   from the baseline receipt. Both secret values go through the person's GitHub CLI on stdin after
-  express consent or are displayed once for manual setup. The CLI reports provisioning after both
+  express consent or are displayed once for manual setup. GitHub CLI calls have deadlines and
+  can fall back to manual setup. The CLI reports provisioning after both
   writes or manual confirmation. A rotation takes effect on the first CI request authenticated by
   the replacement token.
 

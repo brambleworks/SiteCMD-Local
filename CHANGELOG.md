@@ -9,7 +9,7 @@ This changelog begins with SiteCMD's first public release. Private development
 tags and their generated artifacts are intentionally not carried into the
 public repository history.
 
-## [2.4.0]
+## [Unreleased]
 
 ### Changed
 
@@ -21,6 +21,9 @@ public repository history.
   CI uses the replacement token.
 - Ordered `sitecmd deploy` writes require a GitHub Actions job with
   `permissions: id-token: write`.
+- GitHub Actions deployment and findings uploads use the full 40-character
+  commit SHA. Pass `--commit "$GITHUB_SHA"` or give a short SHA that Git can
+  resolve to a single commit in the checkout.
 
 ### Removed
 

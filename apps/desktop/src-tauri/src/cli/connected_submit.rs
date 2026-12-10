@@ -46,11 +46,11 @@ pub struct DeployArgs {
 
 /// Governing writes use the witness from the workflow selected for the site.
 const GOVERNING_SUBMISSION_NEEDS_OIDC: &str = "\
-Run this step in the GitHub Actions workflow selected for this site with `permissions: id-token: write`. \
+Run this step in the GitHub Actions workflow you chose during `sitecmd connect`, with `permissions: id-token: write`. \
 SiteCMD requires GitHub OIDC for writes that claim a deployment's publish order.";
 
 const SITE_WORKFLOW: &str =
-    "Use SITECMD_CI_TOKEN in the workflow you selected on the default branch.";
+    "Use SITECMD_CI_TOKEN in the workflow you chose during sitecmd connect, running on the default branch.";
 const OTHER_PIPELINE: &str = "For another pipeline, open the site's Tokens settings page and choose Create CI Token. That token sends evidence without OIDC and can't govern deploy ordering.";
 
 /// Audit and submit this checkout's findings for a deployment.
@@ -102,6 +102,9 @@ async fn submit(
     };
     let connection = args.connection_export.open()?;
     let root = checkout_root(args.project_path.as_deref())?;
+    if !args.dry_run {
+        prepare_actions_commit(&mut args.deployment, &root, &get_env)?;
+    }
     let client = token
         .as_ref()
         .map(|token| connect(token.trim()))
@@ -262,6 +265,7 @@ async fn run_deploy_with(
     settle(
         deploy(
             args,
+            Path::new("."),
             connect,
             |name| std::env::var(name).ok(),
             GitHubActionsOidcRequest::send,
@@ -273,6 +277,7 @@ async fn run_deploy_with(
 
 async fn deploy(
     mut args: DeployArgs,
+    checkout: &Path,
     connect: impl Fn(&str) -> Result<ConnectedServiceClient, String>,
     get_env: impl Fn(&str) -> Option<String>,
     send_oidc: impl AsyncFnOnce(GitHubActionsOidcRequest) -> Result<Zeroizing<String>, String>,
@@ -291,6 +296,7 @@ async fn deploy(
     };
     let token = read_ci_token(&args.token_env)?;
 
+    prepare_actions_commit(&mut args.deployment, checkout, &get_env)?;
     let client = connect(token.trim())?;
     apply_current_publish_ordering(&client, &site_id, &mut args.deployment, &args.token_env)
         .await?;
@@ -334,6 +340,32 @@ async fn deploy(
         receipt.deployment.commit_sha,
         receipt.deployment.ordering,
     ))
+}
+
+fn prepare_actions_commit(
+    deployment: &mut DeploymentFacts,
+    checkout: &Path,
+    get_env: impl Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    const UNRESOLVED: &str = "SiteCMD couldn't resolve --commit to one full 40-character commit SHA. Use the full SHA, such as `--commit \"$GITHUB_SHA\"`, or run from the checkout containing that commit.";
+    if get_env("GITHUB_ACTIONS").as_deref() != Some("true") {
+        return Ok(());
+    }
+    match deployment
+        .commit_sha
+        .len()
+        .cmp(&crate::constants::GITHUB_COMMIT_SHA_LENGTH)
+    {
+        std::cmp::Ordering::Equal => Ok(()),
+        std::cmp::Ordering::Less => {
+            deployment.commit_sha =
+                crate::core::git::resolve_commit_prefix(checkout, &deployment.commit_sha)
+                    .and_then(|sha| sha.parse().ok())
+                    .ok_or(UNRESOLVED)?;
+            Ok(())
+        }
+        std::cmp::Ordering::Greater => Err(UNRESOLVED.into()),
+    }
 }
 
 async fn read_submission_head(
@@ -526,7 +558,7 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
         }
         "deployment_authority_mismatch" => {
             "This CI token's workflow doesn't govern this site's deploy ordering. \
-             Ordering follows the workflow you selected for this site."
+             Ordering follows the workflow you chose during sitecmd connect."
         }
         "provenance_rejected" => {
             let cause = match error
@@ -541,7 +573,7 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
                 Some("workflow_mismatch") => "This job doesn't match the trusted workflow.",
                 Some("ref_mismatch") => "This job doesn't match the trusted ref.",
                 Some("sha_mismatch") => {
-                    return Some("The submitted --commit doesn't match the commit GitHub attested. Pass the checked-out GITHUB_SHA.".into());
+                    return Some("The supplied commit doesn't match the commit GitHub signed. Pass the full SHA with `--commit \"$GITHUB_SHA\"`.".into());
                 }
                 Some("token_pins_no_workflow") => "This CI token has no trusted workflow.",
                 _ => "This job couldn't be verified for this workflow.",
@@ -556,7 +588,7 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
         }
         "concurrent_write" => "Another write landed first and nothing was applied. Re-run this step.",
         "runtime_attestation_required" => {
-            "Finish this runtime fix from a GitHub Actions job that attests the fix commit."
+            "Finish this fix from the workflow you chose during sitecmd connect, with `permissions: id-token: write`."
         }
         "stale_key_version" | "key_commitment_mismatch" | "unclaimed_key_version"
         | "rotation_incomplete" => {

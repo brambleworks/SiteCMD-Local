@@ -201,7 +201,6 @@ impl std::fmt::Debug for CiToken {
 
 /// The receipt confirms the server recorded both writes.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct ProvisionedReceipt {}
 
 fn display_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {

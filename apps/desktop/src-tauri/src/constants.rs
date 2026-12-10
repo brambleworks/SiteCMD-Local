@@ -61,6 +61,13 @@ pub static USER_AGENT: std::sync::LazyLock<String> =
 /// Time allowed for a local Git command.
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Time allowed for each GitHub CLI authentication, probe, or secret command.
+pub const GITHUB_CLI_TIMEOUT: Duration = Duration::from_secs(15);
+pub const GITHUB_CLI_POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+/// Length of the commit SHA used in GitHub Actions OIDC claims.
+pub const GITHUB_COMMIT_SHA_LENGTH: usize = 40;
+
 /// Maximum retained output per stream from a local Git command.
 pub const GIT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
 

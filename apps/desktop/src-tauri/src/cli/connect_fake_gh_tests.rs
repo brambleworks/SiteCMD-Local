@@ -1,6 +1,9 @@
 use super::*;
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
+
+use super::super::GitHubCli;
 
 struct FakeGh(tempfile::TempDir);
 
@@ -16,11 +19,13 @@ test -z "${{SITECMD_CI_TOKEN+x}}${{SITECMD_CONNECTION+x}}" || exit 90
 case "$1" in
 auth)
     test "$*" = "auth status --hostname github.com" || exit 91
+    if test {auth} -eq 99; then exec /bin/sleep 10; fi
     if test {auth} -ne 0; then printf '%s\n' 'gh: not signed in' >&2; fi
     exit {auth}
     ;;
 api)
     test "$*" = "api repos/example-org/example-site/actions/secrets/public-key" || exit 92
+    if test {key} -eq 99; then exec /bin/sleep 10; fi
     if test {key} -ne 0; then printf '%s\n' 'gh: HTTP 403 Forbidden' >&2; fi
     exit {key}
     ;;
@@ -40,6 +45,7 @@ secret)
         ;;
     *) exit 95 ;;
     esac
+    if test "$status" -eq 99; then exec /bin/sleep 10; fi
     printf '%s' "$value" >&2
     printf '%s' "$value"
     exit "$status"
@@ -116,6 +122,10 @@ async fn first_gh_secret_failure_falls_back_without_echoing_its_diagnostics() {
     let gh = FakeGh::new(0, 0, 1, 0);
     let (result, output) = gh.run(&harness, b"y\n\n").await;
     assert!(result.is_ok());
+    let (notice, _) = output.split_once(MANUAL).unwrap();
+    assert!(
+        notice.contains("The GitHub CLI couldn't add SITECMD_CI_TOKEN. Add both secrets yourself.")
+    );
     assert_manual(&output);
     assert_eq!(gh.calls(), "auth\napi\nsecret\nci-stdin\n");
     assert_eq!(harness.routes().last().unwrap(), CONFIRM);
@@ -135,10 +145,47 @@ async fn quitting_at_gh_prompt_or_failing_second_secret_skips_provisioning() {
         let gh = FakeGh::new(0, 0, 0, 1);
         let (result, output) = gh.run(&harness, input).await;
         let error = result.unwrap_err();
-        assert!(error.contains("Run sitecmd connect <url> --rotate again."));
+        assert!(error.contains("Run sitecmd connect https://example.com --rotate again."));
+        if input.starts_with(b"y") {
+            assert!(error.contains("wrote SITECMD_CI_TOKEN but couldn't add SITECMD_CONNECTION."));
+        }
         assert!(!error.contains(CI_TOKEN) && !output.contains(CI_TOKEN));
         assert!(!error.contains("fingerprint_key") && !output.contains("fingerprint_key"));
         assert_eq!(gh.calls(), calls);
         assert!(!harness.routes().iter().any(|route| route == CONFIRM));
+    }
+}
+
+#[tokio::test]
+async fn a_hang_at_any_gh_step_times_out_and_falls_back_to_manual() {
+    for (statuses, input, expected_calls) in [
+        ([99, 0, 0, 0], b"\n".as_slice(), "auth\n"),
+        ([0, 99, 0, 0], b"\n", "auth\napi\n"),
+        ([0, 0, 99, 0], b"y\n\n", "auth\napi\nsecret\nci-stdin\n"),
+        (
+            [0, 0, 0, 99],
+            b"y\n\n",
+            "auth\napi\nsecret\nci-stdin\nsecret\nconnection-stdin\n",
+        ),
+    ] {
+        let harness = Harness::new(success(1)).await;
+        let [auth, key, ci, connection] = statuses;
+        let gh = FakeGh::new(auth, key, ci, connection);
+        let cli = GitHubCli::with_timeout(gh.0.path().as_os_str(), Duration::from_millis(750));
+        let started = Instant::now();
+        let (result, output) = harness.run_with_cli(Cursor::new(input), cli).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "waited for the hung process"
+        );
+        assert!(result.is_ok());
+        assert_manual(&output);
+        assert_eq!(gh.calls(), expected_calls);
+        assert_eq!(harness.routes().last().unwrap(), CONFIRM);
+        if connection == 99 {
+            assert!(output.contains(
+                "timed out while adding SITECMD_CONNECTION after it wrote SITECMD_CI_TOKEN."
+            ));
+        }
     }
 }

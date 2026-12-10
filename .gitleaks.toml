@@ -10,9 +10,10 @@ regexes = [
     '''test-fixture-[a-z0-9-]+''',
 ]
 
-# The generated Cargo.lock names the crypto_secretbox crate (crypto_box's sealing
-# dependency); the generic key rule reads "secret" in the name and takes the next
-# dependency's name as a key. Only matches naming that crate, only in Cargo.lock.
+# Cargo.lock in this repository's history names the crypto_secretbox crate; the
+# generic key rule reads "secret" in the name and takes the next dependency's name
+# as a key, and the history scan still reads those commits. Only matches naming
+# that crate, only in Cargo.lock.
 [[allowlists]]
 description = "The crypto_secretbox crate name in Cargo.lock"
 condition = "AND"

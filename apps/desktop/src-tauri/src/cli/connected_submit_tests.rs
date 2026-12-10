@@ -174,7 +174,7 @@ fn an_authority_mismatch_names_the_workflow_selected_for_the_site() {
     assert!(
         rendered.contains(
             "This CI token's workflow doesn't govern this site's deploy ordering. \
-             Ordering follows the workflow you selected for this site."
+             Ordering follows the workflow you chose during sitecmd connect."
         ),
         "{rendered}"
     );
@@ -688,6 +688,8 @@ fn live_submit_args(
     }
 }
 
+const FULL_ACTIONS_SHA: &str = "c0ffee1234567890abcdef1234567890abcdef12";
+
 fn deploy_args(variable_prefix: &str) -> DeployArgs {
     let token_env = format!("{variable_prefix}_TOKEN");
     std::env::set_var(&token_env, CI_TOKEN);
@@ -695,7 +697,10 @@ fn deploy_args(variable_prefix: &str) -> DeployArgs {
         site_id: Some(SITE_ID.parse().expect("fixture identifier")),
         connection_export: ExportSource::default(),
         token_env,
-        deployment: facts(),
+        deployment: DeploymentFacts {
+            commit_sha: FULL_ACTIONS_SHA.parse().unwrap(),
+            ..facts()
+        },
     }
 }
 
@@ -737,7 +742,7 @@ async fn unbound_tokens_send_a_signed_upload_without_inventing_ordering() {
             workspace.path(),
             &format!("SITECMD_TEST_UNBOUND_{label}"),
             Some(root),
-            &sha,
+            &sha[..7],
         );
         let ExportSource::File(export_file) = &args.connection_export else {
             unreachable!("the test creates a file export");
@@ -781,6 +786,7 @@ async fn unbound_tokens_send_a_signed_upload_without_inventing_ordering() {
         assert!(upload.contains("x-github-oidc-token: oidc-witness\r\n"));
         let payload: serde_json::Value =
             serde_json::from_str(upload.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(payload["deployment"]["commit_sha"], sha);
         assert!(payload["deployment"].get("ordering").is_none());
         assert!(payload["deployment"].get("published").is_none());
         assert_eq!(
@@ -792,6 +798,9 @@ async fn unbound_tokens_send_a_signed_upload_without_inventing_ordering() {
 
 #[tokio::test]
 async fn ordered_deployment_from_github_actions_carries_the_oidc_witness() {
+    let (_repo, checkout, full_sha) = clean_checkout();
+    let mut args = deploy_args("SITECMD_TEST_DEPLOY_WITNESS");
+    args.deployment.commit_sha = full_sha[..7].parse().unwrap();
     let (_, requests) = respond_during(
         vec![
             (github_head("run-41"), "200 OK"),
@@ -799,7 +808,8 @@ async fn ordered_deployment_from_github_actions_carries_the_oidc_witness() {
         ],
         async |origin| {
             deploy(
-                deploy_args("SITECMD_TEST_DEPLOY_WITNESS"),
+                args,
+                &checkout,
                 through(&origin),
                 github_oidc_env,
                 async |_| Ok(Zeroizing::new("oidc-witness".into())),
@@ -810,6 +820,64 @@ async fn ordered_deployment_from_github_actions_carries_the_oidc_witness() {
     .await;
     assert_eq!(requests.len(), 2);
     assert!(requests[1].contains("x-github-oidc-token: oidc-witness\r\n"));
+    let payload: serde_json::Value =
+        serde_json::from_str(requests[1].split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(payload["commit_sha"], full_sha);
+}
+
+#[tokio::test]
+async fn unresolved_short_deployment_commit_stops_before_any_request() {
+    let (_repo, checkout, _) = clean_checkout();
+    let mut args = deploy_args("SITECMD_TEST_DEPLOY_UNRESOLVED");
+    args.deployment.commit_sha = "0000000".parse().unwrap();
+    let (result, requests) = respond_during(
+        vec![
+            (github_head("run-41"), "200 OK"),
+            (ENTITLEMENT_SUSPENDED_PROBLEM.into(), "403 Forbidden"),
+        ],
+        async |origin| {
+            let result = deploy(
+                args,
+                &checkout,
+                through(&origin),
+                github_oidc_env,
+                async |_| Ok(Zeroizing::new("oidc-witness".into())),
+            )
+            .await;
+            settle(result, |notice| notice)
+        },
+    )
+    .await;
+    assert_eq!(
+        requests.len(),
+        0,
+        "the CLI contacted SiteCMD before resolving the commit"
+    );
+    assert!(result.unwrap_err().contains("full 40-character commit SHA"));
+}
+
+#[tokio::test]
+async fn unresolved_short_upload_commit_stops_before_the_first_head_read() {
+    let (_repo, checkout, _) = clean_checkout();
+    let storage = tempfile::tempdir().unwrap();
+    let args = live_submit_args(
+        storage.path(),
+        "SITECMD_TEST_UNRESOLVED_UPLOAD_SHA",
+        Some(checkout),
+        "0000000",
+    );
+    let result = submit(
+        args,
+        |_| panic!("could not resolve the commit before contacting SiteCMD"),
+        &mut std::io::sink(),
+        |_| panic!("could not resolve the commit before auditing"),
+        github_oidc_env,
+        async |_| panic!("could not resolve the commit before requesting a witness"),
+    )
+    .await;
+    assert!(settle(result, |notice| notice)
+        .unwrap_err()
+        .contains("full 40-character commit SHA"));
 }
 
 #[tokio::test]
@@ -822,6 +890,7 @@ async fn ordered_deployment_with_missing_github_permissions_never_posts() {
         async |origin| {
             deploy(
                 deploy_args("SITECMD_TEST_DEPLOY_NO_WITNESS"),
+                Path::new("."),
                 through(&origin),
                 |name| (name == "GITHUB_ACTIONS").then(|| "true".into()),
                 async |_| panic!("missing permission must prevent a token request"),
@@ -846,6 +915,7 @@ async fn ordered_deployment_does_not_post_after_the_oidc_provider_fails() {
         respond_during(vec![(github_head("run-41"), "200 OK")], async |origin| {
             let result = deploy(
                 deploy_args("SITECMD_TEST_DEPLOY_OIDC_ERROR"),
+                Path::new("."),
                 through(&origin),
                 github_oidc_env,
                 async |_| Err("GitHub's OIDC provider could not be reached".into()),
@@ -868,7 +938,7 @@ fn runtime_attestation_refusal_explains_how_to_finish_the_fix() {
     let action = next_action(&error, "SITECMD_CI_TOKEN").expect("attestation guidance");
     assert_eq!(
         action,
-        "Finish this runtime fix from a GitHub Actions job that attests the fix commit."
+        "Finish this fix from the workflow you chose during sitecmd connect, with `permissions: id-token: write`."
     );
 }
 
@@ -1269,9 +1339,13 @@ async fn a_published_deployment_refused_at_its_only_door_says_it_was_not_recorde
     .await;
 
     let output = settle(
-        deploy(args, through(&origin), github_oidc_env, async |_| {
-            Ok(Zeroizing::new("oidc-witness".into()))
-        })
+        deploy(
+            args,
+            Path::new("."),
+            through(&origin),
+            github_oidc_env,
+            async |_| Ok(Zeroizing::new("oidc-witness".into())),
+        )
         .await,
         |notice| notice,
     )
@@ -1562,7 +1636,7 @@ fn submission_refuses_an_inconsistent_retained_index() {
 
 #[test]
 fn ci_refusals_name_available_workflow_and_token_setup() {
-    let workflow = "Use SITECMD_CI_TOKEN in the workflow you selected on the default branch.";
+    let workflow = "Use SITECMD_CI_TOKEN in the workflow you chose during sitecmd connect, running on the default branch.";
     let pipeline = "For another pipeline, open the site's Tokens settings page and choose Create CI Token. That token sends evidence without OIDC and can't govern deploy ordering.";
     let unauthorized = next_action(&error("unauthorized", "refused"), "SITECMD_CI_TOKEN");
     assert_eq!(
@@ -1605,7 +1679,7 @@ fn ci_refusals_name_available_workflow_and_token_setup() {
     refusal.details = Some(Box::new(serde_json::json!({"reason": "sha_mismatch"})));
     assert_eq!(
         next_action(&refusal, "SITECMD_CI_TOKEN").as_deref(),
-        Some("The submitted --commit doesn't match the commit GitHub attested. Pass the checked-out GITHUB_SHA.")
+        Some("The supplied commit doesn't match the commit GitHub signed. Pass the full SHA with `--commit \"$GITHUB_SHA\"`.")
     );
 }
 

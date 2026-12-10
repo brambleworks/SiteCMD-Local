@@ -112,6 +112,7 @@ async fn ci_token_for_another_repository_never_reaches_the_secret_setup() {
 async fn missing_origin_head_and_two_workflows_send_the_interactive_choices() {
     let mut harness = Harness::new(success(1)).await;
     harness.args.branch = None;
+    harness.args.workflow = None;
     let root = harness.args.path.as_ref().unwrap();
     std::fs::write(root.join(".github/workflows/a.yaml"), "name: Other\n").unwrap();
     let (result, output) = harness
@@ -168,7 +169,8 @@ async fn origin_head_supplies_the_default_branch_without_input() {
 
 #[tokio::test]
 async fn no_workflow_links_to_the_example_before_requesting_a_code() {
-    let harness = Harness::new(success(1)).await;
+    let mut harness = Harness::new(success(1)).await;
+    harness.args.workflow = None;
     std::fs::remove_file(harness.args.path.as_ref().unwrap().join(WORKFLOW)).unwrap();
     let error = harness.run().await.0.unwrap_err();
     assert!(error.contains("#example-github-actions-workflow"));
@@ -177,6 +179,103 @@ async fn no_workflow_links_to_the_example_before_requesting_a_code() {
 
 fn pins(harness: &Harness) -> Value {
     serde_json::from_str(&harness.requests.lock().unwrap()[3].body).unwrap()
+}
+
+#[tokio::test]
+async fn a_lone_unrelated_workflow_is_shown_and_declining_never_requests_a_code() {
+    let mut harness = Harness::new(success(1)).await;
+    harness.args.workflow = None;
+    let root = harness.args.path.as_ref().unwrap();
+    std::fs::rename(root.join(WORKFLOW), root.join(".github/workflows/ci.yml")).unwrap();
+    let (result, output) = harness
+        .run_with(Cursor::new(b"n\n"), harness.missing_gh().as_os_str())
+        .await;
+    assert!(
+        output.contains(".github/workflows/ci.yml"),
+        "the workflow path was never shown"
+    );
+    assert!(result
+        .unwrap_err()
+        .contains("#example-github-actions-workflow"));
+    assert!(
+        harness.routes().is_empty(),
+        "declining must precede the code request"
+    );
+}
+
+#[tokio::test]
+async fn a_lone_workflow_is_pinned_only_after_enter_or_y_and_shown_before_the_code() {
+    for answer in [b"\n\n".as_slice(), b"y\n\n"] {
+        let mut harness = Harness::new(success(1)).await;
+        harness.args.workflow = None;
+        let (result, output) = harness
+            .run_with(Cursor::new(answer), harness.missing_gh().as_os_str())
+            .await;
+        assert!(result.is_ok());
+        let (before_code, _) = output.split_once("To approve this connection").unwrap();
+        assert!(before_code.contains("Does .github/workflows/sitecmd.yml run SiteCMD?"));
+        assert!(before_code
+            .contains("Using workflow .github/workflows/sitecmd.yml on default branch main."));
+        assert_eq!(
+            pins(&harness),
+            json!({"default_branch":"main","workflow":WORKFLOW})
+        );
+    }
+}
+
+#[tokio::test]
+async fn invalid_explicit_pins_report_the_flag_instead_of_asking_for_it_again() {
+    let mut harness = Harness::new(success(1)).await;
+    harness.args.workflow = Some(".github/workflows/missing.yml".into());
+    assert!(harness
+        .run()
+        .await
+        .0
+        .unwrap_err()
+        .starts_with("The file named by --workflow"));
+    harness.args.workflow = Some(WORKFLOW.into());
+    harness.args.branch = Some("bad branch".into());
+    assert!(harness
+        .run()
+        .await
+        .0
+        .unwrap_err()
+        .starts_with("The value named by --branch"));
+    assert!(harness.routes().is_empty());
+}
+
+#[tokio::test]
+async fn manual_confirmation_reprompts_after_text_without_redisplaying_secrets() {
+    let harness = Harness::new(success(1)).await;
+    let input = Confirm(&harness, Cursor::new(b"done\ny\n \n\n"));
+    let (result, output) = harness
+        .run_with(input, harness.missing_gh().as_os_str())
+        .await;
+    assert!(result.is_ok());
+    assert_eq!(output.matches("Press Enter").count(), 4);
+    assert_manual(&output);
+    assert_eq!(harness.routes().last().unwrap(), CONFIRM);
+}
+
+#[tokio::test]
+async fn additive_provisioning_receipt_fields_do_not_hide_first_connect_success() {
+    let mut replies = success(1);
+    replies[4] = Reply::json(200, json!({"extra_field":true}));
+    let harness = Harness::new(replies).await;
+    assert_eq!(
+        harness.run().await.0.unwrap(),
+        "example-org/example-site is connected to example.com."
+    );
+}
+
+#[tokio::test]
+async fn rotation_success_says_replacement_keys_apply_when_ci_uses_the_token() {
+    let mut harness = Harness::new(success(2)).await;
+    harness.args.rotate = true;
+    assert_eq!(
+        harness.run().await.0.unwrap(),
+        "Added both repository secrets for example.com. The new keys take effect the first time CI uses the replacement token."
+    );
 }
 
 #[tokio::test]
@@ -224,8 +323,8 @@ async fn ci_token_retry_reuses_the_same_pins_and_only_displays_the_replacement()
 async fn both_secret_doors_hide_uncataloged_details_and_keep_actionable_refusals() {
     for step in [3, 4] {
         for (code, expected) in [
-            ("connection_spent", "Specific refusal. Run sitecmd connect <url> again."),
-            ("unrecognized_code", "SiteCMD couldn't finish connecting example-org/example-site. Run sitecmd connect <url> again."),
+            ("connection_spent", "Specific refusal. Run sitecmd connect https://example.com again."),
+            ("unrecognized_code", "SiteCMD couldn't finish connecting example-org/example-site. Run sitecmd connect https://example.com again."),
         ] {
             let mut replies = success(1);
             replies[step] = Reply::json(409, json!({"code":code, "detail":"Specific refusal."}));

@@ -1,6 +1,5 @@
 //! Provision a repository's CI secrets after dashboard approval.
 
-use std::ffi::OsStr;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -11,7 +10,7 @@ use zeroize::Zeroizing;
 
 use super::connect_repo;
 use super::connected::{audit_checkout, build_candidate_snapshot, CheckoutAudit};
-use super::{connect_secrets, connect_workflow};
+use super::{connect_secrets, connect_secrets::GitHubCli, connect_workflow};
 use crate::connected_codes::{
     printable, wait_for_approval, BaselineRequest, CodeRefusal, CodeRequest, PollAnswer,
 };
@@ -83,7 +82,7 @@ pub async fn run_connect(args: ConnectArgs) -> Result<String, String> {
     let result = connect_with(
         &args,
         &client,
-        None,
+        GitHubCli::new(None),
         &mut std::io::stdin().lock(),
         &mut std::io::stderr(),
         |delay| Box::pin(tokio::time::sleep(delay)),
@@ -100,7 +99,7 @@ pub async fn run_connect(args: ConnectArgs) -> Result<String, String> {
 async fn connect_with(
     args: &ConnectArgs,
     client: &ConnectedServiceClient,
-    gh_path: Option<&OsStr>,
+    gh: GitHubCli<'_>,
     input: &mut impl BufRead,
     stderr: &mut impl Write,
     sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
@@ -115,6 +114,14 @@ async fn connect_with(
         args.workflow.as_deref(),
         input,
         stderr,
+    )?;
+    notice(
+        stderr,
+        &format!(
+            "Using workflow {} on default branch {}.",
+            pins.workflow,
+            escape_terminal_text(pins.default_branch.as_str()),
+        ),
     )?;
     let mut key = Zeroizing::new([0; 32]);
     getrandom::fill(key.as_mut()).map_err(|_| "could not generate connection keys")?;
@@ -231,14 +238,11 @@ async fn connect_with(
         notice(stderr, &left_out)?;
     }
 
-    let retry = if args.rotate {
-        "Run sitecmd connect <url> --rotate again."
-    } else {
-        "Run sitecmd connect <url> again."
-    };
+    let rotate_flag = if args.rotate { " --rotate" } else { "" };
+    let retry = format!("Run sitecmd connect {origin}{rotate_flag} again.");
     let token = retry_transient(&sleep, || client.connect_ci_token(&connection_token, &pins))
         .await
-        .map_err(|error| setup_refusal(&error, &display_repository, retry))?;
+        .map_err(|error| setup_refusal(&error, &display_repository, &retry))?;
     if !token.repository.eq_ignore_ascii_case(&approved_repository)
         || token.token.is_empty()
         || token
@@ -252,7 +256,7 @@ async fn connect_with(
     }
     let export = encode_site_connection(&connection)?;
     connect_secrets::provision(
-        gh_path,
+        gh,
         &approved_repository,
         token.token.as_bytes(),
         &export,
@@ -264,7 +268,7 @@ async fn connect_with(
         client.connect_secrets_provisioned(&connection_token)
     })
     .await
-    .map_err(|error| setup_refusal(&error, &display_repository, retry))?;
+    .map_err(|error| setup_refusal(&error, &display_repository, &retry))?;
     if rotation {
         Ok(format!("Added both repository secrets for {host}. The new keys take effect the first time CI uses the replacement token."))
     } else {
@@ -273,11 +277,22 @@ async fn connect_with(
 }
 
 pub(super) fn read_answer(input: &mut impl BufRead) -> Option<String> {
+    const MAX_ANSWER_BYTES: u64 = 4096;
     let mut answer = String::new();
-    let length = std::io::Read::take(input, 4096)
+    let length = std::io::Read::take(&mut *input, MAX_ANSWER_BYTES)
         .read_line(&mut answer)
         .ok()?;
-    (length > 0 && answer.ends_with('\n')).then(|| answer.trim().to_owned())
+    if answer.ends_with('\n') {
+        answer.pop();
+        if answer.ends_with('\r') {
+            answer.pop();
+        }
+        Some(answer)
+    } else if length as u64 == MAX_ANSWER_BYTES {
+        (input.skip_until(b'\n').ok()? > 0).then(|| "\0".to_owned())
+    } else {
+        None
+    }
 }
 
 pub(super) fn notice(output: &mut impl Write, line: &str) -> Result<(), String> {

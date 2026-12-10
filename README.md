@@ -118,7 +118,9 @@ touched an unrelated file. Both need a site connected to the connected service.
 
 For `sitecmd deploy` and `sitecmd connected --submit`, identify the deployment
 with the provider-issued `--deployment-id` and the source revision with its
-`--commit` SHA. Set `--target` to `production`, `preview`, `staging`, or
+`--commit` SHA. In GitHub Actions, pass the full SHA with
+`--commit "$GITHUB_SHA"` or use a short SHA that Git can resolve in the checkout.
+Set `--target` to `production`, `preview`, `staging`, or
 `development` when the pipeline has a deployment target.
 
 ### Example GitHub Actions workflow
@@ -134,6 +136,7 @@ with your signed-in GitHub CLI.
 ```yaml
 name: SiteCMD
 on:
+  pull_request:
   push:
     branches: [main]
 
@@ -145,19 +148,25 @@ jobs:
   sitecmd:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: brambleworks/SiteCMD-Local/.github/actions/setup-sitecmd@v2.4.0
+      - uses: brambleworks/SiteCMD-Local/.github/actions/setup-sitecmd@02710ea860eb85a232ea2c11432e4bbd7a152283 # v2.3.0
+        if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
         with:
           version: "2.4.0"
-      - name: Check the baseline and submit findings
+      - name: Check the baseline
+        if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
         env:
           SITECMD_CI_TOKEN: ${{ secrets.SITECMD_CI_TOKEN }}
           SITECMD_CONNECTION: ${{ secrets.SITECMD_CONNECTION }}
-        run: |
-          sitecmd gate
-          sitecmd connected --submit --deployment-id "github-${GITHUB_RUN_ID}" --commit "$GITHUB_SHA"
+        run: sitecmd gate
+      - name: Submit findings
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        env:
+          SITECMD_CI_TOKEN: ${{ secrets.SITECMD_CI_TOKEN }}
+          SITECMD_CONNECTION: ${{ secrets.SITECMD_CONNECTION }}
+        run: sitecmd connected --submit --deployment-id "github-${GITHUB_RUN_ID}" --commit "$GITHUB_SHA"
 ```
 
 ## Where your data lives

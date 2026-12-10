@@ -10,9 +10,9 @@ use super::connect_repo::git;
 use crate::connected_codes::CiTokenRequest;
 
 const WORKFLOW_DIR: &str = ".github/workflows";
-const NO_WORKFLOWS: &str = "This checkout has no GitHub Actions workflow. Add one using the example at https://github.com/brambleworks/SiteCMD-Local#example-github-actions-workflow, then run sitecmd connect again.";
-const INVALID_BRANCH: &str = "Enter a valid default branch name or pass --branch.";
-const INVALID_WORKFLOW: &str =
+const ADD_WORKFLOW: &str = "Add one using the example at https://github.com/brambleworks/SiteCMD-Local#example-github-actions-workflow, then run sitecmd connect again.";
+const INVALID_BRANCH_INPUT: &str = "Enter a valid default branch name or pass --branch.";
+const INVALID_WORKFLOW_CHOICE: &str =
     "Choose a workflow from this checkout or pass its path with --workflow.";
 
 pub(super) fn choose(
@@ -28,8 +28,24 @@ pub(super) fn choose(
             .iter()
             .find(|file| file.as_str() == path)
             .cloned()
-            .ok_or(INVALID_WORKFLOW)?,
-        (None, [only]) => only.clone(),
+            .ok_or("The file named by --workflow must be a workflow in this checkout's .github/workflows directory.")?,
+        (None, []) => {
+            return Err(format!("This checkout has no GitHub Actions workflow. {ADD_WORKFLOW}"));
+        }
+        (None, [only]) => {
+            let prompt = format!("Does {only} run SiteCMD? Press Enter or type y to confirm, or type n to stop.");
+            loop {
+                notice(output, &prompt)?;
+                let answer = read_answer(input).ok_or(ADD_WORKFLOW)?;
+                let answer = answer.trim();
+                if answer.is_empty() || answer.eq_ignore_ascii_case("y") {
+                    break only.clone();
+                }
+                if answer.eq_ignore_ascii_case("n") {
+                    return Err(format!("Choose a workflow that runs SiteCMD. {ADD_WORKFLOW}"));
+                }
+            }
+        }
         (None, _) => {
             notice(output, "Which GitHub Actions workflow runs SiteCMD?")?;
             for (index, path) in workflows.iter().enumerate() {
@@ -37,24 +53,26 @@ pub(super) fn choose(
             }
             notice(output, "Enter the workflow number.")?;
             read_answer(input)
-                .and_then(|answer| answer.parse::<usize>().ok())
+                .and_then(|answer| answer.trim().parse::<usize>().ok())
                 .and_then(|index| index.checked_sub(1))
                 .and_then(|index| workflows.get(index).cloned())
-                .ok_or(INVALID_WORKFLOW)?
+                .ok_or(INVALID_WORKFLOW_CHOICE)?
         }
     };
     let default_branch = match branch {
-        Some(branch) => branch.to_owned(),
+        Some(branch) => GitBranch::try_from(branch)
+            .map_err(|_| "The value named by --branch must be a valid Git branch name.")?,
         None => match origin_branch(root) {
-            Some(branch) => branch,
+            Some(branch) => GitBranch::try_from(branch).map_err(|_| INVALID_BRANCH_INPUT)?,
             None => {
                 notice(output, "What's the repository's default branch?")?;
-                read_answer(input).ok_or(INVALID_BRANCH)?
+                let answer = read_answer(input).ok_or(INVALID_BRANCH_INPUT)?;
+                GitBranch::try_from(answer.trim()).map_err(|_| INVALID_BRANCH_INPUT)?
             }
         },
     };
     Ok(CiTokenRequest {
-        default_branch: GitBranch::try_from(default_branch).map_err(|_| INVALID_BRANCH)?,
+        default_branch,
         workflow,
     })
 }
@@ -75,9 +93,7 @@ fn workflows(root: &Path) -> Result<Vec<WorkflowPath>, String> {
     let directory = root.join(WORKFLOW_DIR);
     let entries = match directory.read_dir() {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(NO_WORKFLOWS.into())
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(read_failed(error).into()),
     };
     let mut files = Vec::new();
@@ -92,9 +108,6 @@ fn workflows(root: &Path) -> Result<Vec<WorkflowPath>, String> {
         if let Ok(workflow) = WorkflowPath::try_from(format!("{WORKFLOW_DIR}/{name}")) {
             files.push(workflow);
         }
-    }
-    if files.is_empty() {
-        return Err(NO_WORKFLOWS.into());
     }
     files.sort_unstable();
     Ok(files)

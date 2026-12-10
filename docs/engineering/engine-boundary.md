@@ -66,8 +66,11 @@ Every request comes from open code:
   `deploy`, and `gate`.
 - The host fetches the localhost page for a local site scan.
 - The host contacts local databases only with `--inspect-local-databases`.
-- `sitecmd connect` uses the person's GitHub CLI to write two repository
-  secrets when they opt in, or displays them for the person to add.
+- Before offering to add secrets, `sitecmd connect` runs `gh auth status`.
+  If it succeeds, the CLI reads the repository's Actions public key from
+  `api.github.com` through `gh api` using the person's GitHub credentials. If the person agrees, it
+  writes both repository secrets through `gh secret set`. Otherwise it shows
+  the values for the person to add.
 - Attested CI submissions and ordered deployments request a witness from
   `actions.githubusercontent.com` or `*.actions.githubusercontent.com`.
   The request carries GitHub Actions' request token and audience.

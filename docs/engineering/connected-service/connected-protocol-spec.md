@@ -2781,6 +2781,11 @@ CI token:
   in `X-GitHub-OIDC-Token` on `POST /v1/sites/{site}/deployments` when the
   write claims publish order. If it can't obtain the witness, it stops before
   posting the deployment.
+- **Witnessed commit SHA.** Deployment records and CI submissions carrying
+  a GitHub Actions witness send the full 40-character `commit_sha`. The
+  server checks it against the witness exactly. In GitHub Actions, the CLI
+  expands a short `--commit` in the checkout before contacting the server
+  and stops locally if it can't resolve the prefix to one commit.
 - **Runtime verification.** Completing a runtime or dead-click fix attempt
   requires a `fix_commit_sha` attested by CI. A completion without attestation
   answers `403 runtime_attestation_required`.
@@ -4151,8 +4156,6 @@ visible backpressure, never silent dropping.
   | Mute / severity floor / cadence change  | removing | Replay                                                                                                                                                                                                                                                                          |
   | Content-mode reduction                  | removing | Replay; minimal wins                                                                                                                                                                                                                                                            |
   | Report revocation                       | removing | Replay                                                                                                                                                                                                                                                                          |
-  | Webhook deletion / auto-disable         | removing | Replay                                                                                                                                                                                                                                                                          |
-  | Webhook secret rotation                 | compound | Revocation replays, activation aborts (endpoint visibly disabled, never quietly dual-valid)                                                                                                                                                                                     |
   | Fingerprint-key rotation completion     | adding   | Abort; the rotation protocol re-runs its own completion                                                                                                                                                                                                                         |
   | Ordering-authority transition           | adding   | Abort; never replayed from a lost CAS                                                                                                                                                                                                                                           |
   | Capability consumption                  | removing | Replay; consumed stays consumed                                                                                                                                                                                                                                                 |
@@ -4579,8 +4582,9 @@ checkout with a HEAD, then resolves the repository from the flag or its GitHub `
 URL). The address becomes `https://<lowercased host>` with its path dropped.
 Without `--branch`, the CLI reads `refs/remotes/origin/HEAD` and asks for
 the default branch if the ref is missing. Without `--workflow`, it asks
-which file to use when it finds multiple valid workflow files. It uses a
-single workflow when that's the only choice. A checkout with no eligible
+which file to use. If the checkout has one valid workflow file, the person
+confirms it by pressing Enter or typing y. The CLI prints the chosen workflow
+and default branch before requesting a code. A checkout with no eligible
 workflow stops before requesting a code. Approval and secret setup require
 an interactive terminal.
 
@@ -4606,9 +4610,12 @@ the versioned JSON export in a zeroizing buffer. The CLI offers `gh` when
 calls `gh secret set` only after an affirmative answer and sends each value
 on stdin. With no usable `gh`, a declined prompt, or a first write failure,
 it shows the repository's Actions secret settings link and each value once.
-The person presses Enter after adding the secrets. A failed second write,
-EOF, or quitting leaves the provisioning report unsent and instructs the
-person to run the command again.
+Every GitHub CLI call has a 15-second timeout. A timeout uses manual setup,
+even when the first secret was written. The person presses Enter after adding
+the secrets or types q to quit. Any other text repeats the prompt without
+showing the values again. A definitive second-write failure, EOF, or quitting
+leaves the provisioning report unsent and instructs the person to run the
+command again.
 
 The provisioning report is a bodyless POST. It returns `{}`. Transient
 issuance and report failures retry up to four attempts with the service's

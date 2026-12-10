@@ -9,7 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
-use super::{connect_with, ConnectArgs};
+use super::{connect_with, ConnectArgs, GitHubCli};
 use crate::connected_service::ConnectedServiceClient;
 
 pub(super) const REPOSITORY: &str = "example-org/example-site";
@@ -178,7 +178,7 @@ impl Harness {
                 url: "https://Example.com/path".into(),
                 repository: None,
                 branch: Some("main".into()),
-                workflow: None,
+                workflow: Some(WORKFLOW.into()),
                 rotate: false,
                 connect_origin: Some(origin.clone()),
                 path: Some(PathBuf::from(path)),
@@ -203,15 +203,23 @@ impl Harness {
 
     pub async fn run_with(
         &self,
-        mut input: impl std::io::BufRead,
+        input: impl std::io::BufRead,
         gh: &std::ffi::OsStr,
+    ) -> (Result<String, String>, String) {
+        self.run_with_cli(input, GitHubCli::new(Some(gh))).await
+    }
+
+    pub async fn run_with_cli(
+        &self,
+        mut input: impl std::io::BufRead,
+        gh: GitHubCli<'_>,
     ) -> (Result<String, String>, String) {
         let mut stderr = Vec::new();
         let waits = self.waits.clone();
         let result = connect_with(
             &self.args,
             &self.client,
-            Some(gh),
+            gh,
             &mut input,
             &mut stderr,
             move |delay| {

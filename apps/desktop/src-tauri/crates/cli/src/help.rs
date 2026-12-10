@@ -155,8 +155,10 @@ deployment. In GitHub Actions it requires `permissions: id-token: write` and\n\
 automatically presents GitHub's OIDC witness. A credential pinned to that\n\
 repository's immutable id, workflow, and optional ref can then earn exact\n\
 provenance. Other runners can submit unattested presence evidence with a\n\
-generic CI token. Run the workflow you selected in SiteCMD to claim publish\n\
-order. CI retries use a key derived from the submission payload."
+generic CI token. Run the workflow you chose during `sitecmd connect` to claim\n\
+publish order. In GitHub Actions, pass the full SHA with `--commit \"$GITHUB_SHA\"`\n\
+or use a short SHA that Git can resolve to one commit in the checkout.\n\
+CI retries use a key derived from the submission payload."
     );
 }
 
@@ -186,8 +188,10 @@ Redelivering a deployment converges on the record already stored, so a retried\n
 step is not an error; only the same id with different immutable facts is.\n\
 The command reads the site's ordering cursor and attaches the next causal\n\
 publish fact automatically. A write that claims publish order needs a GitHub\n\
-Actions job with `permissions: id-token: write`. The explicit ordering flags\n\
-are advanced overrides.\n\
+Actions job with `permissions: id-token: write`. In GitHub Actions, pass the full\n\
+40-character SHA with `--commit \"$GITHUB_SHA\"` or use a short SHA that Git can\n\
+resolve to one commit in the checkout. The explicit ordering flags are advanced\n\
+overrides.\n\
 Only a matching authority epoch and causal sequence or exact predecessor can\n\
 move the site's current head. Other deployments remain history."
     );

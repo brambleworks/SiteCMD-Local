@@ -300,6 +300,26 @@ pub(crate) fn checkout_head(dir: &Path) -> Option<String> {
     Some(head.to_owned())
 }
 
+/// Match an object ID prefix against commit objects, independently of ref names.
+pub(crate) fn resolve_commit_prefix(dir: &Path, prefix: &str) -> Option<String> {
+    let candidates = run_git(dir, &["rev-parse", &format!("--disambiguate={prefix}")])?;
+    let commits = candidates.lines().filter(|candidate| {
+        candidate.len() == crate::constants::GITHUB_COMMIT_SHA_LENGTH
+            && candidate.starts_with(prefix)
+            && candidate.bytes().all(|byte| byte.is_ascii_hexdigit())
+    });
+    let mut resolved = None;
+    for candidate in commits {
+        if run_git(dir, &["cat-file", "-t", candidate])?.trim() == "commit" {
+            if resolved.is_some() {
+                return None;
+            }
+            resolved = Some(candidate.to_owned());
+        }
+    }
+    resolved
+}
+
 /// Capture the current commit and certify cleanliness only when Git can check
 /// it without invoking working-tree filters or entering submodule configs.
 pub fn checkout_head_and_clean(project_path: &str) -> Option<(String, bool)> {
