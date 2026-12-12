@@ -6,6 +6,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { releaseCliFixture } from "./lib/release-cli-test-fixture.mjs";
 
 const fixtures = [];
+// These cases run the signing, notarization, archive extraction, and slice-check subprocesses.
+const SIGN_AND_VERIFY_TIMEOUT = 7_000;
 const fixture = (options) => {
   const created = releaseCliFixture(options);
   fixtures.push(created);
@@ -37,6 +39,20 @@ describe("CLI release notarization", () => {
     );
     return created.run("sign-cli.sh", env);
   }
+
+  it.each(["missing", "empty"])(
+    "stops before keychain setup when the signing plist is %s",
+    (state) => {
+      const created = fixture();
+      const plist = path.join(created.root, ".github/scripts/release/macos-entitlements.plist");
+      if (state === "missing") fs.renameSync(plist, `${plist}.absent`);
+      else fs.truncateSync(plist, 0);
+
+      const result = sign(created);
+      expect(fs.existsSync(path.join(created.root, "calls.jsonl"))).toBe(false);
+      expect(result.status, result.stderr).toBe(1);
+    },
+  );
 
   it("submits the signed universal bytes and packages them only after acceptance", () => {
     const created = fixture();
@@ -105,18 +121,22 @@ describe("CLI release notarization", () => {
     );
   }
 
-  it("assesses the standalone CLI's online notarization beside its signature", () => {
-    const created = fixture();
-    expect(sign(created).status).toBe(0);
-    created.prepareVerification();
-    const result = created.run("verify-unix-artifacts.sh", { EXPECTED_VERSION: "1.5.0" });
-    expect(result.status, result.stderr).toBe(0);
-    const calls = created.calls().filter((call) => call.name === "codesign");
-    expect(calls).toContainEqual({
-      name: "codesign",
-      args: ["-vvvv", "-R=notarized", "--check-notarization", "cli-check/sitecmd"],
-    });
-  });
+  it(
+    "assesses the standalone CLI's online notarization beside its signature",
+    () => {
+      const created = fixture();
+      expect(sign(created).status).toBe(0);
+      created.prepareVerification();
+      const result = created.run("verify-unix-artifacts.sh", { EXPECTED_VERSION: "1.5.0" });
+      expect(result.status, result.stderr).toBe(0);
+      const calls = created.calls().filter((call) => call.name === "codesign");
+      expect(calls).toContainEqual({
+        name: "codesign",
+        args: ["-vvvv", "-R=notarized", "--check-notarization", "cli-check/sitecmd"],
+      });
+    },
+    SIGN_AND_VERIFY_TIMEOUT,
+  );
 
   // The signing script prepares the keychain and invokes codesign twice before comparing teams.
   it("rejects a CLI signed by another macOS team before notarization", () => {
@@ -133,26 +153,32 @@ describe("CLI release notarization", () => {
     ).toBe(false);
   }, 7_000);
 
-  // This case signs and notarizes the binary, then extracts it and runs three signature checks.
-  it("rejects a signed macOS archive whose team differs from its fragment", () => {
-    // Valid macOS signatures can belong to a team other than the one recorded for the release.
-    const created = fixture();
-    expect(sign(created).status).toBe(0);
-    created.prepareVerification("OTHERTEAM");
-    const result = created.run("verify-unix-artifacts.sh", { EXPECTED_VERSION: "1.5.0" });
-    expect(result.status, result.stderr).toBe(1);
-    expect(created.calls()).toContainEqual({
-      name: "codesign",
-      args: ["-dv", "--verbose=4", "cli-check/sitecmd"],
-    });
-  }, 7_000);
+  it(
+    "rejects a signed macOS archive whose team differs from its fragment",
+    () => {
+      // Valid macOS signatures can belong to a team other than the one recorded for the release.
+      const created = fixture();
+      expect(sign(created).status).toBe(0);
+      created.prepareVerification("OTHERTEAM");
+      const result = created.run("verify-unix-artifacts.sh", { EXPECTED_VERSION: "1.5.0" });
+      expect(result.status, result.stderr).toBe(1);
+      expect(created.calls()).toContainEqual({
+        name: "codesign",
+        args: ["-dv", "--verbose=4", "cli-check/sitecmd"],
+      });
+    },
+    SIGN_AND_VERIFY_TIMEOUT,
+  );
 
-  // This case signs, notarizes, and then runs the archive and signature verifier.
-  it("fails artifact verification when the CLI's online notarization is refused", () => {
-    const created = fixture({ assessmentFailure: true });
-    expect(sign(created).status).toBe(0);
-    created.prepareVerification();
-    const result = created.run("verify-unix-artifacts.sh", { EXPECTED_VERSION: "1.5.0" });
-    expect(result.status, result.stderr).toBe(1);
-  }, 7_000);
+  it(
+    "fails artifact verification when the CLI's online notarization is refused",
+    () => {
+      const created = fixture({ assessmentFailure: true });
+      expect(sign(created).status).toBe(0);
+      created.prepareVerification();
+      const result = created.run("verify-unix-artifacts.sh", { EXPECTED_VERSION: "1.5.0" });
+      expect(result.status, result.stderr).toBe(1);
+    },
+    SIGN_AND_VERIFY_TIMEOUT,
+  );
 });

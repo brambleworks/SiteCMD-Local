@@ -40,8 +40,9 @@ synthetic module with the same ABI that tests and CI use in place of the real on
 
 1. At build time, `build.rs` reads the module (see `../../AGENTS.md`), checks its SHA-256 against
    `/engine.lock` unless unpinned, precompiles it for the target, and writes both forms to
-   `OUT_DIR` for `include_bytes!`. On macOS it precompiles for Wasmtime's Pulley interpreter,
-   because the hardened runtime kills a signed process that runs code from unsigned memory.
+   `OUT_DIR` for `include_bytes!`. Wasmtime runs the module as native code on every platform.
+   The [macOS code signing guide](/docs/engineering/macos-code-signing.md) explains the
+   hardened runtime entitlement that permits it.
 2. `load` checks the embedded `.wasm` against the build digest, deserializes the precompiled
    module, refuses any import, and reads `engine_info`. A module whose `abi_version` differs from
    `ENGINE_ABI_VERSION` fails with `EngineError::AbiMismatch`.
@@ -68,8 +69,8 @@ synthetic module with the same ABI that tests and CI use in place of the real on
   the limits is refused, and interrupts and deadlines stop a spinning module: `src/load_tests.rs`.
 - The build and runtime share one Wasmtime configuration, so a precompiled module for another
   configuration is refused: the tests in `src/load.rs`.
-- The module runs on Pulley on macOS and natively elsewhere: the tests in `src/load.rs`. The
-  release dependency enables Wasmtime's `pulley` feature:
+- The embedded module runs natively on every platform, as checked by the tests in `src/load.rs`.
+  The release dependency leaves Wasmtime's `pulley` feature off:
   `/tools/scripts/lib/guardrail-engine-host-rules.mjs`.
 - This is the only crate that depends on Wasmtime, with default features off and only the
   allowed features: `/tools/scripts/lib/guardrail-engine-host-rules.mjs`.

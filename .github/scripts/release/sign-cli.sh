@@ -8,6 +8,8 @@ test -f "$BIN" && test ! -L "$BIN" || exit 1
 chmod +x "$BIN"
 
 if [[ "$TARGET" == darwin-* ]]; then
+  ENTITLEMENTS="$GITHUB_WORKSPACE/.github/scripts/release/macos-entitlements.plist"
+  test -s "$ENTITLEMENTS"
   : "${APPLE_CERTIFICATE:?macOS CLI signing requires APPLE_CERTIFICATE}"
   : "${APPLE_SIGNING_IDENTITY:?macOS CLI signing requires APPLE_SIGNING_IDENTITY}"
   KC="$RUNNER_TEMP/sitecmd-signing.keychain-db"
@@ -27,6 +29,7 @@ if [[ "$TARGET" == darwin-* ]]; then
   security list-keychains -d user -s "$KC"
   rm -f "$CERT"
   codesign --force --options runtime --timestamp --keychain "$KC" \
+    --entitlements "$ENTITLEMENTS" \
     --sign "$APPLE_SIGNING_IDENTITY" "$DIST/sitecmd"
 
   team_id=$(codesign -dv --verbose=4 "$DIST/sitecmd" 2>&1 | awk -F= '/^TeamIdentifier=/{print $2}')

@@ -8,6 +8,7 @@ for legal_file in LICENSE NOTICE THIRD_PARTY_NOTICES THIRD_PARTY_DEPENDENCIES.js
 done
 if [ "$TARGET" = "darwin-universal" ]; then
   codesign --verify --strict cli-check/sitecmd --all-architectures
+  bash "$(dirname "${BASH_SOURCE[0]}")/check-macos-entitlements.sh" cli-check/sitecmd arm64 x86_64
   # Apple's check for non-app code consults online notarization tickets.
   codesign -vvvv -R="notarized" --check-notarization cli-check/sitecmd
   expected_team=$(jq -er '.signer_identity | strings | select(length > 0)' "$dir/fragment.json")

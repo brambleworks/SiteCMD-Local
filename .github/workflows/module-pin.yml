@@ -4,7 +4,13 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths: [engine.lock]
+    paths:
+      - engine.lock
+      - apps/desktop/src-tauri/crates/engine-host/**
+      - .github/scripts/release/sign-cli.sh
+      - .github/scripts/release/macos-entitlements.plist
+      - .github/scripts/release/check-macos-entitlements.sh
+      - .github/workflows/module-pin.yml
 
 permissions:
   contents: read
@@ -80,6 +86,18 @@ jobs:
             set -- --target "$RUST_TARGET"
           fi
           cargo build --release --locked --manifest-path crates/cli/Cargo.toml "$@"
+      - name: Smoke test the macOS CLI under hardened runtime
+        if: runner.os == 'macOS'
+        run: |
+          binary=apps/desktop/src-tauri/target/release/sitecmd_cli
+          codesign --force --sign - --options runtime --entitlements .github/scripts/release/macos-entitlements.plist "$binary"
+          bash .github/scripts/release/check-macos-entitlements.sh "$binary" arm64
+          "$binary" engine info
+          fixture=$(mktemp -d)
+          printf '{"name":"sitecmd-release-smoke"}\n' > "$fixture/package.json"
+          printf 'export const ready = true;\n' > "$fixture/index.js"
+          "$binary" audit "$fixture" --format json |
+            jq -e -s 'length == 1 and (.[0].issues | type == "array")' >/dev/null
       - name: Verify the embedded pin and log the engine load time
         run: |
           binary=apps/desktop/src-tauri/target

@@ -6,13 +6,13 @@ const OPEN_CRATES = new Set([
   "sitecmd-runtime",
   "sitecmd-cli",
 ]);
-const NORMAL_FEATURES = new Set(["pulley", "runtime", "std"]);
+const NORMAL_FEATURES = new Set(["runtime", "std"]);
 const NORMAL_RESOLVED_FEATURES = new Set([
   ...NORMAL_FEATURES,
   "once_cell",
   "wasmtime-jit-icache-coherence",
 ]);
-const RESOLVED_FEATURES = new Set([...NORMAL_RESOLVED_FEATURES, "cranelift", "all-arch", "pulley"]);
+const RESOLVED_FEATURES = new Set([...NORMAL_RESOLVED_FEATURES, "cranelift", "all-arch"]);
 
 function allowsDeclaredFeature(kind, feature) {
   return (
@@ -94,16 +94,13 @@ export function engineHostFailures(metadata, normalFeatures) {
   if (!foundHostDependency) failures.add(`${HOST} must directly depend on Wasmtime.`);
   for (const node of metadata.resolve.nodes.filter(({ id }) => wasmtimeIds.has(id))) {
     for (const feature of node.features) {
+      // Wasmtime's all-arch build feature implies pulley in Cargo's combined metadata.
+      if (feature === "pulley" && node.features.includes("all-arch")) continue;
       if (!RESOLVED_FEATURES.has(feature)) failures.add(featureFailure(feature));
     }
   }
   for (const feature of normalFeatures) {
     if (!NORMAL_RESOLVED_FEATURES.has(feature)) failures.add(featureFailure(feature));
-  }
-  if (!normalFeatures.includes("pulley")) {
-    failures.add(
-      `${HOST} must enable the Wasmtime feature pulley, which runs the module on macOS.`,
-    );
   }
   return [...failures];
 }

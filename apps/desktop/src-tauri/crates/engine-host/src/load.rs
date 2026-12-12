@@ -24,12 +24,6 @@ const EPOCH_INTERVAL: Duration = Duration::from_millis(25);
 static EMBEDDED: OnceLock<Result<Engine, EngineError>> = OnceLock::new();
 const EMBEDDED_SHA256: &str = env!("SITECMD_ENGINE_BUILD_SHA256");
 const COMPILED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/local-engine.cwasm"));
-/// Pulley on macOS, matching the build's precompiled module; the host elsewhere.
-pub(crate) const ENGINE_TARGET: Option<&str> = if cfg!(target_os = "macos") {
-    Some(env!("SITECMD_ENGINE_BUILD_TARGET"))
-} else {
-    None
-};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineError {
@@ -104,7 +98,7 @@ pub fn load() -> Result<Engine, EngineError> {
 }
 
 fn load_precompiled(bytes: &[u8]) -> Result<Engine, EngineError> {
-    let config = engine_config(ENGINE_TARGET);
+    let config = engine_config();
     #[cfg(any(test, feature = "compile"))]
     let config = {
         let mut config = config;
@@ -139,7 +133,7 @@ fn verify_digest(bytes: &[u8], expected_sha256: Option<[u8; 32]>) -> Result<(), 
 #[cfg(any(test, feature = "compile"))]
 pub fn load_bytes(bytes: &[u8], expected_sha256: Option<[u8; 32]>) -> Result<Engine, EngineError> {
     verify_digest(bytes, expected_sha256)?;
-    let runtime = WasmtimeEngine::new(&engine_config(ENGINE_TARGET))
+    let runtime = WasmtimeEngine::new(&engine_config())
         .map_err(|_| EngineError::malformed("could not initialize the runtime"))?;
     let module = Module::from_binary(&runtime, bytes)
         .map_err(|_| EngineError::malformed("could not compile the WebAssembly module"))?;
@@ -252,19 +246,11 @@ mod tests {
 
     use super::{expected_digest, EngineError};
 
-    fn build_target_compiler() -> super::WasmtimeEngine {
-        let target = env!("SITECMD_ENGINE_BUILD_TARGET");
-        super::WasmtimeEngine::new(&super::engine_config(Some(target))).unwrap()
-    }
-
     #[test]
-    fn the_embedded_module_runs_on_pulley_only_on_macos() {
-        // Bug: signed macOS builds were killed running native module code from unsigned memory.
+    fn the_embedded_module_runs_natively_on_every_platform() {
+        // Bug: macOS ran the module on an interpreter and Code Scan took minutes.
         let engine = super::load().unwrap();
-        assert_eq!(
-            engine.module.engine().is_pulley(),
-            cfg!(target_os = "macos")
-        );
+        assert!(!engine.module.engine().is_pulley());
     }
 
     #[test]
@@ -313,7 +299,7 @@ mod tests {
     #[test]
     fn a_compiled_module_for_another_configuration_is_refused() {
         // Bug: A compiled module can be loaded with incompatible interruption settings.
-        let mut config = crate::build_support::engine_config(super::ENGINE_TARGET);
+        let mut config = super::engine_config();
         config.epoch_interruption(false);
         let compiler = super::WasmtimeEngine::new(&config).unwrap();
         let compiled = compiler
@@ -328,7 +314,8 @@ mod tests {
     #[test]
     fn build_and_runtime_share_one_configuration() {
         // Bug: A configuration mismatch can make the embedded module fail on every run.
-        let compiled = build_target_compiler()
+        let compiled = super::WasmtimeEngine::new(&super::engine_config())
+            .unwrap()
             .precompile_module(super::embedded_module())
             .unwrap();
         let engine = super::load_precompiled(&compiled).unwrap();
@@ -354,7 +341,10 @@ mod tests {
             Ok("compile") => {
                 assert_eq!(env::var(BACKTRACE).as_deref(), Ok("1"));
                 let wasm = crate::load_tests::Fixture::default().build();
-                let compiled = build_target_compiler().precompile_module(&wasm).unwrap();
+                let compiled = super::WasmtimeEngine::new(&super::engine_config())
+                    .unwrap()
+                    .precompile_module(&wasm)
+                    .unwrap();
                 println!("\ncompiled:{}", hex::encode(compiled));
             }
             Ok("load") => {

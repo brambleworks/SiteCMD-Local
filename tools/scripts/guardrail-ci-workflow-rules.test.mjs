@@ -111,7 +111,7 @@ it.each([
   [
     "branches: [main]",
     "branches: [other]",
-    "must run on pull requests and engine.lock pushes to main",
+    "must run on pull requests and pushes to main that change engine or macOS signing inputs",
   ],
   [
     "github.event.pull_request.head.repo.full_name == github.repository",
@@ -127,6 +127,36 @@ it.each([
     "run: node tools/scripts/fetch-engine.mjs",
     "run: echo skipped",
     "must fetch the pinned engine, build the CLI, and verify the embedded pin in order",
+  ],
+  ...[
+    "apps/desktop/src-tauri/crates/engine-host/**",
+    ".github/scripts/release/sign-cli.sh",
+    ".github/scripts/release/macos-entitlements.plist",
+    ".github/scripts/release/check-macos-entitlements.sh",
+  ].map((path) => [
+    `      - ${path}\n`,
+    "",
+    "must run on pull requests and pushes to main that change engine or macOS signing inputs",
+  ]),
+  [
+    "--options runtime --entitlements .github/scripts/release/macos-entitlements.plist",
+    "--options runtime",
+    "must run the hardened macOS engine smoke after building the CLI",
+  ],
+  [
+    '          bash .github/scripts/release/check-macos-entitlements.sh "$binary" arm64\n',
+    "",
+    "must run the hardened macOS engine smoke after building the CLI",
+  ],
+  [
+    '"$binary" engine info',
+    '"$binary" --version',
+    "must run the hardened macOS engine smoke after building the CLI",
+  ],
+  [
+    '"$binary" audit "$fixture" --format json |',
+    "echo '{}' |",
+    "must run the hardened macOS engine smoke after building the CLI",
   ],
 ])("rejects engine pin workflow drift from %s", (before, after, diagnostic) => {
   expect(fixture({ [enginePin]: mustMutate(read(enginePin), before, after) }).join("\n")).toContain(

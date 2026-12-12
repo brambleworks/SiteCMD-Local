@@ -11,7 +11,7 @@
           "optional": false,
           "rename": null,
           "uses_default_features": false,
-          "features": ["pulley", "runtime", "std"]
+          "features": ["runtime", "std"]
         },
         {
           "name": "wasmtime",

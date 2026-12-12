@@ -260,7 +260,7 @@
     "workflow": "module-pin.yml",
     "stages": ["pr", "push"],
     "was": "nowhere",
-    "note": "Non-required check for same-repository PRs and pushes to main that change engine.lock."
+    "note": "Non-required check for same-repository PRs and pushes to main that change the engine lock, engine host, macOS signing inputs or entitlement checker, or module pin workflow. The macOS leg signs ad hoc with hardened runtime, checks the signed entitlement, and runs engine info and a fixture audit on Apple silicon."
   },
   {
     "check": "rust-coverage",

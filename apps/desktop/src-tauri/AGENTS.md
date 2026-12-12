@@ -42,8 +42,7 @@ editing that crate.
 1. `crates/engine-host/build.rs` reads the module named by `SITECMD_ENGINE_WASM`, or the one
    `pnpm engine:fetch` writes under `/engine/`. Unless `SITECMD_ENGINE_UNPINNED=1`, it refuses a
    module whose SHA-256 differs from `/engine.lock`. It precompiles the module with Wasmtime for
-   the build target, or for Wasmtime's Pulley interpreter on macOS, and embeds both the original
-   and the compiled bytes.
+   the build target on every platform and embeds both the original and the compiled bytes.
 2. `crates/cli` parses arguments and calls command functions in `sitecmd_runtime::cli`. Those use
    `src/core/` for Code Scan, `src/connected_snapshot.rs` for in-memory Code Scan snapshots,
    and `src/connected_service.rs` for the connected service.
