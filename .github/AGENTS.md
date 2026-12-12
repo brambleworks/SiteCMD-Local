@@ -87,12 +87,13 @@ array. The Windows verifier matches the embedded Authenticode signer's subject a
 profile EKU to the probe.
 [Azure certificate profile EKU](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management#certificate-profile-eku)
 
-The macOS signer checks out `scripts/release/macos-entitlements.plist` beside `sign-cli.sh` from
-the reviewed source commit. The plist grants one hardened runtime exception, unsigned executable
-memory, for the whole process. The engine's native code needs it. The macOS verifier and engine pin
-smoke call `scripts/release/check-macos-entitlements.sh` with their expected architectures before
-executing the CLI. Release verification then loads the engine on the universal binary and the
-thinned Intel slice.
+The macOS signer checks out `scripts/release/macos-entitlements.plist` beside
+`scripts/release/sign-cli.sh` from the reviewed source commit. The plist grants one hardened
+runtime exception, unsigned executable memory, for the whole process. The engine's native code
+needs it. The macOS verifier and engine pin smoke call
+`scripts/release/check-macos-entitlements.sh` with their expected architectures before executing
+the CLI. Release verification then loads the engine on the universal binary and the thinned Intel
+slice.
 
 The checkout-free publisher creates R2 objects conditionally. On an AWS CLI `PreconditionFailed`
 or `412` error it downloads the existing object and verifies its digest. It advances the release
