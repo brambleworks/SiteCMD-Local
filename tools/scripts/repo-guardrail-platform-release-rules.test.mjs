@@ -18,6 +18,74 @@ describe("release pipeline probe and CRLF rules", () => {
     expect(run()).toEqual([]);
   });
 
+  const plist = ".github/scripts/release/macos-entitlements.plist";
+
+  it.each([
+    [
+      "library validation",
+      "  <key>com.apple.security.cs.disable-library-validation</key>\n  <true/>\n",
+    ],
+    ["debugging", "  <key>com.apple.security.get-task-allow</key>\n  <true/>\n"],
+    [
+      "DYLD environment variables",
+      "  <key>com.apple.security.cs.allow-dyld-environment-variables</key>\n  <true/>\n",
+    ],
+  ])("rejects a macOS signing plist that also permits %s", (_, extra) => {
+    const failures = run((file, source) =>
+      file === plist ? mustMutate(source, "</dict>", `${extra}</dict>`) : source,
+    );
+    expect(failures.join("\n")).toContain("must grant only unsigned executable memory");
+  });
+
+  it.each([
+    [
+      "missing",
+      "  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>\n  <true/>\n",
+      "",
+    ],
+    ["disabled", "<true/>", "<false/>"],
+    ["a string", "<true/>", "<string>true</string>"],
+  ])("rejects a macOS signing plist with the native code entitlement %s", (_, before, after) => {
+    const failures = run((file, source) =>
+      file === plist ? mustMutate(source, before, after) : source,
+    );
+    expect(failures.join("\n")).toContain("must grant only unsigned executable memory");
+  });
+
+  it("rejects a hardened macOS signing command that omits executable memory entitlements", () => {
+    const failures = run((file, source) =>
+      file === ".github/scripts/release/sign-cli.sh"
+        ? source
+            .split("\n")
+            .filter((line) => !line.includes("--entitlements"))
+            .join("\n")
+        : source,
+    );
+    expect(failures.join("\n")).toContain("must pass the macOS entitlements plist to codesign");
+  });
+
+  it("rejects a macOS signing script that checks the plist after importing credentials", () => {
+    const failures = run((file, source) => {
+      if (file !== ".github/scripts/release/sign-cli.sh") return source;
+      const check = '  test -s "$ENTITLEMENTS"\n';
+      const importLine =
+        '  security import "$CERT" -k "$KC" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign\n';
+      return mustMutate(mustMutate(source, check, ""), importLine, importLine + check);
+    });
+    expect(failures.join("\n")).toContain(
+      "must check the macOS entitlements plist before keychain setup",
+    );
+  });
+
+  it("rejects a platform signer checkout missing the macOS plist", () => {
+    const failures = run((file, source) =>
+      file === cliReleaseWorkflow ? mustMutate(source, `            ${plist}\n`, "") : source,
+    );
+    expect(failures.join("\n")).toContain(
+      "sign-platforms must check out the macOS entitlements plist",
+    );
+  });
+
   it("rejects a deleted nextest configuration while preflight selects ci", () => {
     const config = "apps/desktop/src-tauri/.config/nextest.toml";
     expectGuardrailFailure(

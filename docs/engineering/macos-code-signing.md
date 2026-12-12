@@ -60,9 +60,25 @@ environment secrets. Encode the `.p12` and `.p8` files as base64 on one line.
 **Verify Apple notarization credentials** runs `xcrun notarytool history` with
 the team API key. The signing script then imports the Developer ID identity
 into a temporary keychain, signs the downloaded `sitecmd` with hardened runtime
-and a secure timestamp, and checks its team ID. The signature carries no
-entitlements. The hardened runtime kills a process that runs code from unsigned
-memory, so on macOS the engine module runs on Wasmtime's Pulley interpreter.
+and a secure timestamp, and checks its team ID. The signature carries one
+entitlement, `com.apple.security.cs.allow-unsigned-executable-memory`, set to
+true. It permits Wasmtime to map and execute the precompiled engine module's
+native code. Wasmtime 48 maps that code without `MAP_JIT`, so
+`com.apple.security.cs.allow-jit` alone still leaves the process subject to
+termination at module load. Replace the current entitlement with the narrower
+`com.apple.security.cs.allow-jit` when Wasmtime supports `MAP_JIT`.
+[Wasmtime MAP_JIT tracking issue](https://github.com/bytecodealliance/wasmtime/issues/11989)
+
+The entitlement applies to the whole process. It lets the process create
+writable and executable memory without the restrictions of the `MAP_JIT` flag,
+which the hardened runtime otherwise enforces.
+[Apple's entitlement reference](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-unsigned-executable-memory)
+
+The platform signing job checks out the reviewed
+[`macos-entitlements.plist`](../../.github/scripts/release/macos-entitlements.plist)
+beside the signing script. Before release, the engine pin workflow uses the
+same plist to sign the Apple silicon CLI ad hoc with hardened runtime. It checks
+the signed entitlement before running `engine info` and a fixture audit.
 
 The script submits a ZIP containing that signed binary to Apple with
 `xcrun notarytool submit --wait`. Once Apple returns `Accepted`, the job
@@ -80,10 +96,15 @@ notarization ticket.
 codesign --verify --strict ./sitecmd --all-architectures
 codesign -vvvv -R="notarized" --check-notarization ./sitecmd
 codesign -dv --verbose=4 ./sitecmd
+for arch in arm64 x86_64; do
+  codesign --display --architecture "$arch" --entitlements - --xml ./sitecmd
+done
 ```
 
-Check that `TeamIdentifier` matches `APPLE_TEAM_ID`. The release verifier also
-runs `sitecmd --version` and checks the result against the release version.
+Check that `TeamIdentifier` matches `APPLE_TEAM_ID` and each slice carries
+exactly the entitlement above. The release verifier requires both slices and
+checks their entitlements before executing the binary. It then checks the CLI
+version and loads the engine on Apple silicon and on the thinned Intel slice.
 
 ## Troubleshoot and rotate credentials
 

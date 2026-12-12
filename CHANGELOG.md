@@ -11,6 +11,13 @@ public repository history.
 
 ## [Unreleased]
 
+### Changed
+
+- On macOS, the engine module now runs as native code, as it does on Linux and
+  Windows, so Code Scan takes much less time there. The signed macOS binary
+  carries one hardened runtime entitlement for this,
+  `com.apple.security.cs.allow-unsigned-executable-memory`.
+
 ## [2.3.1] - 2026-12-09
 
 ### Fixed

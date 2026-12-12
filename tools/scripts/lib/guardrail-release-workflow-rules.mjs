@@ -1,7 +1,10 @@
+import { macosSigningFailures } from "./guardrail-macos-signing-rules.mjs";
 import { releasePipelineSafetyFailures } from "./guardrail-release-pipeline-rules.mjs";
 
 export function releaseWorkflowSafetyFailures(read, { releaseWorkflow = true } = {}) {
-  const failures = releaseWorkflow ? releasePipelineSafetyFailures(read) : [];
+  const failures = releaseWorkflow
+    ? [...releasePipelineSafetyFailures(read), ...macosSigningFailures(read)]
+    : [];
   const releaseRunbook = read("docs/operations/releasing.md");
   if (/(?<!>)>\s*\.github\/allowed-signers/.test(releaseRunbook)) {
     failures.push(

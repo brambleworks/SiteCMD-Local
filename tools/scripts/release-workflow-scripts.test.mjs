@@ -26,6 +26,8 @@ const SCRIPT_STEPS = new Map([
   ["verify-signed-payload.sh", "Verify payload hashes, provenance, and updater signature"],
   ["verify-unix-artifacts.sh", "Verify Unix CLI and macOS code signature"],
 ]);
+const MACOS_ENTITLEMENT_CHECK = "check-macos-entitlements.sh";
+const RELEASE_SCRIPTS = [...SCRIPT_STEPS.keys(), MACOS_ENTITLEMENT_CHECK];
 
 const read = (relativePath) => fs.readFileSync(path.join(ROOT, relativePath), "utf8");
 const hasPowerShell =
@@ -282,18 +284,24 @@ esac
     expect(runbook).not.toMatch(/all (?:four|five) (?:source )?version files/i);
   });
 
-  it("keeps every extracted script wired to exactly one named workflow step", () => {
+  it("keeps each release entry point wired to one named step and tracks the shared macOS checker", () => {
     const workflow = read(".github/workflows/release.yml");
     const scripts = fs
       .readdirSync(path.join(ROOT, SCRIPT_DIR))
       .filter((name) => name.endsWith(".sh"))
       .sort();
 
-    expect(scripts).toEqual([...SCRIPT_STEPS.keys()].sort());
+    expect(scripts).toEqual([...RELEASE_SCRIPTS].sort());
     for (const [script, step] of SCRIPT_STEPS) {
       expect(workflow).toContain(`- name: ${step}`);
       expect(workflow.split(`run: bash ${SCRIPT_DIR}/${script}`).length - 1).toBe(1);
     }
+    expect(read(`${SCRIPT_DIR}/verify-unix-artifacts.sh`)).toContain(
+      `/${MACOS_ENTITLEMENT_CHECK}" cli-check/sitecmd arm64 x86_64`,
+    );
+    expect(read(".github/workflows/module-pin.yml")).toContain(
+      `bash ${SCRIPT_DIR}/${MACOS_ENTITLEMENT_CHECK} "$binary" arm64`,
+    );
     expect(workflow).not.toMatch(/^\s+node-version:/m);
   });
 
@@ -352,7 +360,7 @@ esac
   });
 
   it("parses every script with Bash before a release can use it", () => {
-    for (const script of SCRIPT_STEPS.keys()) {
+    for (const script of RELEASE_SCRIPTS) {
       expect(() =>
         execFileSync("bash", ["-n", path.join(ROOT, SCRIPT_DIR, script)], {
           stdio: "pipe",

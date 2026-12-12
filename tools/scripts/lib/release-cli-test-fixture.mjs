@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+const RELEASE_SCRIPTS = path.join(ROOT, ".github/scripts/release");
 const COMMAND_DOUBLE = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
@@ -18,15 +19,25 @@ const value = (flag) => args[args.indexOf(flag) + 1];
 if (name === "cargo" && args[0] === "build") {
   const binary = path.join(root, "apps/desktop/src-tauri/target", value("--target"), "release/sitecmd_cli");
   fs.mkdirSync(path.dirname(binary), { recursive: true });
-  fs.writeFileSync(binary, "#!/bin/sh\\nprintf 'sitecmd 1.5.0\\\\n'\\n", { mode: 0o755 });
+  const versionProbe = 'if [ -n "$VERSION_PROBE" ]; then echo ran >> "$VERSION_PROBE"; fi';
+  fs.writeFileSync(binary, "#!/bin/sh\\n" + versionProbe + "\\nprintf 'sitecmd 1.5.0\\\\n'\\n", { mode: 0o755 });
 } else if (name === "cargo" && args[0] === "license") {
   fs.writeFileSync(value("--output"), "Fixture license\\n");
+} else if (name === "lipo" && args[0] === "-archs") {
+  console.log(config.slices ?? "arm64 x86_64");
 } else if (name === "lipo") {
   fs.copyFileSync(args[1], value("-output"));
 } else if (name === "codesign") {
   if (args.includes("--sign")) fs.appendFileSync(args.at(-1), "# Signed fixture\\n");
   if (args.includes("--check-notarization") && config.assessmentFailure) process.exit(1);
   if (args.includes("-dv")) console.error("TeamIdentifier=FIXTURETEAM");
+  if (args.includes("--display") && args.includes("--entitlements") && args.includes("--xml")) {
+    const expected = { "com.apple.security.cs.allow-unsigned-executable-memory": true };
+    const entitlements = config.entitlements ? config.entitlements[value("--architecture")] : expected;
+    if (entitlements !== null && entitlements !== undefined) console.log(JSON.stringify(entitlements));
+  }
+} else if (name === "plutil" && args.join(" ") === "-convert json -o - -") {
+  process.stdin.pipe(process.stdout);
 } else if (name === "ditto") {
   execFileSync("zip", ["-q", "-j", args.at(-1), args.at(-2)]);
 } else if (name === "xcrun" && args[0] === "notarytool") {
@@ -48,6 +59,12 @@ export function releaseCliFixture(overrides = {}) {
   fs.mkdirSync(bin);
   fs.mkdirSync(runnerTemp);
   fs.mkdirSync(src, { recursive: true });
+  const scripts = path.join(root, ".github/scripts/release");
+  fs.mkdirSync(scripts, { recursive: true });
+  fs.copyFileSync(
+    path.join(RELEASE_SCRIPTS, "macos-entitlements.plist"),
+    path.join(scripts, "macos-entitlements.plist"),
+  );
   fs.mkdirSync(path.dirname(path.join(root, "engine/local-engine.wasm")));
   fs.writeFileSync(path.join(root, "engine/local-engine.wasm"), "Fixture module\n");
   fs.writeFileSync(
@@ -59,7 +76,7 @@ export function releaseCliFixture(overrides = {}) {
     path.join(root, "fixture.json"),
     JSON.stringify({ id: "fixture-submission", status: "Accepted", ...overrides }),
   );
-  for (const name of ["cargo", "lipo", "codesign", "ditto", "xcrun", "security"]) {
+  for (const name of ["cargo", "lipo", "codesign", "plutil", "ditto", "xcrun", "security"]) {
     fs.writeFileSync(path.join(bin, name), COMMAND_DOUBLE, { mode: 0o755 });
   }
   for (const name of [
@@ -89,8 +106,8 @@ export function releaseCliFixture(overrides = {}) {
     APPLE_API_KEY_ID: "fixture-key-id",
     APPLE_API_ISSUER: "fixture-issuer",
   };
-  const run = (script, scriptEnv) =>
-    spawnSync("bash", [path.join(ROOT, ".github/scripts/release", script)], {
+  const run = (script, scriptEnv, args = []) =>
+    spawnSync("bash", [path.join(RELEASE_SCRIPTS, script), ...args], {
       cwd: root,
       env: scriptEnv,
       encoding: "utf8",
@@ -100,8 +117,8 @@ export function releaseCliFixture(overrides = {}) {
     root,
     runnerTemp,
     env,
-    run(script, extraEnv = {}) {
-      return run(script, { ...env, ...extraEnv });
+    run(script, extraEnv = {}, args = []) {
+      return run(script, { ...env, ...extraEnv }, args);
     },
     build() {
       const buildEnv = Object.fromEntries(

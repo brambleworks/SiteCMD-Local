@@ -29,7 +29,7 @@ impl Guest {
 #[test]
 fn a_second_instance_is_refused() {
     // Bug: A guest's store can host more than one instance.
-    let runtime = wasmtime::Engine::new(&engine_config(crate::load::ENGINE_TARGET)).unwrap();
+    let runtime = wasmtime::Engine::new(&engine_config()).unwrap();
     let compile = |wat| Module::from_binary(&runtime, &wat::parse_str(wat).unwrap()).unwrap();
     let first = compile(r#"(module (memory (export "memory") 1))"#);
     let second = compile("(module)");
@@ -57,7 +57,7 @@ fn answer_with_json_len(json_len: usize) -> Result<(), EngineError> {
         )"#
     ))
     .unwrap();
-    let runtime = wasmtime::Engine::new(&engine_config(crate::load::ENGINE_TARGET)).unwrap();
+    let runtime = wasmtime::Engine::new(&engine_config()).unwrap();
     let module = Module::from_binary(&runtime, &bytes).unwrap();
     let mut guest =
         Guest::instantiate(&module, &Interrupt::new(), None, Arc::from("test-version")).unwrap();
@@ -142,7 +142,7 @@ fn report_session(frames: &[serde_json::Value], first_frame_len: Option<usize>) 
         )"#
     ))
     .unwrap();
-    let runtime = wasmtime::Engine::new(&engine_config(crate::load::ENGINE_TARGET)).unwrap();
+    let runtime = wasmtime::Engine::new(&engine_config()).unwrap();
     let module = Module::from_binary(&runtime, &wasm).unwrap();
     let guest = Guest::instantiate(&module, &Interrupt::new(), None, Arc::from("test")).unwrap();
     ModuleSession::new(guest, module, 1)

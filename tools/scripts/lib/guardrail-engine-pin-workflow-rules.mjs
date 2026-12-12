@@ -1,4 +1,5 @@
 import { conditionOf } from "./ci-step-pins.mjs";
+import { MACOS_ENTITLEMENT_CHECK, MACOS_ENTITLEMENTS } from "./guardrail-macos-signing-rules.mjs";
 import { unconditionalWorkflowStep } from "./guardrail-text-utils.mjs";
 import { isPinnedWorkflowImage, RUNNER_IMAGES } from "./guardrail-workflow-pins.mjs";
 import {
@@ -29,6 +30,15 @@ const linuxPinTargets = new Map(
   ]),
 );
 const pinBuildCommand = 'cargo build --release --locked --manifest-path crates/cli/Cargo.toml "$@"';
+const pinVerifyCommand = 'node tools/scripts/verify-engine-pin.mjs "$binary"';
+const pinPushPaths = [
+  "engine.lock",
+  "apps/desktop/src-tauri/crates/engine-host/**",
+  ".github/scripts/release/sign-cli.sh",
+  MACOS_ENTITLEMENTS,
+  MACOS_ENTITLEMENT_CHECK,
+  ".github/workflows/module-pin.yml",
+];
 
 function enginePinCachePrefix(runner) {
   return `engine-pin-${runner}${linuxPinTargets.has(runner) ? "-musl" : ""}`;
@@ -105,9 +115,11 @@ export function publicEnginePinWorkflowFailures(fields, events, jobs, steps) {
     events.get("pull_request")?.size !== 0 ||
     push?.size !== 2 ||
     sequence(push.get("branches")).join(",") !== "main" ||
-    sequence(push.get("paths")).join(",") !== "engine.lock"
+    sequence(push.get("paths")).join(",") !== pinPushPaths.join(",")
   ) {
-    failures.push("module-pin.yml must run on pull requests and engine.lock pushes to main.");
+    failures.push(
+      "module-pin.yml must run on pull requests and pushes to main that change engine or macOS signing inputs.",
+    );
   }
 
   const job = jobs.get("verify-pin") ?? new Map();
@@ -153,13 +165,48 @@ export function publicEnginePinWorkflowFailures(fields, events, jobs, steps) {
     .flatMap((step) => (runCommand(step) ?? "").split("\n"));
   const fetch = commands.indexOf("node tools/scripts/fetch-engine.mjs");
   const build = commands.indexOf(pinBuildCommand);
-  const verify = commands.indexOf('node tools/scripts/verify-engine-pin.mjs "$binary"');
+  const verify = commands.indexOf(pinVerifyCommand);
   if (job.has("continue-on-error") || fetch === -1 || build <= fetch || verify <= build) {
     failures.push(
       "module-pin.yml must fetch the pinned engine, build the CLI, and verify the embedded pin in order.",
     );
   }
+  if (!runsMacosHardenedSmoke(jobSteps)) {
+    failures.push(
+      "module-pin.yml must run the hardened macOS engine smoke after building the CLI.",
+    );
+  }
   return failures;
+}
+
+function runsMacosHardenedSmoke(steps) {
+  const commands = steps.map((step) => (runCommand(step) ?? "").split("\n"));
+  const build = commands.findIndex((lines) => lines.includes(pinBuildCommand));
+  const verify = commands.findIndex((lines) => lines.includes(pinVerifyCommand));
+  const checks = [
+    `codesign --force --sign - --options runtime --entitlements ${MACOS_ENTITLEMENTS} "$binary"`,
+    `bash ${MACOS_ENTITLEMENT_CHECK} "$binary" arm64`,
+    '"$binary" engine info',
+    '"$binary" audit "$fixture" --format json |',
+    "jq -e -s 'length == 1 and (.[0].issues | type == \"array\")' >/dev/null",
+  ];
+  return steps.some((step, index) => {
+    const [sign, signature, info, audit, json] = checks.map((check) =>
+      commands[index].indexOf(check),
+    );
+    return (
+      build >= 0 &&
+      build < index &&
+      index < verify &&
+      conditionOf(step) === "runner.os == 'macOS'" &&
+      !step.has("continue-on-error") &&
+      sign >= 0 &&
+      signature === sign + 1 &&
+      info > signature &&
+      audit > info &&
+      json > audit
+    );
+  });
 }
 
 function linuxPinTargetFailures(workflow, jobName, jobs) {

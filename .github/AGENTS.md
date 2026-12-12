@@ -12,8 +12,9 @@ the settings contracts that tooling checks against the live repository.
   check, on `main` when dependency lockfiles or toolchains change. The Linux engine pin caches
   match the musl targets and prefixes in `workflows/module-pin.yml`.
 - `workflows/module-pin.yml`: builds the CLI with the public engine module, verifies its embedded
-  pin, and reports the module load time on all four runner platforms. A new revision cancels its
-  pull request's superseded builds.
+  pin, and reports the module load time on all four runner platforms. On macOS it also signs
+  the Apple silicon CLI ad hoc with hardened runtime, checks the signed entitlement, and runs
+  the engine smoke. A new revision cancels its pull request's superseded builds.
 - `workflows/manual.yml`: an on-demand Rust coverage report.
 - `workflows/weekly-advisories.yml`: the weekly dependency advisory audit.
 - `workflows/release.yml`: verifies signed release tags, builds and signs the CLI in separate jobs, checks the
@@ -44,7 +45,8 @@ the settings contracts that tooling checks against the live repository.
   run only on pull requests. The CLI builds and smoke tests, guardrail tests, Rust tests and
   Clippy, doctests, and the 1.95 MSRV check run only in the merge queue and on manual dispatch.
 - `workflows/module-pin.yml` runs on same-repository pull requests and pushes to `main` that
-  change `/engine.lock`. It is a non-required check.
+  change `/engine.lock`, the engine host, the macOS signing script, the entitlements plist,
+  the entitlement checker, or the workflow itself. It is a non-required check.
 - `workflows/release.yml` runs on pushes of signed version tags from the protected default branch.
   See `/docs/operations/releasing.md` for environment setup, approval, and recovery.
 - Users call the Actions from their own workflows with
@@ -85,6 +87,14 @@ array. The Windows verifier matches the embedded Authenticode signer's subject a
 profile EKU to the probe.
 [Azure certificate profile EKU](https://learn.microsoft.com/en-us/azure/artifact-signing/concept-certificate-management#certificate-profile-eku)
 
+The macOS signer checks out `scripts/release/macos-entitlements.plist` beside
+`scripts/release/sign-cli.sh` from the reviewed source commit. The plist grants one hardened
+runtime exception, unsigned executable memory, for the whole process. The engine's native code
+needs it. The macOS verifier and engine pin smoke call
+`scripts/release/check-macos-entitlements.sh` with their expected architectures before executing
+the CLI. Release verification then loads the engine on the universal binary and the thinned Intel
+slice.
+
 The checkout-free publisher creates R2 objects conditionally. On an AWS CLI `PreconditionFailed`
 or `412` error it downloads the existing object and verifies its digest. It advances the release
 manifest with GitHub OIDC and creates the GitHub Release. On retry it verifies the digest of
@@ -114,6 +124,11 @@ the local pack.
   `/tools/scripts/lib/guardrail-release-pipeline-rules.mjs`.
 - The macOS signer puts its temporary keychain on the user search list before `codesign`, which
   finds a signing identity only there: `/tools/scripts/release-workflow-scripts.test.mjs`.
+- The macOS signer uses the same entitlement plist as the engine pin smoke:
+  `/tools/scripts/lib/guardrail-macos-signing-rules.mjs` and
+  `/tools/scripts/lib/guardrail-engine-pin-workflow-rules.mjs`.
+- Every expected macOS slice carries exactly the unsigned executable memory entitlement:
+  `/tools/scripts/release-macos-entitlements.test.mjs`.
 - The release preflight test steps use the pinned-module filter and the full stand-in replay:
   `/tools/scripts/lib/guardrail-nextest-profile-rules.mjs`.
 - `CODEOWNERS` covers release, dependency, network, and privacy boundaries, including the engine
@@ -156,6 +171,7 @@ pnpm exec vitest run tools/scripts/release-workflow-scripts.test.mjs
 - `actions/setup-sitecmd/install.sh`
 - `scripts/release/*.sh`
 - `scripts/release/*.ps1`
+- `scripts/release/*.plist`
 - `ci-inventory.json`
 - `repository-protection.json`
 - `CODEOWNERS`

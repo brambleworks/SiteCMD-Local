@@ -104,7 +104,7 @@ function fixtureMetadata() {
 
 function fixtureFailures(
   metadata,
-  normalFeatures = ["pulley", "runtime", "std", "once_cell", "wasmtime-jit-icache-coherence"],
+  normalFeatures = ["runtime", "std", "once_cell", "wasmtime-jit-icache-coherence"],
 ) {
   return engineHostFailures(metadata, normalFeatures);
 }
@@ -123,13 +123,23 @@ it("the_release_dependency_has_no_compiler", () => {
   );
 });
 
-it("the_release_dependency_runs_the_module_on_pulley", () => {
-  // Bug: without Pulley, the signed macOS CLI is killed running the module's native code.
+it("the_release_dependency_has_no_interpreter", () => {
+  // Bug: the release dependency turns the interpreter back on and macOS Code Scan takes minutes again.
   const metadata = fixtureMetadata();
-  expect(
-    fixtureFailures(metadata, ["runtime", "std", "once_cell", "wasmtime-jit-icache-coherence"]),
-  ).toEqual([
-    "sitecmd-engine-host must enable the Wasmtime feature pulley, which runs the module on macOS.",
+  const disabled = "sitecmd-engine-host must disable the Wasmtime feature pulley.";
+  expect(fixtureFailures(metadata)).toEqual([]);
+  expect(fixtureFailures(metadata, ["runtime", "std", "pulley"])).toEqual([disabled]);
+  hostDependency(metadata).features.push("pulley");
+  expect(fixtureFailures(metadata)).toEqual([disabled]);
+});
+
+it("pulley_in_resolved_features_requires_all_arch", () => {
+  // Bug: A standalone interpreter feature can escape the resolved graph check.
+  const metadata = fixtureMetadata();
+  const wasmtime = metadata.resolve.nodes.find(({ id }) => id === "wasmtime");
+  wasmtime.features = wasmtime.features.filter((feature) => feature !== "all-arch");
+  expect(fixtureFailures(metadata)).toEqual([
+    "sitecmd-engine-host must disable the Wasmtime feature pulley.",
   ]);
 });
 
