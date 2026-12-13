@@ -24,19 +24,16 @@ public repository history.
 - GitHub Actions deployment and findings uploads use the full 40-character
   commit SHA. Pass `--commit "$GITHUB_SHA"` or give a short SHA that Git can
   resolve to a single commit in the checkout.
+- On macOS, the engine module now runs as native code, as it does on Linux and
+  Windows, so Code Scan takes much less time there. The signed macOS binary
+  carries one hardened runtime entitlement for this,
+  `com.apple.security.cs.allow-unsigned-executable-memory`.
 
 ### Removed
 
 - Removed the `prepare-job`, `build-job`, and `publish-job` autofix commands.
   Use `sitecmd autofix apply` for local template fixes and
   `sitecmd autofix locate` to look up findings.
-
-### Changed
-
-- On macOS, the engine module now runs as native code, as it does on Linux and
-  Windows, so Code Scan takes much less time there. The signed macOS binary
-  carries one hardened runtime entitlement for this,
-  `com.apple.security.cs.allow-unsigned-executable-memory`.
 
 ## [2.3.1] - 2026-12-09
 
