@@ -364,6 +364,7 @@ mod tests {
         use sitecmd_protocol::coverage::ScanCoverageKind;
 
         let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("package.json"), "{}\n").unwrap();
         let mut audit = audit_checkout(root.path()).unwrap();
         let coverage = WireCoverage {
             kind: ScanCoverageKind::Project,

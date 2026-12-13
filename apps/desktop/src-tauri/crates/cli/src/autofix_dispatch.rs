@@ -8,8 +8,7 @@ pub(crate) fn dispatch_autofix(args: impl Iterator<Item = String>) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     match autofix::parse_args(args) {
-        // The one runtime builder every asynchronous command shares.
-        Ok(command) => match crate::build_runtime().block_on(autofix::run(command)) {
+        Ok(command) => match autofix::run(command) {
             Ok(code) => ExitCode::from(code),
             Err(error) => {
                 eprintln!("Error: {error}");

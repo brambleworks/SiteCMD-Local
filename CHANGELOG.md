@@ -11,12 +11,37 @@ public repository history.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-13
+
 ### Changed
 
+- `sitecmd connect` guides you through adding `SITECMD_CI_TOKEN` and
+  `SITECMD_CONNECTION` yourself or adds both with your signed-in GitHub CLI
+  if you choose. Select your workflow and default branch with `--workflow`
+  and `--branch`.
+- When you rotate the connection, the new keys take effect the first time
+  CI uses the replacement token.
+- Ordered `sitecmd deploy` writes require a GitHub Actions job with
+  `permissions: id-token: write`.
+- GitHub Actions deployment and findings uploads use the full 40-character
+  commit SHA. Pass `--commit "$GITHUB_SHA"` or give a short SHA that Git can
+  resolve to a single commit in the checkout.
 - On macOS, the engine module now runs as native code, as it does on Linux and
   Windows, so Code Scan takes much less time there. The signed macOS binary
   carries one hardened runtime entitlement for this,
   `com.apple.security.cs.allow-unsigned-executable-memory`.
+- Code Scan's finding for a sensitive handler with no authorization decision
+  clears for a route only when Code Scan can prove the route checks the caller,
+  hands the request to the configured upstream, or serves a public or gated
+  asset. When it can't finish the proof, the finding stays.
+- A role check in a Remix or React Router layout no longer clears that finding
+  for the pages under it.
+
+### Removed
+
+- Removed the `prepare-job`, `build-job`, and `publish-job` autofix commands.
+  Use `sitecmd autofix apply` for local template fixes and
+  `sitecmd autofix locate` to look up findings.
 
 ## [2.3.1] - 2026-12-09
 

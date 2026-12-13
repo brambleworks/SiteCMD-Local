@@ -230,6 +230,7 @@ fn closed_preview_stdout_exits_quietly_instead_of_reporting_an_io_error() {
         .status()
         .unwrap()
         .success());
+    std::fs::write(checkout.path().join("package.json"), "{}\n").unwrap();
     let (_, stdout) = closed_output();
 
     let connection = serde_json::json!({

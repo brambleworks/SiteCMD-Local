@@ -33,27 +33,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "aead",
-      "version": "0.5.2",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/RustCrypto/traits",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "949ab7b3e7140fee216f06fe3a2bd67d68dd511f8ea73c1e01c98cb348e9c8ae"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "aes",
       "version": "0.9.4",
       "license": "MIT OR Apache-2.0",
@@ -670,27 +649,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "blake2",
-      "version": "0.10.6",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/RustCrypto/hashes",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "9c768944eb4a0422ca2efc25ea9fb2fb9e7fbd3fdb04e86b87366339cb7466db"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "block-buffer",
       "version": "0.10.4",
       "license": "MIT OR Apache-2.0",
@@ -1051,27 +1009,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "cipher",
-      "version": "0.4.4",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/RustCrypto/traits",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "5c7bd92d1f096f12203dc1b601e3cb17484fa1b023e30b6b8edcc80e416237ec"
         }
       ]
     },
@@ -1650,48 +1587,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "crypto_box",
-      "version": "0.9.1",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/RustCrypto/nacl-compat/tree/master/crypto_box",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "ad64fcb9589f162720f3cc5010ad76ca6ad3764e11861f9192c489df176bb71d"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "crypto_secretbox",
-      "version": "0.1.1",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/RustCrypto/nacl-compat/tree/master/crypto_secretbox",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "b6f6f01b03ee7e93c0ae96d62ed39527e98a120fb951afc9de456a741ef3f204"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "crypto-common",
       "version": "0.1.7",
       "license": "MIT OR Apache-2.0",
@@ -1750,44 +1645,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "91585c36e4fb9ab4ca0d3dfac5d66d3c0c62cc51f640a0e1196542daf2267eae"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "curve25519-dalek-derive",
-      "version": "0.1.1",
-      "license": "MIT/Apache-2.0",
-      "repository": "https://github.com/dalek-cryptography/curve25519-dalek",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "curve25519-dalek",
-      "version": "4.1.3",
-      "license": "BSD-3-Clause",
-      "repository": "https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE",
-          "sha256": "6737ef630c5e038c2c1d1f45e25f00e51e9493dab7fbfb6b4a3a178e76c8187b"
         }
       ]
     },
@@ -2141,31 +1998,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "fiat-crypto",
-      "version": "0.2.9",
-      "license": "MIT OR Apache-2.0 OR BSD-1-Clause",
-      "repository": "https://github.com/mit-plv/fiat-crypto",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f"
-        },
-        {
-          "name": "LICENSE-BSD-1",
-          "sha256": "0c1240e29b4a2c528bcc3ccc38a98b1dba5e3e6b465da910208935f082e2ced6"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "0034712d5e97a4f5b900a160a5c19d582b740d8e0638b4e44fd07e7b492dcd13"
         }
       ]
     },
@@ -3136,27 +2968,6 @@
     {
       "ecosystem": "cargo",
       "name": "inout",
-      "version": "0.1.4",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/RustCrypto/utils",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "304b898acad7f02e03d6d8832d682a3b43ee729ab5d3a069af5a36979083b6b4"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "inout",
       "version": "0.2.6",
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/RustCrypto/utils",
@@ -4081,27 +3892,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "opaque-debug",
-      "version": "0.3.1",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/RustCrypto/utils",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "f59f5a78193597e04fd932ee9af86254d14d08be5c9d0e003ab888feccce2161"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "openssl-probe",
       "version": "0.2.1",
       "license": "MIT OR Apache-2.0",
@@ -4405,27 +4195,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "poly1305",
-      "version": "0.8.0",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/RustCrypto/universal-hashes",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "6d99fffea918d1f7dfe567029c7bd21d6fcaf310ad28c44e6511a0e1f68c79ea"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "portable-atomic-util",
       "version": "0.2.7",
       "license": "Apache-2.0 OR MIT",
@@ -4663,27 +4432,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "8b6e9feec03e7c9a5facb26855cecd31662bf989b636bcfe79521bdf8ac863f0"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "rand_core",
-      "version": "0.6.4",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/rust-random/rand",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
         }
       ]
     },
@@ -5115,27 +4863,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "salsa20",
-      "version": "0.10.2",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/RustCrypto/stream-ciphers",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "5f48cbaa21c857be3080d8e7bca0f55633a09c5fb7ba1ab3aa1360345a2bf525"
         }
       ]
     },
@@ -6446,27 +6173,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "universal-hash",
-      "version": "0.5.1",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/RustCrypto/traits",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "6b50510a0400c72172355cc5d2ba0f2c5c2eb33149b8f96539dc345fdc484920"
         }
       ]
     },

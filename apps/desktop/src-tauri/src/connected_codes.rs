@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use sitecmd_protocol::sync::wire::{DeviceCode, Identifier};
 
 use crate::connected_service::{
-    local_error, ConnectedServiceClient, ConnectedServiceError, EmptyRequest, WireRequest,
+    local_error, ConnectedServiceClient, ConnectedServiceError, WireRequest, NO_BODY,
 };
 use crate::constants::CONNECTED_RETRY_MAX_DELAY;
 
@@ -19,10 +19,10 @@ pub(crate) use errors::printable;
 pub use errors::CodeRefusal;
 use types::CodeClient;
 pub use types::{
-    BaselineReceipt, BaselineRequest, BaselineStatus, CodeRequest, DeviceAuthorization, PollAnswer,
-    ProvisionedReceipt, SecretsToken,
+    BaselineReceipt, BaselineRequest, BaselineStatus, CiToken, CiTokenRequest, CodeRequest,
+    DeviceAuthorization, PollAnswer,
 };
-pub(crate) use types::{CodeRequestBody, PollTokenRequest, ProvisionedRequest};
+pub(crate) use types::{CodeRequestBody, PollTokenRequest};
 
 impl ConnectedServiceClient {
     pub async fn request_code(
@@ -91,24 +91,27 @@ impl ConnectedServiceClient {
             .await
     }
 
-    pub async fn connect_secrets_token(
+    pub async fn connect_ci_token(
         &self,
         connection_token: &str,
-    ) -> Result<SecretsToken, ConnectedServiceError> {
+        body: &CiTokenRequest,
+    ) -> Result<CiToken, ConnectedServiceError> {
         self.code_flow_client(Some(connection_token))?
-            .code_post(&["v1", "connect", "secrets-token"], &EmptyRequest {})
+            .code_post(&["v1", "connect", "ci-token"], body)
             .await
     }
 
     pub async fn connect_secrets_provisioned(
         &self,
         connection_token: &str,
-        token_revoked: bool,
-    ) -> Result<ProvisionedReceipt, ConnectedServiceError> {
-        let body = ProvisionedRequest { token_revoked };
-        self.code_flow_client(Some(connection_token))?
-            .code_post(&["v1", "connect", "secrets-provisioned"], &body)
+    ) -> Result<(), ConnectedServiceError> {
+        let client = self.code_flow_client(Some(connection_token))?;
+        let url = client.url(&["v1", "connect", "secrets-provisioned"])?;
+        let _: types::ProvisionedReceipt = client
+            .request(Method::POST, url, None, NO_BODY)
             .await
+            .map_err(code_error)?;
+        Ok(())
     }
 
     pub async fn revoke_current_token(&self) -> Result<(), ConnectedServiceError> {

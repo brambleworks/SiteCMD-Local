@@ -211,6 +211,35 @@ fn a_trap_reports_the_module_version() {
 }
 
 #[test]
+fn runaway_recursion_fails_the_session_on_a_worker_sized_stack() {
+    // Bug: A stack limit at or above a session thread's 2 MiB stack lets runaway guest
+    // recursion overflow the thread and abort the process.
+    let bytes = Fixture {
+        declarations: "(func $dive (param i32) (result i32)
+            local.get 0 i32.const 1 i32.add call $dive i32.const 1 i32.add)",
+        begin: "i32.const 0 call $dive",
+        ..Fixture::default()
+    }
+    .build();
+    let failure = thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let engine = load_bytes(&bytes, None).unwrap();
+            let mut session = engine.session(&Interrupt::new()).unwrap();
+            session.begin(&audit()).unwrap_err()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(
+        failure,
+        EngineError::Trap {
+            module_version: "test-version".into()
+        }
+    );
+}
+
+#[test]
 fn memory_past_the_limit_fails_the_session() {
     // Bug: Memory growth beyond 1 GiB can continue or return a valid step.
     let engine = engine(

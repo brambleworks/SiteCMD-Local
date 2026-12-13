@@ -5,6 +5,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { gitEnv } from "./lib/git-env.mjs";
+import {
+  children,
+  runCommand,
+  scalar,
+  sequence,
+  workflowFields,
+  workflowSteps,
+} from "./lib/guardrail-workflow-yaml.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (file) => readFileSync(path.join(ROOT, file), "utf8");
@@ -61,6 +69,45 @@ function checkCountClaims(source) {
 }
 
 describe("maintained CLI documentation", () => {
+  it("gates pull requests and uploads on pushes after setup even when the gate fails", () => {
+    const example = read("README.md").split("### Example GitHub Actions workflow")[1];
+    const source = example.match(/```yaml\n([\s\S]*?)\n```/)[1];
+    const workflow = workflowFields(source);
+    const triggers = children(workflow.get("on"));
+    expect.soft([...triggers.keys()]).toEqual(["pull_request", "push"]);
+    expect.soft(sequence(children(triggers.get("push")).get("branches"))).toEqual(["main"]);
+    expect.soft(scalar(children(workflow.get("permissions")).get("id-token"))).toBe("write");
+
+    const job = children(children(workflow.get("jobs")).get("sitecmd"));
+    const steps = workflowSteps(job.get("steps"));
+    const setup = steps.find((step) => scalar(step.get("uses"))?.includes("/setup-sitecmd@"));
+    expect.soft(scalar(setup.get("uses"))).toMatch(/@[a-f0-9]{40}$/);
+    expect.soft(setup.get("uses").comment).toMatch(/^v\d+\.\d+\.\d+$/);
+    expect.soft(scalar(setup.get("id"))).toBe("install");
+    const gate = steps.find((step) => runCommand(step)?.startsWith("sitecmd gate"));
+    const submit = steps.find((step) => runCommand(step)?.startsWith("sitecmd connected --submit"));
+    expect.soft(runCommand(gate)).toBe("sitecmd gate");
+    expect.soft(submit).toBeDefined();
+    if (!submit) return;
+    expect(steps.indexOf(gate)).toBeLessThan(steps.indexOf(submit));
+    const withSecrets =
+      "${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}";
+    expect(scalar(gate.get("if"))).toBe(withSecrets);
+    expect(scalar(setup.get("if"))).toBe(withSecrets);
+    expect(scalar(submit.get("if"))).toBe(
+      "${{ !cancelled() && github.event_name == 'push' && steps.install.outcome == 'success' }}",
+    );
+    expect(runCommand(submit)).toContain('--commit "$GITHUB_SHA"');
+    expect(gate.has("continue-on-error")).toBe(false);
+    expect(job.has("continue-on-error")).toBe(false);
+    for (const step of [gate, submit]) {
+      const secrets = children(step.get("env"));
+      for (const name of ["SITECMD_CI_TOKEN", "SITECMD_CONNECTION"]) {
+        expect(scalar(secrets.get(name))).toBe(`\${{ secrets.${name} }}`);
+      }
+    }
+  });
+
   it("readme_has_no_check_count_table", () => {
     expect(checkCountClaims(read("README.md"))).toEqual([]);
   });
@@ -104,7 +151,7 @@ describe("maintained CLI documentation", () => {
       expect(boundary).toContain(check);
     }
     expect(boundary).toContain(
-      "your code never reaches SiteCMD, and the only place anything code-derived leaves your machine is your own repository, on your explicit autofix command, in requests the open host builds and checks.",
+      "The CLI host controls which files the engine reads and which data the CLI sends to SiteCMD.",
     );
   });
 
@@ -123,21 +170,20 @@ describe("maintained CLI documentation", () => {
   });
 
   // Bug: Omitting a route or mislabeling its payload makes the network boundary incomplete.
-  it("documents GitHub installation token revocation and every request destination", () => {
+  it("documents the GitHub CLI and every request destination", () => {
     const boundary = prose(ENGINE_BOUNDARY).split("## 3. Trace the requests")[1].split("## 4. ")[0];
     for (const destination of [
-      "Connect's API",
+      "The SiteCMD API",
       "the localhost page",
       "local databases only with `--inspect-local-databases`",
-      "your own GitHub repository",
-      "`sitecmd connect`",
+      "`gh auth status`",
       "`api.github.com`",
-      "sealed `SITECMD_CONNECTION`",
-      "`DELETE /installation/token`",
+      "through `gh api`",
+      "through `gh secret set`",
+      "`sitecmd connect`",
       "`actions.githubusercontent.com`",
       "`*.actions.githubusercontent.com`",
-      "`prepare-job`",
-      "OIDC token",
+      "a witness",
       "request token and audience",
       "The connection setup and OIDC requests carry no source code.",
     ]) {
@@ -155,7 +201,7 @@ describe("maintained CLI documentation", () => {
     "`local-engine.cwasm`",
     "against the pin",
     "checks imports on the deserialized module",
-    "The Action's publish workflow runs `sitecmd autofix publish-job`",
+    "writes both repository secrets through `gh secret set`",
   ])("documents the host behavior %s", (detail) => {
     expect(prose(ENGINE_BOUNDARY)).toContain(detail);
   });

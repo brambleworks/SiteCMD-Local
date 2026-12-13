@@ -91,6 +91,22 @@ describe.concurrent(
       );
     });
 
+    it("rejects a SiteCMD version lower than the newest changelog release", () => {
+      // Bug: A branch set every version file back to 2.3.0 after main released 2.3.1.
+      expectGuardrailFailure(
+        versionSyncFailures,
+        (fixtureRoot) => {
+          const source = readFixtureFile(fixtureRoot, "CHANGELOG.md");
+          writeFixtureFile(
+            fixtureRoot,
+            "CHANGELOG.md",
+            mustMutate(source, "\n## [", "\n## [999.0.0] - 2026-12-13\n\n## ["),
+          );
+        },
+        "is lower than 999.0.0, the newest release in CHANGELOG.md",
+      );
+    });
+
     it.each(["cli", "runtime", "protocol", "engine-host"])(
       "rejects %s when its Rust package advertises an untested MSRV",
       (crate) => {

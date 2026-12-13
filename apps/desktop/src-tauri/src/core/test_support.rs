@@ -16,11 +16,9 @@ use std::path::{Path, PathBuf};
 
 pub use super::postgres_test_support::with_live_postgres_test_db;
 pub use crate::cli::audit::run_audit_with_output;
-pub use crate::cli::autofix::test_support::*;
 pub use crate::cli::connected::audit_checkout_snapshot;
 pub use crate::cli::fix::FixScanHarness;
 pub use crate::cli::lane::{check_local_fetch_deadline, check_signed_out_local_scan};
-pub use crate::connected_service::autofix_jobs::Committer;
 pub use crate::test_home::tempdir_in_worktree;
 pub use session_host::SessionReport;
 
@@ -245,8 +243,7 @@ impl<'a> ScopeIo<'a> {
 }
 
 pub fn git_output(root: &Path, args: &[&str]) -> Result<String, String> {
-    super::git::run_git_command(root, args, crate::constants::AUTOFIX_GIT_TIMEOUT, None)
-        .map(|run| run.stdout)
+    super::git::run_git_command(root, args, crate::constants::GIT_TIMEOUT).map(|run| run.stdout)
 }
 
 pub fn request_fix(

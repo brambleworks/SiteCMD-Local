@@ -106,40 +106,14 @@ wire_value!(DeploymentId, |v: &str| fact(v, 128) && !v.contains('@'));
 wire_value!(OrderingAuthorityId, ordering_authority_id);
 wire_value!(Digest, |v: &str| hex(v, 64, 64));
 wire_value!(CommitSha, |v: &str| hex(v, 7, 64));
-wire_value!(HeadSha, |v: &str| hex(v, 40, 40));
 wire_value!(RoutePath, canonical_route);
 wire_value!(FindingIdentity, finding_identity);
 wire_value!(RepositorySlug, repository_slug);
 wire_value!(RepositoryId, repository_id);
+wire_value!(GitBranch, git_ref);
+wire_value!(WorkflowPath, workflow_path);
 wire_value!(WorkflowRef, workflow_ref);
 wire_value!(Timestamp, timestamp);
-wire_value!(SitecmdBranch, |v: &str| v
-    .strip_prefix("sitecmd/")
-    .is_some_and(|s| git_ref(s)
-        && token(s, 247, b"._/-")
-        && s.starts_with(
-            |c: char| c.is_ascii_lowercase() || c.is_ascii_digit()
-        )
-        && !s.bytes().any(|b| b.is_ascii_uppercase())));
-wire_value!(OutcomeCode, |v: &str| matches!(
-    v,
-    "stale_base"
-        | "build_failed"
-        | "unsupported"
-        | "no_template"
-        | "patch_rejected"
-        | "push_failed"
-        | "brief_rejected"
-        | "issue_failed"
-        | "applied"
-        | "issue_opened"
-        | "secrets_missing"
-));
-wire_value!(FindingOutcome, |v: &str| matches!(
-    v,
-    "applied" | "issue_opened" | "unsupported" | "no_template"
-));
-wire_value!(ClaimPurpose, |v: &str| matches!(v, "execute" | "publish"));
 wire_value!(OrderingKind, |v: &str| matches!(
     v,
     "publish_sequence" | "publish_attestation"

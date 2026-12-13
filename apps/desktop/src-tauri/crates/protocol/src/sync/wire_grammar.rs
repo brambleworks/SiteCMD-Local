@@ -60,11 +60,21 @@ pub(super) fn git_ref(v: &str) -> bool {
         && !v.ends_with('.')
         && !v.contains("..")
         && !v.contains("@{")
+        && !v.chars().any(|c| c.is_control() || c.is_whitespace())
         && !v
             .bytes()
             .any(|b| b <= b' ' || b == 0x7f || b"~^:?*[\\".contains(&b))
         && v.split('/')
             .all(|s| !s.is_empty() && !s.starts_with('.') && !s.ends_with(".lock"))
+}
+pub(super) fn workflow_path(v: &str) -> bool {
+    v.strip_prefix(".github/workflows/").is_some_and(|file| {
+        token(file, 255, b"_.-")
+            && file
+                .strip_suffix(".yml")
+                .or_else(|| file.strip_suffix(".yaml"))
+                .is_some_and(|stem| !stem.is_empty())
+    })
 }
 pub(super) fn workflow_ref(v: &str) -> bool {
     v.split_once("/.github/workflows/")

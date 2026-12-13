@@ -7,8 +7,8 @@ import { overlayIo } from "./lib/repo-overlay-io.mjs";
 test.each(ENGINE_CRATES.map((name) => name.replaceAll("-", "_")))(
   "autofix refuses direct imports from %s",
   (crate) => {
-    // Bug: Outbound autofix text can rely on a private crate's redaction.
-    const file = "apps/desktop/src-tauri/src/cli/autofix/exit_check.rs";
+    // Bug: Local autofix must use the public engine boundary.
+    const file = "apps/desktop/src-tauri/src/cli/autofix/template_plan.rs";
     const message = `Autofix must use public engine host and protocol APIs: ${file}`;
     const original = overlayIo(ROOT, new Map());
     expect(codeScanHostBoundaryFailures(original.read, original.listFiles)).not.toContain(message);
@@ -64,7 +64,7 @@ test.each([
   ["cli/init.rs", "use std::fs::read_to_string;"],
   ["cli/init.rs", "use std::fs::{write, read_to_string};"],
   [
-    "core/fix_templates/build_check.rs",
+    "core/fix_templates/package_manifest.rs",
     'fn load() { let _ = fs::read_to_string("project.json"); }',
   ],
   ["core/fix_templates/hosts.rs", 'fn load() { let _ = std::fs::read("project.json"); }'],

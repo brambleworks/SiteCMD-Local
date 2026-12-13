@@ -14,15 +14,15 @@ and outbound URL policy, credentials, and the client for the connected service. 
 - `connected_service.rs` and `connected_service/`: the bounded, authenticated HTTP client for the
   connected service. `connected_service/request_body.rs` admits only audited request types,
   `connected_service/request_url.rs` builds paths and queries from typed parts,
-  `connected_service/problem.rs` cleans displayed text in RFC 9457 refusals, and `connected_service/autofix_jobs.rs`
-  and `connected_service/deployment_ordering.rs` hold the fix-job and CI-ordering calls.
+  `connected_service/problem.rs` cleans displayed text in RFC 9457 refusals.
+  `connected_service/deployment_ordering.rs` reads the CI ordering cursor.
 - `connected_codes.rs` and `connected_codes/`: device authorization for `sitecmd login` and
   one-use connection setup codes. `connected_codes/types.rs` requires the approved `rotation`
   decision on connect answers and reads baseline receipts with a
   required withheld-route count.
 - `connected_export.rs`: the versioned connection export and its file and environment readers.
-  The export carries the site ID, fingerprint key version, and fingerprint key. An export with
-  an older format is refused with instructions to rotate it from the checkout.
+  The export carries the site ID, fingerprint key version, and fingerprint key. An unreadable
+  export is refused with instructions to rotate from the checkout.
 - `connected_ci.rs`, `deployment_input.rs`: CI submission, gate, and
   deployment contracts, payload decisions, and deployment flag parsing.
 - `http_client.rs` and `http_client/`: the shared pooled clients, bounded body readers,
@@ -50,7 +50,7 @@ Commands that reach the connected service go through `connected_service.rs`, whi
 time from `SITECMD_CONNECTED_ENDPOINT` (see `../build_config.rs`); `for_origin` targets an origin
 that a command or Action input names.
 
-Connected-service, GitHub API, and GitHub Actions OIDC requests use the system proxy matcher
+Connected-service and GitHub Actions OIDC requests use the system proxy matcher
 that reqwest uses, including `NO_PROXY`. When it selects a proxy, the proxy resolves the
 destination. The CLI requires HTTPS and checks the URL for prohibited hosts and IP literals.
 Direct requests check DNS answers before sending and check fresh answers when opening a
@@ -107,7 +107,7 @@ Connected-service tests run against loopback doubles in `connected_service/test_
 The connected-service and login doubles share `LOOPBACK_ACCEPT_TIMEOUT` in `constants.rs`.
 Login tests stop the double after the client flow returns to collect the captured requests.
 The CONNECT tests run with isolated proxy settings in serial subprocesses and cover the connected
-service, GitHub API, and GitHub Actions OIDC paths.
+service and GitHub Actions OIDC paths.
 
 ## Boundaries
 

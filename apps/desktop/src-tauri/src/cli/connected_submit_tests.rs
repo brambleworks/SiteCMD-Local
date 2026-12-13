@@ -174,7 +174,7 @@ fn an_authority_mismatch_names_the_workflow_selected_for_the_site() {
     assert!(
         rendered.contains(
             "This CI token's workflow doesn't govern this site's deploy ordering. \
-             Ordering follows the SiteCMD workflow selected for this site."
+             Ordering follows the workflow you chose during sitecmd connect."
         ),
         "{rendered}"
     );
@@ -193,7 +193,7 @@ fn fingerprint_key_refusals_point_to_sitecmd_connect() {
         assert_eq!(
             action.as_deref(),
             Some(
-                "The connection export in this pipeline was made under a different project fingerprint key. From the repository checkout, run `sitecmd connect <url>` with the site's URL. To replace the keys for an existing connection, run `sitecmd connect <url> --rotate`. After approval, SiteCMD writes SITECMD_CONNECTION to the repository's GitHub Actions secrets."
+                "The connection export in this pipeline was made under a different project fingerprint key. From the repository checkout, run `sitecmd connect <url>` with the site's URL. To replace the keys for an existing connection, run `sitecmd connect <url> --rotate` and add both replacement secrets."
             ),
             "{code}"
         );
@@ -402,9 +402,10 @@ fn a_governing_submission_outside_github_actions_is_refused_rather_than_downgrad
 
     assert!(error.contains("GitHub Actions"), "{error}");
     assert!(error.contains("id-token: write"), "{error}");
-    // The way out, and a real one: the deployments door accepts this
-    // credential's publish claim unattested.
-    assert!(error.contains("sitecmd deploy"), "{error}");
+    assert!(
+        error.contains("claim a deployment's publish order"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -511,13 +512,9 @@ fn connected_checkout_accepts_a_ci_workspace_outside_home() {
     )
     .expect("project marker");
 
-    let git = crate::core::git::run_git_command(
-        &root,
-        &["init", "-q"],
-        crate::constants::AUTOFIX_GIT_TIMEOUT,
-        None,
-    )
-    .unwrap();
+    let git =
+        crate::core::git::run_git_command(&root, &["init", "-q"], crate::constants::GIT_TIMEOUT)
+            .unwrap();
     assert!(git.ok(), "{}", git.stderr);
     let checkout = checkout_root(Some(&root)).expect("CI repository root outside HOME");
     assert_eq!(checkout, root);
@@ -691,6 +688,8 @@ fn live_submit_args(
     }
 }
 
+const FULL_ACTIONS_SHA: &str = "c0ffee1234567890abcdef1234567890abcdef12";
+
 fn deploy_args(variable_prefix: &str) -> DeployArgs {
     let token_env = format!("{variable_prefix}_TOKEN");
     std::env::set_var(&token_env, CI_TOKEN);
@@ -698,7 +697,10 @@ fn deploy_args(variable_prefix: &str) -> DeployArgs {
         site_id: Some(SITE_ID.parse().expect("fixture identifier")),
         connection_export: ExportSource::default(),
         token_env,
-        deployment: facts(),
+        deployment: DeploymentFacts {
+            commit_sha: FULL_ACTIONS_SHA.parse().unwrap(),
+            ..facts()
+        },
     }
 }
 
@@ -726,6 +728,312 @@ fn github_oidc_env(name: &str) -> Option<String> {
         "ACTIONS_ID_TOKEN_REQUEST_TOKEN" => Some("runner-bearer".into()),
         _ => None,
     }
+}
+
+#[tokio::test]
+async fn unbound_tokens_send_a_signed_upload_without_inventing_ordering() {
+    for (label, previous_head, key_version) in [
+        ("FIRST_CONNECT", None, 1),
+        ("AFTER_ROTATION", Some("run-41"), 2),
+    ] {
+        let (_checkout, root, sha) = clean_checkout();
+        let workspace = tempfile::tempdir().unwrap();
+        let args = live_submit_args(
+            workspace.path(),
+            &format!("SITECMD_TEST_UNBOUND_{label}"),
+            Some(root),
+            &sha[..7],
+        );
+        let ExportSource::File(export_file) = &args.connection_export else {
+            unreachable!("the test creates a file export");
+        };
+        let export = crate::connected_export::encode_site_connection(&ImportedSiteConnection {
+            site_id: SITE_ID.into(),
+            fingerprint_key_version: key_version,
+            fingerprint_key: [7; 32],
+        })
+        .unwrap();
+        std::fs::write(export_file, export.as_slice()).unwrap();
+        let head = serde_json::json!({
+            "current_deployment_id": previous_head,
+            "submission_attestation": "github_oidc",
+            "ordering_authority": null,
+        })
+        .to_string();
+        let (result, requests) = respond_during(
+            vec![
+                (head.clone(), "200 OK"),
+                (head, "200 OK"),
+                ("{}".into(), "200 OK"),
+            ],
+            async |origin| {
+                submit(
+                    args,
+                    through(&origin),
+                    &mut std::io::sink(),
+                    audit_checkout,
+                    github_oidc_env,
+                    async |_| Ok(Zeroizing::new("oidc-witness".into())),
+                )
+                .await
+            },
+        )
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(requests.len(), 3);
+        let upload = &requests[2];
+        assert!(request_line(upload).contains("/sync/ci"));
+        assert!(upload.contains("x-github-oidc-token: oidc-witness\r\n"));
+        let payload: serde_json::Value =
+            serde_json::from_str(upload.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(payload["deployment"]["commit_sha"], sha);
+        assert_eq!(payload["snapshot"]["code_basis"]["commit_sha"], sha);
+        assert!(payload["deployment"].get("ordering").is_none());
+        assert!(payload["deployment"].get("published").is_none());
+        assert_eq!(
+            payload["snapshot"]["versions"]["fingerprint_key_version"],
+            key_version
+        );
+    }
+}
+
+#[tokio::test]
+async fn ordered_deployment_from_github_actions_carries_the_oidc_witness() {
+    let (_repo, checkout, full_sha) = clean_checkout();
+    let mut args = deploy_args("SITECMD_TEST_DEPLOY_WITNESS");
+    args.deployment.commit_sha = full_sha[..7].parse().unwrap();
+    let (_, requests) = respond_during(
+        vec![
+            (github_head("run-41"), "200 OK"),
+            (ENTITLEMENT_SUSPENDED_PROBLEM.into(), "403 Forbidden"),
+        ],
+        async |origin| {
+            deploy(
+                args,
+                &checkout,
+                through(&origin),
+                github_oidc_env,
+                async |_| Ok(Zeroizing::new("oidc-witness".into())),
+            )
+            .await
+        },
+    )
+    .await;
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].contains("x-github-oidc-token: oidc-witness\r\n"));
+    let payload: serde_json::Value =
+        serde_json::from_str(requests[1].split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(payload["commit_sha"], full_sha);
+}
+
+#[tokio::test]
+async fn github_actions_deploy_with_an_unattested_token_preserves_the_short_commit() {
+    let (_repo, checkout, _) = clean_checkout();
+    for explicit_ordering in [false, true] {
+        let mut args = deploy_args("SITECMD_TEST_UNATTESTED_DEPLOY");
+        args.deployment.commit_sha = "0000000".parse().unwrap();
+        if explicit_ordering {
+            apply_publish_ordering_from_head(&deployment_head(None), &mut args.deployment).unwrap();
+        }
+        let (_, requests) = respond_during(
+            vec![
+                (UNATTESTED_HEAD.into(), "200 OK"),
+                (ENTITLEMENT_SUSPENDED_PROBLEM.into(), "403 Forbidden"),
+            ],
+            async |origin| {
+                deploy(
+                    args,
+                    &checkout,
+                    through(&origin),
+                    github_oidc_env,
+                    async |_| panic!("an unattested deploy must not request a witness"),
+                )
+                .await
+            },
+        )
+        .await;
+        assert_eq!(requests.len(), 2, "unattested deploy never sent its commit");
+        let record = &requests[1];
+        assert!(request_line(record).starts_with("POST "));
+        assert!(!record.contains("x-github-oidc-token:"));
+        let payload: serde_json::Value =
+            serde_json::from_str(record.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(payload["commit_sha"], "0000000");
+    }
+}
+
+#[tokio::test]
+async fn github_actions_upload_with_an_unattested_token_preserves_the_short_commit() {
+    let (_repo, checkout, _) = clean_checkout();
+    let storage = tempfile::tempdir().unwrap();
+    for first_attestation in ["unattested", "github_oidc"] {
+        let args = live_submit_args(
+            storage.path(),
+            "SITECMD_TEST_UNATTESTED_UPLOAD",
+            Some(checkout.clone()),
+            "0000000",
+        );
+        let first_head = serde_json::json!({
+            "submission_attestation": first_attestation,
+            "ordering_authority": null
+        });
+        let (result, requests) = respond_during(
+            vec![
+                (first_head.to_string(), "200 OK"),
+                (UNATTESTED_HEAD.into(), "200 OK"),
+                ("{}".into(), "200 OK"),
+            ],
+            async |origin| {
+                submit(
+                    args,
+                    through(&origin),
+                    &mut std::io::sink(),
+                    audit_checkout,
+                    github_oidc_env,
+                    async |_| panic!("an unattested upload must not request a witness"),
+                )
+                .await
+            },
+        )
+        .await;
+        assert!(
+            result.is_ok(),
+            "unattested upload rejected the short commit"
+        );
+        assert_eq!(requests.len(), 3);
+        let upload = &requests[2];
+        assert!(request_line(upload).contains("/sync/ci"));
+        assert!(!upload.contains("x-github-oidc-token:"));
+        let payload: serde_json::Value =
+            serde_json::from_str(upload.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(payload["deployment"]["commit_sha"], "0000000");
+    }
+}
+
+#[tokio::test]
+async fn unresolved_short_witnessed_deployment_commit_stops_before_oidc_and_post() {
+    let (_repo, checkout, _) = clean_checkout();
+    let mut args = deploy_args("SITECMD_TEST_DEPLOY_UNRESOLVED");
+    args.deployment.commit_sha = "0000000".parse().unwrap();
+    let (result, requests) =
+        respond_during(vec![(github_head("run-41"), "200 OK")], async |origin| {
+            let result = deploy(
+                args,
+                &checkout,
+                through(&origin),
+                github_oidc_env,
+                async |_| panic!("an unresolved commit must not request a witness"),
+            )
+            .await;
+            settle(result, |notice| notice)
+        })
+        .await;
+    assert_eq!(
+        requests.len(),
+        1,
+        "the CLI sent the deployment before resolving the commit"
+    );
+    assert!(request_line(&requests[0]).starts_with("GET "));
+    assert!(result.unwrap_err().contains("full 40-character commit SHA"));
+}
+
+#[tokio::test]
+async fn unresolved_short_witnessed_upload_commit_stops_before_oidc_and_post() {
+    let (_repo, checkout, _) = clean_checkout();
+    let storage = tempfile::tempdir().unwrap();
+    let args = live_submit_args(
+        storage.path(),
+        "SITECMD_TEST_UNRESOLVED_UPLOAD_SHA",
+        Some(checkout),
+        "0000000",
+    );
+    let (result, requests) = respond_during(
+        vec![
+            (UNATTESTED_HEAD.into(), "200 OK"),
+            (github_head("run-41"), "200 OK"),
+        ],
+        async |origin| {
+            submit(
+                args,
+                through(&origin),
+                &mut std::io::sink(),
+                audit_checkout,
+                github_oidc_env,
+                async |_| panic!("an unresolved commit must not request a witness"),
+            )
+            .await
+        },
+    )
+    .await;
+    assert_eq!(requests.len(), 2);
+    assert!(requests
+        .iter()
+        .all(|request| request_line(request).starts_with("GET ")));
+    assert!(settle(result, |notice| notice)
+        .unwrap_err()
+        .contains("full 40-character commit SHA"));
+}
+
+#[tokio::test]
+async fn ordered_deployment_with_missing_github_permissions_never_posts() {
+    let (result, requests) = respond_during(
+        vec![
+            (github_head("run-41"), "200 OK"),
+            (ENTITLEMENT_SUSPENDED_PROBLEM.into(), "403 Forbidden"),
+        ],
+        async |origin| {
+            deploy(
+                deploy_args("SITECMD_TEST_DEPLOY_NO_WITNESS"),
+                Path::new("."),
+                through(&origin),
+                |name| (name == "GITHUB_ACTIONS").then(|| "true".into()),
+                async |_| panic!("missing permission must prevent a token request"),
+            )
+            .await
+        },
+    )
+    .await;
+    assert_eq!(
+        requests.len(),
+        1,
+        "an ordered deployment was sent without a witness"
+    );
+    assert!(settle(result, |notice| notice)
+        .unwrap_err()
+        .contains("id-token: write"));
+}
+
+#[tokio::test]
+async fn ordered_deployment_does_not_post_after_the_oidc_provider_fails() {
+    let (result, requests) =
+        respond_during(vec![(github_head("run-41"), "200 OK")], async |origin| {
+            let result = deploy(
+                deploy_args("SITECMD_TEST_DEPLOY_OIDC_ERROR"),
+                Path::new("."),
+                through(&origin),
+                github_oidc_env,
+                async |_| Err("GitHub's OIDC provider could not be reached".into()),
+            )
+            .await;
+            settle(result, |notice| notice)
+        })
+        .await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        result.unwrap_err(),
+        "GitHub OIDC attestation failed: GitHub's OIDC provider could not be reached"
+    );
+}
+
+#[test]
+fn runtime_attestation_refusal_explains_how_to_finish_the_fix() {
+    let mut error = crate::connected_service::local_error("runtime_attestation_required", "");
+    error.status = 403;
+    let action = next_action(&error, "SITECMD_CI_TOKEN").expect("attestation guidance");
+    assert_eq!(
+        action,
+        "Finish this fix from the workflow you chose during sitecmd connect, with `permissions: id-token: write`."
+    );
 }
 
 #[tokio::test]
@@ -1110,32 +1418,38 @@ async fn a_deployment_record_refused_as_inactive_says_it_was_not_recorded() {
 }
 
 #[tokio::test]
-async fn a_published_deployment_refused_at_its_only_door_says_it_was_not_recorded() {
-    // Explicit ordering skips the head read, so the record, which carries the
-    // deployment, is the first and only door.
+async fn an_explicit_ordered_deployment_refused_at_the_record_says_it_was_not_recorded() {
     let mut args = deploy_args("SITECMD_TEST_PUBLISHED_INACTIVE");
     apply_publish_ordering_from_head(&deployment_head(None), &mut args.deployment)
         .expect("publish ordering");
-    let (origin, captured) = respond_in_sequence(vec![(
-        ACCOUNT_INACTIVE_PROBLEM
-            .parse()
-            .expect("fixture identifier"),
-        "403 Forbidden",
-    )])
+    let (origin, captured) = respond_in_sequence(vec![
+        (github_head("run-41"), "200 OK"),
+        (ACCOUNT_INACTIVE_PROBLEM.into(), "403 Forbidden"),
+    ])
     .await;
 
-    let output = run_deploy_with(args, through(&origin))
-        .await
-        .expect("an inactive account is not a failure");
+    let output = settle(
+        deploy(
+            args,
+            Path::new("."),
+            through(&origin),
+            github_oidc_env,
+            async |_| Ok(Zeroizing::new("oidc-witness".into())),
+        )
+        .await,
+        |notice| notice,
+    )
+    .expect("an inactive account is not a failure");
 
     assert!(
         output.starts_with(ACCOUNT_INACTIVE_RESULT_NOTICE),
         "{output}"
     );
     let requests = captured.await.expect("capture");
-    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert!(requests[1].contains("x-github-oidc-token: oidc-witness\r\n"));
     assert_eq!(
-        request_line(&requests[0]),
+        request_line(&requests[1]),
         "POST /v1/sites/site_cli_submit/deployments HTTP/1.1"
     );
 }
@@ -1413,22 +1727,22 @@ fn submission_refuses_an_inconsistent_retained_index() {
 
 #[test]
 fn ci_refusals_name_available_workflow_and_token_setup() {
-    let workflow = "Use SITECMD_CI_TOKEN from SiteCMD's workflow on the default branch.";
+    let workflow = "Use SITECMD_CI_TOKEN in the workflow you chose during sitecmd connect, running on the default branch.";
     let pipeline = "For another pipeline, open the site's Tokens settings page and choose Create CI Token. That token sends evidence without OIDC and can't govern deploy ordering.";
     let unauthorized = next_action(&error("unauthorized", "refused"), "SITECMD_CI_TOKEN");
     assert_eq!(
         unauthorized.unwrap(),
-        format!("The CI token in SITECMD_CI_TOKEN is unknown or revoked. {workflow} SiteCMD writes a new workflow token to the repository's Actions secrets after revocation. {pipeline}")
+        format!("The CI token in SITECMD_CI_TOKEN is unknown or revoked. {workflow} Run `sitecmd connect <url> --rotate` to replace both repository secrets. {pipeline}")
     );
 
     for (reason, cause) in [
         (
             "repository_mismatch",
-            "This job doesn't match the trusted repository.",
+            "This job doesn't match the trusted repository. Run `sitecmd connect <url> --rotate` from the repository checkout to replace the connection.",
         ),
         (
             "repository_id_mismatch",
-            "This job doesn't match the trusted repository.",
+            "This job doesn't match the trusted repository. Run `sitecmd connect <url> --rotate` from the repository checkout to replace the connection.",
         ),
         (
             "workflow_mismatch",
@@ -1456,7 +1770,7 @@ fn ci_refusals_name_available_workflow_and_token_setup() {
     refusal.details = Some(Box::new(serde_json::json!({"reason": "sha_mismatch"})));
     assert_eq!(
         next_action(&refusal, "SITECMD_CI_TOKEN").as_deref(),
-        Some("The submitted --commit doesn't match the commit GitHub attested. Pass the checked-out GITHUB_SHA.")
+        Some("The supplied commit doesn't match the commit GitHub signed. Pass the full SHA with `--commit \"$GITHUB_SHA\"`.")
     );
 }
 

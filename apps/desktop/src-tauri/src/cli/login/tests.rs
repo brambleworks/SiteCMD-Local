@@ -134,7 +134,7 @@ async fn login_saves_replacement_then_retires_old_token_even_when_revoke_fails()
     // Bug: each re-login can leave a live forgotten token until the account refuses another.
     for (response, notice) in [
         ((String::new(), "204 No Content"), "Revoked this computer's earlier SiteCMD token."),
-        (fixture("secrets-unavailable"), "SiteCMD could not revoke this computer's earlier token. Revoke it on your account's Personal tokens page."),
+        (fixture("unavailable"), "SiteCMD could not revoke this computer's earlier token. Revoke it on your account's Personal tokens page."),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("credentials.json");
@@ -216,7 +216,7 @@ async fn login_logout_deletes_locally_even_after_failed_revoke() {
     // Bug: logout can retain local credentials after a network revocation failure.
     for (response, success) in [
         ((String::new(), "204 No Content"), true),
-        (fixture("secrets-unavailable"), false),
+        (fixture("unavailable"), false),
     ] {
         let (origin, captured) = respond_in_sequence(vec![response]).await;
         let dir = tempfile::tempdir().unwrap();

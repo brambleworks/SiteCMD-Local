@@ -52,8 +52,7 @@ synthetic module with the same ABI that tests and CI use in place of the real on
    `resume` until `Done`. `ModuleSession` drains audit report pages internally, checking their
    framed size, order and final counts before returning a complete `Done::Audit`. The sequence has
    a 1 GiB framed byte budget and stops at the earlier of 60 seconds from the first page or the
-   session's audit deadline. The host also accepts the single audit answer produced by the pinned
-   module.
+   session's audit deadline. The host also accepts a single audit answer.
 4. `AnalyzeFiles` wants run through `ModuleSession::analyze_files`, which spreads the files over
    up to eight worker instances chosen by `SITECMD_ENGINE_WORKERS` or the available parallelism.
    Every worker inherits the session's absolute audit deadline. A worker frees an oversized answer
@@ -61,12 +60,17 @@ synthetic module with the same ABI that tests and CI use in place of the real on
    64 MiB answer limit, the scan fails with that file's incomplete-coverage entry.
 5. Every store allows one memory up to `MODULE_MEMORY_LIMIT`, one table up to
    `MODULE_TABLE_ELEMENT_LIMIT`, and one instance. Answers larger than `MODULE_ANSWER_LIMIT` are
-   refused before parsing. An `Interrupt` or a deadline stops the guest.
+   refused before parsing. An `Interrupt` or a deadline stops the guest. The module's code gets
+   `MODULE_STACK_LIMIT` of native stack, 512 KiB, set in `build_support.rs`. Past it the host
+   raises a trap that fails the session.
 
 ## Invariants
 
 - A module with any import, a digest mismatch, an ABI mismatch, a second table, or growth past
   the limits is refused, and interrupts and deadlines stop a spinning module: `src/load_tests.rs`.
+- Runaway recursion in the module fails the session on a thread with a 2 MiB stack, the size of
+  the threads that run sessions: `runaway_recursion_fails_the_session_on_a_worker_sized_stack`
+  in `src/load_tests.rs`.
 - The build and runtime share one Wasmtime configuration, so a precompiled module for another
   configuration is refused: the tests in `src/load.rs`.
 - The embedded module runs natively on every platform, as checked by the tests in `src/load.rs`.

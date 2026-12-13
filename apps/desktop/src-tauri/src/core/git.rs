@@ -14,9 +14,7 @@ const MAX_GIT_OUTPUT_BYTES: usize = 1024 * 1024;
 /// Command-line overrides applied to every git spawn. A registered project
 /// tree may carry a hostile `.git/config`, so hooks, fsmonitor, and external
 /// diff drivers are disabled, optional index writes are skipped, and no
-/// transport protocol may be negotiated. `run_git_command`
-/// re-enables https alone, for one authenticated invocation, as the single
-/// documented exception.
+/// transport protocol may be negotiated.
 const GIT_HARDENING_ARGS: &[&str] = &[
     "--no-optional-locks",
     "-c",
@@ -223,60 +221,12 @@ impl GitRun {
     }
 }
 
-/// One https push or fetch credential. It reaches git as `http.extraheader`
-/// through the config environment of the single process that needs it, so it
-/// never appears in a URL, in the argument list a process table shows, or in
-/// any config file or remote git stores.
-pub struct HttpsTransport {
-    pub(crate) authorization_header: String,
-}
-
-impl HttpsTransport {
-    pub fn for_token(token: &str) -> Self {
-        use base64::Engine as _;
-        let encoded =
-            base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{token}"));
-        Self {
-            authorization_header: format!("AUTHORIZATION: basic {encoded}"),
-        }
-    }
-}
-
 pub(crate) fn run_git_command(
     dir: &Path,
     args: &[&str],
     timeout: Duration,
-    transport: Option<&HttpsTransport>,
 ) -> Result<GitRun, String> {
-    let mut full: Vec<&str> = Vec::with_capacity(args.len() + 6);
-    if transport.is_some() {
-        // The hardening forbids every transport; https alone is re-enabled for
-        // this one invocation. The protocol name is not a secret, so it rides
-        // in the argument list. The credential helper and the askpass hook are
-        // blanked beside it, so an authenticated fetch or push can never read a
-        // credential someone else stored or prompt for one.
-        full.extend([
-            "-c",
-            "protocol.https.allow=always",
-            "-c",
-            "credential.helper=",
-            "-c",
-            "core.askPass=",
-        ]);
-    }
-    full.extend_from_slice(args);
-    let mut command = hardened_git_command(dir, &full);
-    if let Some(transport) = transport {
-        // A process table and `/proc/<pid>/cmdline` are world readable, so the
-        // credential travels in git's config environment, which is not. The
-        // hardening sets no `GIT_CONFIG_COUNT` of its own, leaving index 0 free.
-        // `GIT_CONFIG_COUNT` needs git 2.31 or newer, which every GitHub-hosted
-        // runner has.
-        command
-            .env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", "http.extraheader")
-            .env("GIT_CONFIG_VALUE_0", &transport.authorization_header);
-    }
+    let mut command = hardened_git_command(dir, args);
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -293,7 +243,7 @@ pub(crate) fn run_git_command(
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let remaining =
-                            crate::constants::AUTOFIX_MAX_LOG_BYTES.saturating_sub(output.len());
+                            crate::constants::GIT_MAX_OUTPUT_BYTES.saturating_sub(output.len());
                         output.extend_from_slice(&buf[..n.min(remaining)]);
                     }
                 }
@@ -348,6 +298,26 @@ pub(crate) fn checkout_head(dir: &Path) -> Option<String> {
         return None;
     }
     Some(head.to_owned())
+}
+
+/// Match an object ID prefix against commit objects, independently of ref names.
+pub(crate) fn resolve_commit_prefix(dir: &Path, prefix: &str) -> Option<String> {
+    let candidates = run_git(dir, &["rev-parse", &format!("--disambiguate={prefix}")])?;
+    let commits = candidates.lines().filter(|candidate| {
+        candidate.len() == crate::constants::GITHUB_COMMIT_SHA_LENGTH
+            && candidate.starts_with(prefix)
+            && candidate.bytes().all(|byte| byte.is_ascii_hexdigit())
+    });
+    let mut resolved = None;
+    for candidate in commits {
+        if run_git(dir, &["cat-file", "-t", candidate])?.trim() == "commit" {
+            if resolved.is_some() {
+                return None;
+            }
+            resolved = Some(candidate.to_owned());
+        }
+    }
+    resolved
 }
 
 /// Capture the current commit and certify cleanliness only when Git can check

@@ -19,11 +19,9 @@ fn arbitrary_machine_text_cannot_serialize_as_any_wire_value() {
         RepositorySlug,
         RepositoryId,
         WorkflowRef,
+        WorkflowPath,
+        GitBranch,
         Timestamp,
-        SitecmdBranch,
-        OutcomeCode,
-        FindingOutcome,
-        ClaimPurpose,
         OrderingKind,
         SeverityThreshold,
         DeviceCode
@@ -40,12 +38,10 @@ fn device_codes_accept_every_base64url_code() {
     }
 }
 #[test]
-fn rejects_unknown_outcomes_and_fake_hashes() {
-    assert!(OutcomeCode::try_from("tool output").is_err());
+fn rejects_fake_hashes_and_route_parameters() {
     assert!(Digest::try_from("src/customer.ts").is_err());
     assert!(RoutePath::try_from("/path?customer=secret").is_err());
     assert!(CommitSha::try_from("not-a-sha").is_err());
-    assert!(OutcomeCode::try_from("build_failed").is_ok());
     assert!(serde_json::from_str::<Digest>("\"not-a-hash\"").is_err());
 }
 
@@ -84,13 +80,12 @@ fn corpus(kind: &str) {
             }
             let accepted = match kind {
                 "route_path" => accepts!(RoutePath),
-                "git_ref" => git_ref(value.as_str().expect("string corpus example")),
+                "git_ref" => accepts!(GitBranch),
                 "deployment_id" => accepts!(DeploymentId),
                 "deployment_target" => accepts!(DeploymentTarget),
                 "ordering_authority_id" => accepts!(OrderingAuthorityId),
                 "check_id" => accepts!(CheckId),
                 "finding_identity" => accepts!(FindingIdentity),
-                "sitecmd_branch" => accepts!(SitecmdBranch),
                 "workflow_ref" => accepts!(WorkflowRef),
                 "repository_slug" => accepts!(RepositorySlug),
                 "commit_sha" => accepts!(CommitSha),
@@ -142,11 +137,10 @@ fn workflows_match_corpus() {
     corpus("workflow_ref");
 }
 #[test]
-fn lane_branch_and_instant_grammars_match_corpus() {
-    // finding lanes, branch casing, and strict instants disagreed with Connect.
+fn finding_identity_and_instant_grammars_match_corpus() {
+    // finding lanes and strict instants disagreed with Connect.
     for kind in [
         "finding_identity",
-        "sitecmd_branch",
         "repository_slug",
         "commit_sha",
         "digest",
@@ -158,19 +152,17 @@ fn lane_branch_and_instant_grammars_match_corpus() {
 }
 
 #[test]
-fn pull_request_head_sha_is_exactly_forty_digits() {
-    // pull request heads accepted abbreviated and SHA-256 commits.
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/parity/wire_identifiers.json"
-    ))
-    .unwrap();
-    for (key, accepted) in [("head_valid", true), ("head_invalid", false)] {
-        for value in fixture["types"]["commit_sha"][key].as_array().unwrap() {
-            assert_eq!(
-                serde_json::from_value::<HeadSha>(value.clone()).is_ok(),
-                accepted
-            );
-        }
+fn workflow_paths_require_one_yaml_file_in_the_workflows_directory() {
+    for path in [".github/workflows/CI.yaml", ".github/workflows/check-1.yml"] {
+        assert!(WorkflowPath::try_from(path).is_ok());
+    }
+    for path in [
+        ".github/workflows/.yaml",
+        ".github/workflows/sub/ci.yml",
+        ".github/workflows/ci.yaml@main",
+        "ci.yml",
+    ] {
+        assert!(WorkflowPath::try_from(path).is_err());
     }
 }
 

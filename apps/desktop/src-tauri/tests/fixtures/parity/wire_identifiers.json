@@ -55,14 +55,6 @@
       ]
     },
     "commit_sha": {
-      "head_invalid": [
-        "c0ffee1",
-        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-      ],
-      "head_valid": [
-        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      ],
       "invalid": [
         "",
         "c0ffee",
@@ -523,22 +515,6 @@
         "/a%01b",
         "/a%01",
         "/a%5E"
-      ]
-    },
-    "sitecmd_branch": {
-      "invalid": [
-        "sitecmd/Fixer",
-        "other/fixer",
-        "sitecmd/",
-        "sitecmd/../x",
-        "sitecmd/_hidden",
-        "sitecmd/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "sitecmd/fix/../x"
-      ],
-      "valid": [
-        "sitecmd/fixer-deadbeef",
-        "sitecmd/fix.part_1/path",
-        "sitecmd/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       ]
     },
     "timestamp": {

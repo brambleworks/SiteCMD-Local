@@ -495,8 +495,7 @@ fn login_audit_entry_is_written_before_return() {
     let (release, hold) = std::sync::mpsc::channel();
     let blocking_task = runtime.spawn_blocking(move || hold.recv().unwrap());
     let (result, log) = runtime.block_on(async {
-        let mut double =
-            ConnectDouble::serve(vec![fixture("secrets-unavailable")], None, &[]).await;
+        let mut double = ConnectDouble::serve(vec![fixture("unavailable")], None, &[]).await;
         let result = run_login(LoginArgs {
             connect_origin: Some(double.origin.clone()),
         })
@@ -549,7 +548,7 @@ async fn login_failed_save_preserves_earlier_tokens_and_reports_the_store_reason
     // Bug: failed persistence can revoke the earlier sign-in or hide failed-cleanup recovery.
     for failed_revoke in [false, true] {
         let response = if failed_revoke {
-            fixture("secrets-unavailable")
+            fixture("unavailable")
         } else {
             (String::new(), "204 No Content")
         };

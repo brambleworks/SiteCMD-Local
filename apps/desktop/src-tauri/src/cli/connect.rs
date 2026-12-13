@@ -1,6 +1,6 @@
-//! Provision a repository's connection secret after a dashboard approval.
+//! Provision a repository's CI secrets after dashboard approval.
 
-use std::io::Write;
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -8,27 +8,18 @@ use futures_util::future::BoxFuture;
 use sitecmd_protocol::sync::ProjectFingerprintKey;
 use zeroize::Zeroizing;
 
-use super::autofix::github_api::GitHubApi;
 use super::connect_repo;
-use super::connect_seal::seal_for_github;
 use super::connected::{audit_checkout, build_candidate_snapshot, CheckoutAudit};
+use super::{connect_secrets, connect_secrets::GitHubCli, connect_workflow};
 use crate::connected_codes::{
     printable, wait_for_approval, BaselineRequest, CodeRefusal, CodeRequest, PollAnswer,
-    ProvisionedReceipt, SecretsToken,
 };
-use crate::connected_export::{encode_site_connection, ImportedSiteConnection, CONNECTION_SECRET};
+use crate::connected_export::{encode_site_connection, ImportedSiteConnection};
 use crate::connected_service::{retry_transient, ConnectedServiceClient, ConnectedServiceError};
 use crate::core::audit::{escape_terminal_text, CoverageNotes};
 
 const ADDRESS: &str = "The address must be the site's https address, such as https://example.com.";
-const WRITE_REFUSED: &str = "GitHub refused to write the connection secret. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.";
-const ROTATION_FAILED: &str = "SiteCMD couldn't save the new key to GitHub. \
-    GitHub still has the old value and the old key is still active, so CI keeps working. \
-    Run sitecmd connect <url> --rotate again after this attempt expires, which can take up to an hour.";
-const ROTATION_UNCONFIRMED: &str = "SiteCMD couldn't confirm the new key. \
-    If the report didn't go through, SiteCMD still uses the old key and GitHub has the new value. \
-    In that case, CI submissions will fail until you run sitecmd connect <url> --rotate again. \
-    Wait for this attempt to expire before retrying. It expires within an hour.";
+const CONNECTION_EXPIRED: &str = "This connection expired. Run sitecmd connect again.";
 const DENIED: &str = "The request was denied in SiteCMD. Nothing was saved.";
 const EXPIRED: &str =
     "The code expired before it was approved. Run the command again for a new code.";
@@ -37,6 +28,8 @@ const EXPIRED: &str =
 pub struct ConnectArgs {
     pub url: String,
     pub repository: Option<String>,
+    pub branch: Option<String>,
+    pub workflow: Option<String>,
     pub rotate: bool,
     pub connect_origin: Option<String>,
     pub path: Option<PathBuf>,
@@ -66,7 +59,7 @@ fn validated_site_origin(value: &str) -> Result<String, String> {
 
 /// Denial and expiry are terminal answers; setup and transport failures exit 2.
 pub fn failure_exit_code(error: &str) -> u8 {
-    if matches!(error, DENIED | EXPIRED) {
+    if matches!(error, DENIED | EXPIRED | CONNECTION_EXPIRED) {
         1
     } else {
         2
@@ -79,6 +72,9 @@ pub async fn run_connect(args: ConnectArgs) -> Result<String, String> {
     validated_site_origin(&args.url)?;
     let (root, _) = connect_repo::checkout(args.path.as_deref())?;
     connect_repo::repository(&root, args.repository.as_deref())?;
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return Err("Run sitecmd connect in a terminal to approve the connection and add the repository secrets.".into());
+    }
     let (origin, _) = super::login::connect_origin(args.connect_origin.as_deref())?;
     // Both code doors are public; personal credentials never enter this setup flow.
     let client = ConnectedServiceClient::for_endpoint(&origin, None, cfg!(test))
@@ -86,7 +82,8 @@ pub async fn run_connect(args: ConnectArgs) -> Result<String, String> {
     let result = connect_with(
         &args,
         &client,
-        &GitHubApi::new(),
+        GitHubCli::new(None),
+        &mut std::io::stdin().lock(),
         &mut std::io::stderr(),
         |delay| Box::pin(tokio::time::sleep(delay)),
     )
@@ -102,7 +99,8 @@ pub async fn run_connect(args: ConnectArgs) -> Result<String, String> {
 async fn connect_with(
     args: &ConnectArgs,
     client: &ConnectedServiceClient,
-    github: &GitHubApi,
+    gh: GitHubCli<'_>,
+    input: &mut impl BufRead,
     stderr: &mut impl Write,
     sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
 ) -> Result<String, String> {
@@ -110,6 +108,21 @@ async fn connect_with(
     let host = origin.trim_start_matches("https://");
     let (root, head) = connect_repo::checkout(args.path.as_deref())?;
     let repository = connect_repo::repository(&root, args.repository.as_deref())?;
+    let pins = connect_workflow::choose(
+        &root,
+        args.branch.as_deref(),
+        args.workflow.as_deref(),
+        input,
+        stderr,
+    )?;
+    notice(
+        stderr,
+        &format!(
+            "Using workflow {} on default branch {}.",
+            pins.workflow,
+            escape_terminal_text(pins.default_branch.as_str()),
+        ),
+    )?;
     let mut key = Zeroizing::new([0; 32]);
     getrandom::fill(key.as_mut()).map_err(|_| "could not generate connection keys")?;
     let commitment = ProjectFingerprintKey::from_bytes(*key).commitment();
@@ -150,11 +163,9 @@ async fn connect_with(
             authorization.verification_uri, authorization.user_code
         ),
     )?;
-    let answer = wait_for_approval(client, &authorization, |delay| {
-        Box::pin(tokio::time::sleep(delay))
-    })
-    .await
-    .map_err(|_| "could not wait for SiteCMD connection approval")?;
+    let answer = wait_for_approval(client, &authorization, &sleep)
+        .await
+        .map_err(|_| "could not wait for SiteCMD connection approval")?;
     let (connection_token, approved_repository, rotation) = match answer {
         PollAnswer::Connect {
             connection_token,
@@ -206,24 +217,15 @@ async fn connect_with(
         Ok(receipt) => receipt,
         Err(error) => return Err(baseline_refusal(&error, &display_repository)),
     };
-    let before_save = |error: String| {
-        if rotation {
-            format!("{ROTATION_FAILED} {error}")
-        } else {
-            error
-        }
-    };
     if receipt.key_version != i64::from(connection.fingerprint_key_version) {
-        return Err(before_save(
-            "SiteCMD returned an unexpected baseline key version".into(),
-        ));
+        return Err("SiteCMD returned an unexpected baseline key version".into());
     }
     let baseline_notice = if rotation {
         "Sent this checkout's findings under the new key.".into()
     } else {
         format!("Sent this checkout's findings as {host}'s first code baseline.")
     };
-    notice(stderr, &baseline_notice).map_err(before_save)?;
+    notice(stderr, &baseline_notice)?;
     if receipt.withheld_routes > 0 {
         let left_out = if receipt.withheld_routes == 1 {
             "SiteCMD left out 1 page whose address looks like it holds a secret.".to_string()
@@ -233,54 +235,67 @@ async fn connect_with(
                 receipt.withheld_routes
             )
         };
-        notice(stderr, &left_out).map_err(before_save)?;
+        notice(stderr, &left_out)?;
     }
 
-    let token = retry_transient(&sleep, || client.connect_secrets_token(&connection_token))
+    let rotate_flag = if args.rotate { " --rotate" } else { "" };
+    let retry = format!("Run sitecmd connect {origin}{rotate_flag} again.");
+    let token = retry_transient(&sleep, || client.connect_ci_token(&connection_token, &pins))
         .await
-        .map_err(|error| {
-            let message = secrets_refusal(&error, &display_repository);
-            match error.code_refusal() {
-                Some(CodeRefusal::InstallationSuspended | CodeRefusal::GithubNotConnected) => {
-                    message
-                }
-                _ => before_save(message),
-            }
-        })?;
-    let written = write_secret(github, &token, &approved_repository, &connection, &sleep).await;
-    let revoked = github.revoke_installation_token(&token.token).await;
-    written.map_err(before_save)?;
-    let receipt = record_provisioned(client, &connection_token, revoked, sleep)
-        .await
-        .map_err(|error| {
-            if rotation {
-                let recovery = setup_recovery(&error, &display_repository)
-                    .unwrap_or_else(|| ROTATION_UNCONFIRMED.into());
-                format!("Saved {CONNECTION_SECRET} to {display_repository}'s Actions secrets. {recovery}")
-            } else {
-                setup_refusal(&error, &display_repository)
-            }
-        })?;
-    let final_line = if rotation {
-        format!(
-            "Replaced {host}'s connection keys. The old {CONNECTION_SECRET} value no longer works."
-        )
+        .map_err(|error| setup_refusal(&error, &display_repository, &retry))?;
+    if !token.repository.eq_ignore_ascii_case(&approved_repository)
+        || token.token.is_empty()
+        || token
+            .token
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(format!(
+            "SiteCMD returned an unexpected CI token response. {retry}"
+        ));
+    }
+    let export = encode_site_connection(&connection)?;
+    connect_secrets::provision(
+        gh,
+        &approved_repository,
+        token.token.as_bytes(),
+        &export,
+        input,
+        stderr,
+    )
+    .map_err(|error| format!("{error} {retry}"))?;
+    retry_transient(sleep, || {
+        client.connect_secrets_provisioned(&connection_token)
+    })
+    .await
+    .map_err(|error| setup_refusal(&error, &display_repository, &retry))?;
+    if rotation {
+        Ok(format!("Added both repository secrets for {host}. The new keys take effect the first time CI uses the replacement token."))
     } else {
-        match receipt.workflow_state.as_str() {
-            "installed" => format!("{display_repository} is connected, and SiteCMD's workflow is in place."),
-            "setup_pr_closed" => "The setup pull request was closed without merging. SiteCMD cannot run fixes until its workflow is in place.".into(),
-            _ => format!("{display_repository} is connected. SiteCMD's workflow runs once you merge its setup pull request."),
-        }
-    };
-    let pending = if receipt.provisioned {
-        ""
-    } else {
-        "\nSiteCMD will write SITECMD_CI_TOKEN automatically."
-    };
-    Ok(format!("Wrote {CONNECTION_SECRET} to {display_repository}'s Actions secrets.{pending}\n{final_line}"))
+        Ok(format!("{display_repository} is connected to {host}."))
+    }
 }
 
-fn notice(output: &mut impl Write, line: &str) -> Result<(), String> {
+pub(super) fn read_answer(input: &mut impl BufRead) -> Option<String> {
+    const MAX_ANSWER_BYTES: u64 = 4096;
+    let mut answer = String::new();
+    let length = std::io::Read::take(&mut *input, MAX_ANSWER_BYTES)
+        .read_line(&mut answer)
+        .ok()?;
+    if answer.ends_with('\n') {
+        answer.pop();
+        if answer.ends_with('\r') {
+            answer.pop();
+        }
+        Some(answer)
+    } else if length as u64 == MAX_ANSWER_BYTES {
+        (input.skip_until(b'\n').ok()? > 0).then(|| "\0".to_owned())
+    } else {
+        None
+    }
+}
+
+pub(super) fn notice(output: &mut impl Write, line: &str) -> Result<(), String> {
     writeln!(output, "{line}")
         .and_then(|_| output.flush())
         .map_err(|_| "could not display SiteCMD connection progress".into())
@@ -324,6 +339,9 @@ fn warn_incomplete_coverage(stderr: &mut impl Write, audit: &CheckoutAudit) -> R
 }
 
 fn baseline_refusal(error: &ConnectedServiceError, repository: &str) -> String {
+    if expired(error) {
+        return CONNECTION_EXPIRED.into();
+    }
     let reason = if matches!(
         error.code_refusal(),
         Some(
@@ -335,7 +353,6 @@ fn baseline_refusal(error: &ConnectedServiceError, repository: &str) -> String {
                 | CodeRefusal::BaselineRecorded
                 | CodeRefusal::BaselineRequired
                 | CodeRefusal::ConnectionSpent
-                | CodeRefusal::GithubNotConnected
                 | CodeRefusal::StaleKeyVersion
                 | CodeRefusal::KeyCommitmentMismatch
                 | CodeRefusal::UnclaimedKeyVersion
@@ -352,94 +369,30 @@ fn baseline_refusal(error: &ConnectedServiceError, repository: &str) -> String {
     format!("SiteCMD couldn't save this repository's first scan: {reason} Nothing was written to {repository}. Run the same command again once that's fixed.")
 }
 
-fn secrets_refusal(error: &ConnectedServiceError, repository: &str) -> String {
-    match error.code_refusal() {
-        Some(CodeRefusal::NotRepositoryAdmin) => format!("Your GitHub account is not an admin of {repository} now, so SiteCMD gave no token for its secrets. An admin of it can run the same command again."),
-        Some(CodeRefusal::Unavailable) => "SiteCMD could not reach GitHub. Run the same command again later.".into(),
-        _ => setup_refusal(error, repository),
+fn expired(error: &ConnectedServiceError) -> bool {
+    error.status == 401 && error.code_refusal() == Some(CodeRefusal::Unauthorized)
+}
+
+fn setup_refusal(error: &ConnectedServiceError, repository: &str, retry: &str) -> String {
+    if expired(error) {
+        return CONNECTION_EXPIRED.into();
     }
-}
-
-fn setup_refusal(error: &ConnectedServiceError, repository: &str) -> String {
-    setup_recovery(error, repository).unwrap_or_else(|| {
-        format!("SiteCMD couldn't finish connecting {repository}. Run the same command again.")
-    })
-}
-
-fn setup_recovery(error: &ConnectedServiceError, repository: &str) -> Option<String> {
-    let detail = match error.code_refusal() {
-        Some(CodeRefusal::InstallationSuspended) => return Some(format!("The SiteCMD app's access to {repository} is suspended on GitHub. Unsuspend it there, then run the same command again.")),
-        Some(
-            CodeRefusal::CiTokenRefused
-                | CodeRefusal::SetupPullRequestRefused
-                | CodeRefusal::RepositoryUnlinking
-                | CodeRefusal::BaselineRequired
-                | CodeRefusal::ConnectionSpent
-                | CodeRefusal::GithubNotConnected
-        ) => printable(&error.message, 500),
-        _ => return None,
-    };
-    (!detail.is_empty()).then_some(detail)
-}
-
-async fn record_provisioned(
-    client: &ConnectedServiceClient,
-    token: &str,
-    revoked: bool,
-    sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
-) -> Result<ProvisionedReceipt, ConnectedServiceError> {
-    retry_transient(sleep, || client.connect_secrets_provisioned(token, revoked)).await
-}
-
-async fn write_secret(
-    github: &GitHubApi,
-    token: &SecretsToken,
-    repository: &str,
-    connection: &ImportedSiteConnection,
-    sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
-) -> Result<(), String> {
-    if !token.repository.eq_ignore_ascii_case(repository) {
-        return Err(WRITE_REFUSED.into());
+    if matches!(
+        error.code_refusal(),
+        Some(CodeRefusal::BaselineRequired | CodeRefusal::ConnectionSpent)
+    ) && !error.message.is_empty()
+    {
+        return format!("{} {retry}", error.message);
     }
-    let export = encode_site_connection(connection)?;
-    let (key_id, public_key) = retry_transient(&sleep, || {
-        github.repository_public_key(&token.token, repository)
-    })
-    .await
-    .map_err(|_| WRITE_REFUSED)?;
-    let sealed = seal_for_github(&public_key, export.as_slice()).map_err(|_| WRITE_REFUSED)?;
-    retry_transient(sleep, || {
-        github.put_repository_secret(
-            &token.token,
-            repository,
-            CONNECTION_SECRET,
-            &sealed,
-            &key_id,
-        )
-    })
-    .await
-    .map_err(|_| WRITE_REFUSED.into())
+    format!("SiteCMD couldn't finish connecting {repository}. {retry}")
 }
 
+#[cfg(test)]
+#[path = "connect_provision_tests.rs"]
+mod provision_tests;
 #[cfg(test)]
 #[path = "connect_test_support.rs"]
 pub(super) mod test_support;
 #[cfg(test)]
 #[path = "connect_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "connect_fix_tests.rs"]
-mod fix_tests;
-
-#[cfg(test)]
-#[path = "connect_fix2_tests.rs"]
-mod fix2_tests;
-
-#[cfg(test)]
-#[path = "connect_fix3_tests.rs"]
-mod fix3_tests;
-
-#[cfg(test)]
-#[path = "connect_workflow_tests.rs"]
-mod workflow_tests;

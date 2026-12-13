@@ -72,7 +72,7 @@ async fn login_second_interrupt_reports_committed_custody() {
         let mut responses = vec![fixture("issued"), (login.to_string(), status)];
         if during_save {
             responses.push(if mode == "cleanup-failed" {
-                fixture("secrets-unavailable")
+                fixture("unavailable")
             } else {
                 (String::new(), "204 No Content")
             });

@@ -120,7 +120,7 @@ describe("connected review round 2", () => {
       expect(fixture.types).not.toHaveProperty(name);
   });
   it("P5 removes unused connected reads and their models and tests", () => {
-    // P5: six reads with no caller kept dead public methods, response models, and tests.
+    // P5: unused reads with no caller kept dead public methods, response models, and tests.
     const source = read(`${base}src/connected_service.rs`);
     for (const file of ["read_views.rs", "read_models.rs", "read_views_tests.rs"])
       expect(existsSync(`${base}src/connected_service/${file}`)).toBe(false);
@@ -130,7 +130,6 @@ describe("connected review round 2", () => {
       "verified_good_profile",
       "list_site_credentials",
       "list_reports",
-      "list_alert_webhooks",
       "list_destinations",
       "notification_settings",
     ])

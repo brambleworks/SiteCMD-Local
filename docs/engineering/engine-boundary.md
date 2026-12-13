@@ -1,6 +1,6 @@
 # Verify the engine boundary
 
-SiteCMD's promise is that your code never reaches SiteCMD, and the only place anything code-derived leaves your machine is your own repository, on your explicit autofix command, in requests the open host builds and checks.
+The CLI host controls which files the engine reads and which data the CLI sends to SiteCMD.
 
 ## 1. Read the host
 
@@ -62,20 +62,18 @@ Compare its SHA-256 with the digest that `sitecmd engine info` prints.
 
 Every request comes from open code:
 
-- Connect's API handles sign-in, hosted scans, connected submissions,
-  `deploy`, `gate`, and autofix jobs.
+- The SiteCMD API handles sign-in, hosted scans, connected submissions,
+  `deploy`, and `gate`.
 - The host fetches the localhost page for a local site scan.
 - The host contacts local databases only with `--inspect-local-databases`.
-- The Action's publish workflow runs `sitecmd autofix publish-job` when you
-  request autofix publication. The job sends pull requests and issues to your
-  own GitHub repository.
-- `sitecmd connect` uses `api.github.com` to fetch the repository's public key
-  and write the sealed `SITECMD_CONNECTION` value. It uses the installation token
-  for those calls and then revokes it with `DELETE /installation/token`.
-- Attested CI submissions and autofix jobs such as `prepare-job` request an OIDC
-  token from `actions.githubusercontent.com` or
-  `*.actions.githubusercontent.com`. The request carries GitHub Actions'
-  request token and audience.
+- Before offering to add secrets, `sitecmd connect` runs `gh auth status`.
+  If it succeeds, the CLI reads the repository's Actions public key from
+  `api.github.com` through `gh api` using the person's GitHub credentials. If the person agrees, it
+  writes both repository secrets through `gh secret set`. Otherwise it shows
+  the values for the person to add.
+- Attested CI submissions and ordered deployments request a witness from
+  `actions.githubusercontent.com` or `*.actions.githubusercontent.com`.
+  The request carries GitHub Actions' request token and audience.
 
 The connection setup and OIDC requests carry no source code.
 
@@ -96,8 +94,3 @@ Code Scan snapshots in memory. `sitecmd connected --submit --dry-run` prints
 the CI submission JSON without contacting SiteCMD. It includes the ordering
 members when the caller supplies them explicitly. Each CI occurrence contains
 a check ID, a location hash, a count, a severity, and a confidence.
-
-For an autofix publish job, the host builds the GitHub requests. It checks
-that patches apply to files in the listing, redacts and sanitizes the issue
-body, and checks the body against file content given to the module. It refuses
-to publish an issue body that contains file lines beyond the patch's own lines.

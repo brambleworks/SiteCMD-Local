@@ -9,7 +9,8 @@ pub mod autofix;
 pub mod check;
 pub mod connect;
 pub mod connect_repo;
-pub mod connect_seal;
+mod connect_secrets;
+mod connect_workflow;
 pub mod connected;
 pub mod connected_submit;
 pub mod credential_store;
@@ -96,13 +97,6 @@ impl ConnectStop {
         } else {
             Self::Failed(describe(error))
         }
-    }
-
-    /// A fix-job door's refusal, reported as `<door> refused: <code> (<detail>)`.
-    pub(crate) fn refused_as(error: &ConnectedServiceError, door: &str) -> Self {
-        Self::refused(error, |error| {
-            format!("{door} refused: {} ({})", error.code, error.message)
-        })
     }
 
     /// The stop at a door whose request carries the person's data, or that

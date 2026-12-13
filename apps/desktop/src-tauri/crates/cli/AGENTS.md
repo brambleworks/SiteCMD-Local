@@ -11,8 +11,7 @@ behavior lives in the runtime; see `../../src/cli/AGENTS.md`.
   `scan`, `fix`, `watch`, `check`, `connected`, `deploy`, and `gate`.
 - `src/audit_dispatch.rs`, `src/autofix_dispatch.rs`, `src/connect_dispatch.rs`,
   `src/login_dispatch.rs`, `src/rules_dispatch.rs`: dispatch for commands whose parsing lives in
-  the runtime or needs its own file. Autofix dispatch includes the separate prepare, build, and
-  publish stages used by GitHub Actions.
+  the runtime or needs its own file.
 - `src/help.rs`: the main and per-command help text.
 - `src/validators.rs`: shared value parsers for severity, seconds, and category keys.
 - `src/tests.rs`: unit tests of the parsers.

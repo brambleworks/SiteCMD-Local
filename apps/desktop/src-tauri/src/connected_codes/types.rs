@@ -1,7 +1,9 @@
 //! Wire types for the Connect CLI code flow.
 
 use serde::{Deserialize, Deserializer, Serialize};
-use sitecmd_protocol::sync::wire::{AuthorityId, DeviceCode, Digest, Identifier, RepositorySlug};
+use sitecmd_protocol::sync::wire::{
+    AuthorityId, DeviceCode, Digest, GitBranch, Identifier, RepositorySlug, WorkflowPath,
+};
 use sitecmd_protocol::sync::CodeSnapshot;
 use zeroize::Zeroizing;
 
@@ -47,8 +49,9 @@ pub struct BaselineRequest {
 }
 
 #[derive(Serialize)]
-pub struct ProvisionedRequest {
-    pub token_revoked: bool,
+pub struct CiTokenRequest {
+    pub default_branch: GitBranch,
+    pub workflow: WorkflowPath,
 }
 
 /// Device authorization is never a CLI JSON output type.
@@ -180,29 +183,25 @@ pub struct BaselineReceipt {
 /// GitHub secrets are never serializable CLI output.
 /// ```compile_fail
 /// // Bug: serializing a secrets response would expose its bearer.
-/// use sitecmd_runtime::connected_codes::SecretsToken;
-/// fn output(value: &SecretsToken) { let _ = serde_json::to_value(value); }
+/// use sitecmd_runtime::connected_codes::CiToken;
+/// fn output(value: &CiToken) { let _ = serde_json::to_value(value); }
 /// ```
 #[derive(Deserialize)]
-pub struct SecretsToken {
+pub struct CiToken {
     #[serde(with = "secret_serde")]
     pub token: Zeroizing<String>,
-    pub expires_at: String,
     pub repository: String,
 }
 
-impl std::fmt::Debug for SecretsToken {
+impl std::fmt::Debug for CiToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SecretsToken { [redacted] }")
+        f.write_str("CiToken { [redacted] }")
     }
 }
 
-/// Recorded secret writes and the workflow status reported by Connect.
+/// The receipt confirms the server recorded both writes.
 #[derive(Deserialize)]
-pub struct ProvisionedReceipt {
-    pub provisioned: bool,
-    pub workflow_state: String,
-}
+pub(super) struct ProvisionedReceipt {}
 
 fn display_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let raw = String::deserialize(deserializer)?;

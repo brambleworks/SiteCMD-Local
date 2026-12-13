@@ -42,12 +42,12 @@ export function parseOverrideEntries(source) {
   return entries;
 }
 
-function parseVersion(value) {
+export function parseVersion(value) {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(value).trim());
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
 }
 
-function compareVersions(a, b) {
+export function compareVersions(a, b) {
   for (let i = 0; i < 3; i += 1) {
     if (a[i] !== b[i]) return a[i] - b[i];
   }

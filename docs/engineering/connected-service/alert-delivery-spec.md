@@ -6,7 +6,7 @@ This specification owns connected-service delivery behavior. The
 [protocol and state spec](connected-protocol-spec.md) owns alertability,
 alert-stream storage, and pagination. The hosted scanner spec owns cause
 classification. This document owns wake-up policy, aggregation, notification content,
-destination verification, redemption, outbound webhooks, reports, CI gate
+destination verification, redemption, reports, CI gate
 delivery, privacy, and abuse handling. Pricing and allowances are outside
 this document.
 
@@ -37,16 +37,6 @@ Delivery is the spec that gets to reuse the most shipped code:
 - **The signed-token pattern** (base64url claims plus HMAC, signature
   verified before parse, expiry inside the claims) is in production in
   the telemetry worker's ingest auth.
-- **Outbound webhooks already exist in the desktop**
-  (`apps/desktop/src-tauri/src/webhooks.rs`): HMAC-SHA256 signatures as
-  `sha256=` plus lowercase hex over the raw body, the strict
-  ExternalCallback egress policy with connect-time resolved-IP
-  validation, and URL redaction in logs and errors. The hosted channel
-  keeps that egress policy and redaction but signs in the
-  [Standard Webhooks](https://www.standardwebhooks.com/) format
-  instead, because a body-only HMAC carries no timestamp and a
-  captured delivery would verify forever; receivers verify with any
-  Standard Webhooks library.
 - **The desktop deep-link scheme is live**: `sitecmd://` with
   registered `activate`, `import`, and `connected` hosts
   (`desktop_deep_links.rs`), so "Open in SiteCMD" is a route addition,
@@ -64,7 +54,7 @@ per-class counts, the deployment reference when attribution supports
 one, creation time, **per-target current-generation delivery
 outcomes**
 (`queued | sent | suppressed | not_sent | failed | bounced | indeterminate`,
-one per destination or webhook endpoint the alert addresses - a
+one per destination the alert addresses - a
 single scalar could represent neither two endpoints disagreeing
 nor an attempt superseded and reissued; `indeterminate` is the
 honest terminal for an unknowable provider outcome, and a
@@ -74,8 +64,8 @@ otherwise to its replacement generation's outcome), and the mode
 the site had when it was minted. The reduction has a **contract,
 not a habit**: each cell is
 `{target_kind, target_id, attempt_id, delivery_generation, outcome}`,
-and an outcome event - a provider response, a bounce, a webhook
-result - updates the cell **only when its
+and an outcome event, such as a provider response or bounce, updates the cell
+**only when its
 `(attempt_id, delivery_generation)` equals the cell's current pair
 or carries a newer `delivery_generation`**; a late response or
 bounce from an old attempt is logged and never overwrites the
@@ -145,8 +135,7 @@ it settled; the person may change all three numbers for each site,
 both messages are always-instant, and no second down is sent while the
 last uptime message said down.
 
-Non-observation events (protection degradation, suppression, webhook
-auto-disable) carry an event-based idempotency key on the alert
+Non-observation events (protection degradation or suppression) carry an event-based idempotency key on the alert
 record, since they have no `(site, observation)` pair to dedup on;
 redelivery of the same underlying condition updates the existing alert
 rather than minting siblings.
@@ -154,8 +143,7 @@ rather than minting siblings.
 ## The wake-up policy
 
 The state layer records event classes; this table decides who gets
-woken. Three channels read the same alert stream: **immediate** (email
-now, webhook now), **digest** (batched), and **in-app** (the desktop
+woken. Three channels read the same alert stream: **immediate** (email now), **digest** (batched), and **in-app** (the desktop
 timeline shows everything, always, immediately).
 
 Immediate, by default:
@@ -169,8 +157,7 @@ Immediate, by default:
   the core promise; `medium` and `low` regressions go to the digest.
 - **Certificate horizon** crossing its warning bands: clock-driven and
   genuinely time-critical.
-- **Protection degradation**: allowance exhaustion, a failing webhook endpoint or stale CI
-  key version, and the first `bot_challenge` on a route (the site is
+- **Protection degradation**: allowance exhaustion or a stale CI key version, and the first `bot_challenge` on a route (the site is
   blocking its own guardian; that is actionable today). The RFC's rule
   that protection never quits quietly makes these wake-ups, not
   footnotes.
@@ -208,10 +195,7 @@ hourly bundling point, the per-site flap settings (cycle count, window
 and settle time), digest cadence, and a per-site switch that turns
 uptime monitoring off, which stops the probes and with them the down,
 recovery and challenge alerts. Certificate and domain warnings come
-from the expiry watch and continue. These controls, the content mode,
-and the outbound webhook lifecycle are the protocol spec's
-notification-settings, destination, and alert-webhook resources -
-revision-guarded, evented, exported, erased - not delivery-side prose.
+from the expiry watch and continue. The protocol spec defines revision-guarded notification settings and destinations.
 
 ## The digest
 
@@ -278,14 +262,6 @@ no images, and no tracking of any kind**: no
 open pixels, no click redirectors, no per-recipient beacons. A privacy
 product does not surveil its own alarm bell.
 
-**The webhook channel ignores modes by design.** Webhooks are
-deliberately configured infrastructure, authenticated by signature, so
-their payload is the machine-readable superset: alert id and sequence,
-site id, event classes, causes, severities, canonical check ids, web
-routes (public by construction), and the deployment reference. Still
-never: code locations, evidence, source excerpts. The payload shape is
-versioned and documented with the OpenAPI artifacts.
-
 ## Destination verification
 
 An alert destination that was never confirmed is a spam cannon aimed
@@ -325,8 +301,7 @@ destination, ever**:
   (Resend delivers at least once and out of order, so a suppression
   event that arrives twice or late applies once, and a
   later-timestamped re-verification is not undone by a stale
-  redelivery), and webhook-secret rotation with a dual-validity
-  overlap mirroring the outbound contract. An unverifiable event is
+  redelivery). An unverifiable event is
   dropped and counted on the ops lane, never applied.
 - Per-destination and per-account daily send caps backstop every class
   **except the security lane and the always-instant causes** (a
@@ -336,8 +311,7 @@ destination, ever**:
 - **Every delivery class initiates through the protocol spec's
   attempt-and-claim machinery** - immediate alerts, digests, storm
   summaries, confirmation and re-verification mail, courtesy notes,
-  security notices, the fallback page's fresh-link resend, and
-  outbound webhooks with their retries. No route calls a provider
+  security notices, and the fallback page's fresh-link resend. No route calls a provider
   inline: browser and public routes enqueue a guarded attempt and
   return, and provider calls run only in the bounded queue-consumer
   worker, so erasure's `admission_fenced_at` fence and drain
@@ -353,14 +327,7 @@ The delivery classes are a **closed enum**, used identically by the
 model's email metering, and the erase-race fixtures - one name set,
 so eligibility, attempts, billing, and tests cannot drift apart:
 `immediate_alert`, `digest`, `storm_summary`, `confirmation`,
-`courtesy`, `security_notice`, `fresh_link_resend`, and `webhook`
-(the one non-mail member; it has no row below because destination
-eligibility is a mail concept - its gate is the endpoint's own
-enabled state).
-
-The matrix is the single authority on which message class may reach
-which destination, superseding any looser sentence elsewhere in this
-spec or the protocol:
+`courtesy`, `security_notice`, and `fresh_link_resend`.
 
 | Message class                             | Verification required               | Suppressed destination              | Policy bits                                        | Caps                                       |
 | ----------------------------------------- | ----------------------------------- | ----------------------------------- | -------------------------------------------------- | ------------------------------------------ |
@@ -597,31 +564,12 @@ a general read:
   **executes in a real browser** and asserts no script ran and the
   payload rendered as text - a string-comparison fixture cannot
   prove a rendering contract.
-- **Outbound webhook egress at server strength**: public HTTPS only,
-  default ports, the address-filtering rule set, resolved-address
-  validation at connect time (this channel controls its connections),
-  no redirects followed, response bodies read only to a bounded
-  length and never persisted. Signatures follow Standard Webhooks
-  (`webhook-id`, `webhook-timestamp`, and `webhook-signature`
-  headers) under a shown-once per-endpoint `whsec_` secret, so a
-  receiver's library refuses a stale timestamp; delivery is
-  **best-effort with bounded retries, documented as such** - retries with
-  persistent-failure auto-disable can produce zero, one, or
-  several receiver effects, which is neither "exactly once" nor a
-  true at-least-once guarantee, and the endpoint documentation says
-  so; every payload carries a **stable delivery id** (attempt id
-  and generation) for cooperative receiver deduplication, which
-  supports dedup and guarantees nothing; retries follow the
-  Resend-precedent
-  bounded backoff honoring `Retry-After`; an endpoint failing
-  persistently is auto-disabled **visibly** (site state, desktop,
-  digest note), never silently.
 - **Logging**: alert ids and hashed nonces only; destination
   addresses appear in operational storage because delivery needs
   them, but logs carry them masked, and the privacy projection's
   no-content rule applies to every log line about a delivery.
 - **Ops alerts are a separate lane**: admission exhaustion, delivery
-  backlog, suppression spikes, and webhook auto-disables page the
+  backlog, and suppression spikes page the
   operator through internal channels and never ride the tenant alert
   stream.
 
@@ -680,13 +628,12 @@ language carry the same staged clauses.
    bounce and complaint webhook endpoint, the digest scheduler (an
    hourly cron selecting due accounts, the repository's existing
    pattern), the nonce and view routes, the report renderer and
-   registry, and the outbound webhook dispatcher with its egress
-   module.
+   and registry.
 3. **Sending domain**: `alerts@sitecmd.com` provisioned in Resend
    with SPF, DKIM, and DMARC that pass SiteCMD's own DNS checks: the
    guardian's pager must survive its own scan.
 4. **Fixtures**: mode content, alias injection, nonce lifecycle,
-   webhook hostile endpoints, storm control and folding, and the
+   storm control and folding, and the
    digest's minimal-mode site rendering.
 
 ## Decisions taken in this spec
@@ -708,23 +655,20 @@ language carry the same staged clauses.
 4. **Minimal mode bounds the email, not the redeemed view**: the
    nonce proves receipt at the verified destination, and what
    traveled unauthenticated is what the mode was protecting.
-5. **Webhooks are mode-exempt machine delivery** with the desktop's
-   exact signature format, so one receiver serves both, and they
-   carry routes but never evidence or code locations.
-6. **Destinations are double-opt-in, always**, with visible
+5. **Destinations are double-opt-in, always**, with visible
    suppression and courtesy notice on change, because an alert system
    that sends to unconfirmed addresses is a spam engine with a
    security product's letterhead.
-7. **No tracking in alert email, ever**: no pixels, no click
+6. **No tracking in alert email, ever**: no pixels, no click
    redirectors. The product's privacy posture applies to its own
    mail first.
-8. **The gate is a verdict endpoint, not a read grant**: the CI
+7. **The gate is a verdict endpoint, not a read grant**: the CI
    token's "reads nothing" survives as "learns nothing but the
    delta", candidate submissions are evaluated and discarded, and
    gate policy lives in the repository.
-9. **Reports are shareable and therefore untracked**, revocable
+8. **Reports are shareable and therefore untracked**, revocable
    ahead of TTL, and content-bounded at generation with routes as
    the owner's explicit choice.
-10. **Plain text everywhere**, extending the repository's only
-    existing email idiom; deliverability is dogfooded through
-    SiteCMD's own DNS checks.
+9. **Plain text everywhere**, extending the repository's only
+   existing email idiom; deliverability is dogfooded through
+   SiteCMD's own DNS checks.

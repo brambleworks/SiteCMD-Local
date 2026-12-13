@@ -4,17 +4,17 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
-use super::{connect_with, ConnectArgs};
-use crate::cli::autofix::github_api::GitHubApi;
+use super::{connect_with, ConnectArgs, GitHubCli};
 use crate::connected_service::ConnectedServiceClient;
 
 pub(super) const REPOSITORY: &str = "example-org/example-site";
+pub(super) const WORKFLOW: &str = ".github/workflows/sitecmd.yml";
+pub(super) const CI_TOKEN: &str = "sitecmd_ci_FIXTURE";
 pub(super) const SITE_URL: &str = "https://site-repo.example.com/entry";
 
 pub(super) fn fixture(name: &str) -> Value {
@@ -52,7 +52,6 @@ pub(super) struct Request {
     pub route: String,
     pub body: Zeroizing<String>,
     pub connection_bearer: bool,
-    pub github_bearer: bool,
 }
 
 pub(super) struct Harness {
@@ -60,9 +59,7 @@ pub(super) struct Harness {
     pub head: String,
     pub requests: Arc<Mutex<Vec<Request>>>,
     pub waits: Arc<Mutex<Vec<std::time::Duration>>>,
-    pub key: crypto_box::SecretKey,
     pub client: ConnectedServiceClient,
-    pub github: GitHubApi,
     task: tokio::task::JoinHandle<()>,
     _checkout: tempfile::TempDir,
 }
@@ -79,13 +76,15 @@ impl Harness {
     }
 
     async fn new_observing_requests(
-        mut replies: Vec<Reply>,
+        replies: Vec<Reply>,
         observe: impl Fn(&str) + Send + 'static,
     ) -> Self {
         let checkout = tempfile::tempdir().unwrap();
         let path = checkout.path();
         std::fs::write(path.join("package.json"), "{\"name\":\"connect-test\"}\n").unwrap();
         std::fs::write(path.join("app.js"), "export const run = x => eval(x);\n").unwrap();
+        std::fs::create_dir_all(path.join(".github/workflows")).unwrap();
+        std::fs::write(path.join(WORKFLOW), "name: SiteCMD\n").unwrap();
         for args in [
             vec!["init", "-q", "-b", "main"],
             vec!["config", "user.name", "Test User"],
@@ -100,27 +99,14 @@ impl Harness {
             vec!["add", "."],
             vec!["commit", "-qm", "Fixture checkout"],
         ] {
-            let output = crate::core::git::run_git_command(
-                path,
-                &args,
-                crate::constants::AUTOFIX_GIT_TIMEOUT,
-                None,
-            )
-            .unwrap();
+            let output =
+                crate::core::git::run_git_command(path, &args, crate::constants::GIT_TIMEOUT)
+                    .unwrap();
             assert!(output.ok());
         }
         let head = crate::core::git::checkout_head_and_clean(&path.to_string_lossy())
             .unwrap()
             .0;
-        let key = crypto_box::SecretKey::from_bytes([42; 32]);
-        for reply in &mut replies {
-            if reply.body.as_str() == "PUBLIC_KEY" {
-                reply.body = Zeroizing::new(
-                    json!({"key_id":"key-id", "key":STANDARD.encode(key.public_key().as_bytes())})
-                        .to_string(),
-                );
-            }
-        }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -172,9 +158,6 @@ impl Harness {
                     connection_bearer: headers.lines().any(|line| {
                         line.eq_ignore_ascii_case("authorization: Bearer sitecmd_cnx_FIXTURE")
                     }),
-                    github_bearer: headers
-                        .lines()
-                        .any(|line| line.eq_ignore_ascii_case("authorization: Bearer ghs_FIXTURE")),
                 });
                 let reply = replies
                     .pop_front()
@@ -194,6 +177,8 @@ impl Harness {
             args: ConnectArgs {
                 url: "https://Example.com/path".into(),
                 repository: None,
+                branch: Some("main".into()),
+                workflow: Some(WORKFLOW.into()),
                 rotate: false,
                 connect_origin: Some(origin.clone()),
                 path: Some(PathBuf::from(path)),
@@ -201,21 +186,41 @@ impl Harness {
             head,
             requests,
             waits: Arc::new(Mutex::new(Vec::new())),
-            key,
             client: ConnectedServiceClient::for_endpoint(&origin, None, true).unwrap(),
-            github: GitHubApi::for_test(&origin).unwrap(),
             task,
             _checkout: checkout,
         }
     }
 
     pub async fn run(&self) -> (Result<String, String>, String) {
+        self.run_with(std::io::Cursor::new(b"\n"), self.missing_gh().as_os_str())
+            .await
+    }
+
+    pub fn missing_gh(&self) -> PathBuf {
+        self._checkout.path().join("missing-gh")
+    }
+
+    pub async fn run_with(
+        &self,
+        input: impl std::io::BufRead,
+        gh: &std::ffi::OsStr,
+    ) -> (Result<String, String>, String) {
+        self.run_with_cli(input, GitHubCli::new(Some(gh))).await
+    }
+
+    pub async fn run_with_cli(
+        &self,
+        mut input: impl std::io::BufRead,
+        gh: GitHubCli<'_>,
+    ) -> (Result<String, String>, String) {
         let mut stderr = Vec::new();
         let waits = self.waits.clone();
         let result = connect_with(
             &self.args,
             &self.client,
-            &self.github,
+            gh,
+            &mut input,
             &mut stderr,
             move |delay| {
                 waits.lock().unwrap().push(delay);
@@ -233,20 +238,6 @@ impl Harness {
             .iter()
             .map(|request| request.route.clone())
             .collect()
-    }
-
-    pub fn opened_secret(&self, name: &str) -> Zeroizing<Vec<u8>> {
-        let requests = self.requests.lock().unwrap();
-        let request = requests
-            .iter()
-            .find(|request| request.route.ends_with(name))
-            .unwrap();
-        let body: Value = serde_json::from_str(&request.body).unwrap();
-        assert_eq!(body["key_id"], "key-id");
-        let sealed = STANDARD
-            .decode(body["encrypted_value"].as_str().unwrap())
-            .unwrap();
-        Zeroizing::new(self.key.unseal(&sealed).unwrap())
     }
 }
 
@@ -276,18 +267,7 @@ pub(super) fn success(version: i64) -> Vec<Reply> {
         Reply::fixture("issued"),
         Reply::json(200, approved["body"].clone()),
         Reply::fixture(baseline),
-        Reply::fixture("secrets-token"),
-        Reply {
-            status: 200,
-            body: Zeroizing::new("PUBLIC_KEY".into()),
-            retry_after: None,
-        },
-        Reply::json(201, json!({})),
-        Reply {
-            status: 204,
-            body: Zeroizing::new(String::new()),
-            retry_after: None,
-        },
-        Reply::fixture("secrets-provisioned"),
+        Reply::json(200, json!({"token":CI_TOKEN,"repository": REPOSITORY})),
+        Reply::json(200, json!({})),
     ]
 }

@@ -58,52 +58,16 @@
       "sha256": "70f9a92f013a21af50362770fe1e83b3675b229e824409058d03ab1aee5a3cff"
     },
     {
-      "file": "secrets-installation-suspended.json",
-      "sha256": "fd01bc8d60a9b5bed45ec03152ad9361cb2a4e47d417df8643723f5eaa5085b2"
-    },
-    {
-      "file": "secrets-not-repository-admin.json",
-      "sha256": "0475c178a09ef3466d92dc941a990f0290daf9cc18c1818f5bb7025c8eb60c6f"
-    },
-    {
-      "file": "secrets-provisioned-installed.json",
-      "sha256": "7a7e7305257f5205590fbe36569425a5fcb04930dbd124153a0c4e7ebb69f367"
-    },
-    {
-      "file": "secrets-provisioned-setup-pr-closed.json",
-      "sha256": "d57a1d8b56498adda0da7fee3514d53e8e11906b5998888059ea652b8b88a910"
-    },
-    {
-      "file": "secrets-provisioned.json",
-      "sha256": "c4ac46e4fe6e1b117487cb22b1d228089b3cd5c692440200f28725ea78ccef8e"
-    },
-    {
-      "file": "secrets-setup-ci-token.json",
-      "sha256": "471c7af77bcbf21bad53bf752271e153303bbbee4948b7cd86978c273970bfc3"
-    },
-    {
-      "file": "secrets-setup-setup-pull-request.json",
-      "sha256": "5ffd1bf985d6668238d1895181ad94d2729b04cfc0a8cc51d7a89432fe4be3ed"
-    },
-    {
-      "file": "secrets-setup-unlinking.json",
-      "sha256": "16832a410d676a47553ed59030721cbe98aef13a021f13ac16459c2adac4c954"
-    },
-    {
-      "file": "secrets-token.json",
-      "sha256": "7005b4613e58767289d726b46f7c77c494396165dcdbe4a3084d69dd0316ec0f"
-    },
-    {
-      "file": "secrets-unavailable.json",
-      "sha256": "11cb312e3c947080e929b78d87bb7dd93bd82ac79976d6ff6751a9bd278205e8"
-    },
-    {
       "file": "slow-down.json",
       "sha256": "f754fe134b8d9214e49620ab922b69c568612fe3b78607f1c4296fdea02394a6"
     },
     {
       "file": "token-limit.json",
       "sha256": "271473dbd2f13ac16fbfae855e8101cf5f98e257e92fcebc766a206ba27914c3"
+    },
+    {
+      "file": "unavailable.json",
+      "sha256": "11cb312e3c947080e929b78d87bb7dd93bd82ac79976d6ff6751a9bd278205e8"
     }
   ]
 }

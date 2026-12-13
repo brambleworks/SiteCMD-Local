@@ -20,26 +20,20 @@ use crate::http_client::{
     credentialed_transport_for_url, CredentialedTransport, CredentialedTransportError,
 };
 
-pub(crate) mod autofix_jobs;
 pub(crate) mod deployment_ordering;
 mod problem;
 #[cfg(test)]
 mod proxy_tests;
 mod request_body;
 mod request_url;
-pub(crate) use request_body::{
-    encode as encode_request_body, EmptyRequest, EncodedBody, WireRequest, NO_BODY,
-};
+pub(crate) use request_body::{encode as encode_request_body, EncodedBody, WireRequest, NO_BODY};
 use request_url::RequestUrl;
 #[cfg(test)]
 pub(crate) mod test_double;
 
+pub(crate) use problem::local_error;
 use problem::parse_response;
-pub(crate) use problem::{local_error, retry_after};
 
-pub use autofix_jobs::{
-    ClaimedFinding, ClaimedJob, FindingOutcomeReport, PullRequestReport, ResultReport,
-};
 pub use deployment_ordering::CiDeploymentHead;
 
 const CONNECTED_ENDPOINT: Option<&str> = option_env!("SITECMD_CONNECTED_ENDPOINT");
@@ -405,26 +399,6 @@ impl ConnectedServiceClient {
         })
         .await?
         .parse_at(|| date)
-    }
-
-    pub(crate) async fn request_with_github_oidc<T: DeserializeOwned>(
-        &self,
-        method: Method,
-        url: RequestUrl,
-        idempotency_key: Option<&Digest>,
-        body: Option<&impl WireRequest>,
-        github_oidc_token: Option<&str>,
-    ) -> Result<T, ConnectedServiceError> {
-        self.send(
-            method,
-            url,
-            idempotency_key,
-            body,
-            github_oidc_token,
-            |_| {},
-        )
-        .await?
-        .parse()
     }
 
     /// One exchange for the routes that answer `204` and give a parser

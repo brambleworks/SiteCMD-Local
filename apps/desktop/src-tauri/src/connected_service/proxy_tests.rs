@@ -109,25 +109,6 @@ async fn oidc_token_request_reaches_a_private_proxy_without_local_dns() {
 }
 
 #[tokio::test]
-async fn github_api_request_reaches_a_private_proxy_without_local_dns() {
-    if std::env::var_os(PROXY_CHILD).is_none() {
-        assert_connect_reaches_proxy(
-            "github_api_request_reaches_a_private_proxy_without_local_dns",
-            "HTTPS_PROXY",
-            "api.github.com",
-        )
-        .await;
-        return;
-    }
-    refuse_local_dns();
-    let error = request_github_api().await;
-    assert!(
-        error.starts_with("Failed to fetch api.github.com"),
-        "{error}"
-    );
-}
-
-#[tokio::test]
 async fn invalid_proxy_errors_name_the_variable_without_disclosing_credentials() {
     const MALFORMED: &str = "http://test:proxy-password@[::1";
     const SOCKS: &str = "socks5://test:proxy-password@localhost:1080";
@@ -162,7 +143,8 @@ async fn invalid_proxy_errors_name_the_variable_without_disclosing_credentials()
         .unwrap_err();
     assert!(login_error.message.contains(&variable));
     assert!(!login_error.message.contains("proxy-password"));
-    for error in [request_oidc().await, request_github_api().await] {
+    {
+        let error = request_oidc().await;
         assert!(error.contains(&variable), "{error}");
         assert!(!error.contains("proxy-password"));
     }
@@ -241,14 +223,6 @@ async fn request_oidc() -> String {
     .send()
     .await
     .unwrap_err()
-}
-
-async fn request_github_api() -> String {
-    crate::cli::autofix::github_api::GitHubApi::new()
-        .repository_public_key(BEARER, "example-org/example-site")
-        .await
-        .unwrap_err()
-        .message
 }
 
 async fn assert_connect_reaches_proxy(test: &str, proxy_var: &str, host: &str) {

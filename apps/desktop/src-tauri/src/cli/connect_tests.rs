@@ -1,13 +1,41 @@
-//! Connection setup contract exercised only against local HTTP doubles.
-
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
-use zeroize::Zeroizing;
 
-use super::test_support::{success, Harness, Reply, REPOSITORY};
+use super::test_support::{fixture, success, Harness, Reply, REPOSITORY};
 use super::*;
+
+fn dropped() -> Reply {
+    Reply {
+        status: 0,
+        body: Zeroizing::new(String::new()),
+        retry_after: None,
+    }
+}
+
+#[tokio::test]
+async fn connect_accepts_a_ci_token_and_empty_provisioning_receipt() {
+    let mut replies = success(1);
+    replies.truncate(3);
+    replies.push(Reply::json(
+        200,
+        serde_json::json!({"token":"sitecmd_ci_FIXTURE","repository":REPOSITORY}),
+    ));
+    replies.push(Reply::json(200, serde_json::json!({})));
+    let harness = Harness::new(replies).await;
+    let (result, _) = harness.run().await;
+    assert!(
+        result.is_ok(),
+        "connect refused the CI token and receipt: {:?}",
+        result.err()
+    );
+    assert_eq!(
+        &harness.routes()[3..],
+        [
+            "POST /v1/connect/ci-token",
+            "POST /v1/connect/secrets-provisioned"
+        ]
+    );
+}
 use crate::cli::connect_repo::github_repository;
-use crate::cli::connect_seal::seal_for_github;
 
 #[test]
 fn connect_coverage_escapes_control_characters_in_paths_and_rule_samples() {
@@ -16,6 +44,7 @@ fn connect_coverage_escapes_control_characters_in_paths_and_rule_samples() {
     use sitecmd_protocol::engine_abi::Refusal;
 
     let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("package.json"), "{}\n").unwrap();
     let mut audit = audit_checkout(root.path()).unwrap();
     let mut report = audit_project(root.path(), AuditOptions::default()).unwrap();
     let path = "rules/\u{202e}file\nname.rules";
@@ -93,100 +122,6 @@ fn connect_origin_normalization_has_one_project_key() {
     }
 }
 
-#[test]
-fn connect_seal_opens_as_a_github_sealed_box() {
-    // Bug: generic authenticated encryption is incompatible with GitHub's sealed box API.
-    let key = crypto_box::SecretKey::from_bytes([41; 32]);
-    let value = Zeroizing::new(String::from("in-memory test value"));
-    let sealed = seal_for_github(
-        &STANDARD.encode(key.public_key().as_bytes()),
-        value.as_bytes(),
-    )
-    .unwrap();
-    let opened = Zeroizing::new(key.unseal(&STANDARD.decode(sealed).unwrap()).unwrap());
-    assert!(opened.as_slice() == value.as_bytes());
-    assert!(seal_for_github("invalid", value.as_bytes()).is_err());
-    assert!(seal_for_github(&STANDARD.encode([0; 31]), value.as_bytes()).is_err());
-}
-
-#[tokio::test]
-async fn connect_writes_one_repository_secret() {
-    // Bug: setup can write secrets before a baseline or write an export for a different key.
-    let harness = Harness::new(success(1)).await;
-    let (result, stderr) = harness.run().await;
-    let output = result.unwrap();
-    let routes = harness.routes();
-    let writes: Vec<_> = routes
-        .iter()
-        .filter(|route| route.starts_with("PUT "))
-        .collect();
-    assert_eq!(
-        writes,
-        ["PUT /repos/example-org/example-site/actions/secrets/SITECMD_CONNECTION"]
-    );
-
-    assert_eq!(
-        harness.routes(),
-        [
-            "POST /v1/cli/codes",
-            "POST /v1/cli/token",
-            "POST /v1/connect/baseline",
-            "POST /v1/connect/secrets-token",
-            "GET /repos/example-org/example-site/actions/secrets/public-key",
-            "PUT /repos/example-org/example-site/actions/secrets/SITECMD_CONNECTION",
-            "DELETE /installation/token",
-            "POST /v1/connect/secrets-provisioned",
-        ]
-    );
-    assert!(stderr.starts_with("Auditing this checkout.\n"));
-    assert!(stderr.contains("To approve this connection between example-org/example-site and example.com, open https://app.sitecmd.com/device and enter this code:\nBCDF-GHJK\nThe code works for 15 minutes. Waiting for you to approve it."));
-    assert!(stderr.contains("Sent this checkout's findings as example.com's first code baseline."));
-    assert!(!stderr.contains("left out"));
-    assert_eq!(output, "Wrote SITECMD_CONNECTION to example-org/example-site's Actions secrets.\nexample-org/example-site is connected. SiteCMD's workflow runs once you merge its setup pull request.");
-    let export = harness.opened_secret("SITECMD_CONNECTION");
-    let connection =
-        crate::connected_export::decode_site_connection(std::str::from_utf8(&export).unwrap())
-            .unwrap();
-    assert_eq!(connection.site_id, "site-repo");
-    assert_eq!(connection.fingerprint_key_version, 1);
-    let requests = harness.requests.lock().unwrap();
-    let code: Value = serde_json::from_str(&requests[0].body).unwrap();
-    let baseline: Value = serde_json::from_str(&requests[2].body).unwrap();
-    assert_eq!(code["url"], "https://example.com");
-    assert_eq!(code["repository"], REPOSITORY);
-    assert_eq!(code["rotate"], false);
-    assert_eq!(baseline["schema_version"], 1);
-    assert_eq!(baseline["site_id"], "site-repo");
-    assert_eq!(
-        baseline["snapshot"]["versions"]["fingerprint_key_version"],
-        1
-    );
-    assert_eq!(baseline["snapshot"]["key_commitment"], code["commitment"]);
-    assert!(
-        code["commitment"]
-            == sitecmd_protocol::sync::ProjectFingerprintKey::from_bytes(
-                connection.fingerprint_key
-            )
-            .commitment()
-    );
-    assert!(requests[2..4].iter().all(|r| r.connection_bearer));
-    assert!(requests[4..7].iter().all(|r| r.github_bearer));
-    assert!(requests[7].connection_bearer);
-    assert_eq!(
-        serde_json::from_str::<Value>(&requests[7].body).unwrap(),
-        json!({"token_revoked":true})
-    );
-    let basis = baseline["snapshot"]["code_basis"].to_string();
-    assert!(basis.contains(&harness.head));
-    for forbidden in [
-        std::str::from_utf8(&export).unwrap(),
-        "ghs_FIXTURE",
-        "sitecmd_cnx_FIXTURE",
-    ] {
-        assert!(!output.contains(forbidden) && !stderr.contains(forbidden));
-    }
-}
-
 #[tokio::test]
 async fn connect_reports_withheld_routes_and_continues_setup() {
     let mut replies = success(1);
@@ -222,7 +157,7 @@ async fn connect_reports_one_withheld_route_in_the_singular() {
 #[tokio::test]
 async fn connect_refused_baseline_never_requests_or_writes_secrets() {
     // Bug: a refused baseline can leave secrets for a key Connect never completed.
-    for refusal in ["key-commitment-mismatch", "secrets-setup-unlinking"] {
+    for refusal in ["key-commitment-mismatch", "lookup-rate-limited"] {
         let mut replies = success(1);
         replies[2] = Reply::fixture(refusal);
         let harness = Harness::new(replies).await;
@@ -237,236 +172,6 @@ async fn connect_refused_baseline_never_requests_or_writes_secrets() {
             assert!(error.contains(refusal["body"]["detail"].as_str().unwrap()));
         }
         assert_eq!(harness.routes().len(), 3);
-    }
-}
-
-#[tokio::test]
-async fn connect_admin_refusal_can_be_retried_without_rotate() {
-    // Bug: a baseline accepted before an admin refusal can strand the site permanently.
-    let mut replies = success(1);
-    replies[3] = Reply::fixture("secrets-not-repository-admin");
-    let harness = Harness::new(replies).await;
-    let (result, stderr) = harness.run().await;
-    assert!(stderr.contains("first code baseline"));
-    assert_eq!(result.unwrap_err(), "Your GitHub account is not an admin of example-org/example-site now, so SiteCMD gave no token for its secrets. An admin of it can run the same command again.");
-    assert_eq!(harness.routes().len(), 4);
-    let retry = Harness::new(success(2)).await;
-    let (result, stderr) = retry.run().await;
-    let output = result.unwrap();
-    assert!(output.contains("Wrote SITECMD_CONNECTION"));
-    assert!(output.ends_with(
-        "Replaced example.com's connection keys. The old SITECMD_CONNECTION value no longer works."
-    ));
-    assert!(stderr.contains("Sent this checkout's findings under the new key."));
-    let export = retry.opened_secret("SITECMD_CONNECTION");
-    let connection =
-        crate::connected_export::decode_site_connection(std::str::from_utf8(&export).unwrap())
-            .unwrap();
-    assert_eq!(connection.fingerprint_key_version, 2);
-    let requests = retry.requests.lock().unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&requests[0].body).unwrap()["rotate"],
-        false
-    );
-    assert_eq!(
-        serde_json::from_str::<Value>(&requests[2].body).unwrap()["snapshot"]["versions"]
-            ["fingerprint_key_version"],
-        2
-    );
-}
-
-#[tokio::test]
-async fn transient_secret_provisioning_failures_retry_each_step() {
-    let mut replies = success(1);
-    for before in [5, 4, 3] {
-        replies.insert(before, Reply::json(503, json!({})));
-    }
-    let harness = Harness::new(replies).await;
-    let (result, _) = harness.run().await;
-    result.unwrap();
-    let routes = harness.routes();
-    for (start, end) in [
-        ("POST ", "/secrets-token"),
-        ("GET ", "/public-key"),
-        ("PUT ", "/SITECMD_CONNECTION"),
-    ] {
-        assert_eq!(
-            routes
-                .iter()
-                .filter(|route| route.starts_with(start) && route.ends_with(end))
-                .count(),
-            2
-        );
-    }
-    assert_eq!(
-        *harness.waits.lock().unwrap(),
-        [crate::constants::CONNECTED_RETRY_BASE_DELAY; 3]
-    );
-}
-
-#[tokio::test]
-async fn an_unflagged_approved_rotation_keeps_the_github_permissions_cause() {
-    let mut replies = success(2);
-    replies[5] = Reply::json(403, json!({}));
-    replies[6] = Reply::json(204, json!(null));
-    let harness = Harness::new(replies).await;
-    let (result, _) = harness.run().await;
-    let error = result.unwrap_err();
-    assert_eq!(
-        error,
-        "SiteCMD couldn't save the new key to GitHub. \
-         GitHub still has the old value and the old key is still active, so CI keeps working. \
-         Run sitecmd connect <url> --rotate again after this attempt expires, which can take up to an hour. \
-         GitHub refused to write the connection secret. Check that the SiteCMD app may manage this repository's secrets, then run the same command again."
-    );
-    assert_eq!(super::failure_exit_code(&error), 2);
-    assert_eq!(
-        harness.routes().last().unwrap(),
-        "DELETE /installation/token"
-    );
-}
-
-#[tokio::test]
-async fn an_unflagged_approved_rotation_reports_an_unconfirmed_key() {
-    let mut replies = success(2);
-    replies[7] = Reply::json(401, json!({"code":"unauthorized"}));
-    let harness = Harness::new(replies).await;
-    let error = harness.run().await.0.unwrap_err();
-    assert_eq!(
-        error,
-        "Saved SITECMD_CONNECTION to example-org/example-site's Actions secrets. \
-         SiteCMD couldn't confirm the new key. \
-         If the report didn't go through, SiteCMD still uses the old key and GitHub has the new value. \
-         In that case, CI submissions will fail until you run sitecmd connect <url> --rotate again. \
-         Wait for this attempt to expire before retrying. It expires within an hour."
-    );
-    assert_eq!(super::failure_exit_code(&error), 2);
-    assert_eq!(
-        harness.routes()[5],
-        "PUT /repos/example-org/example-site/actions/secrets/SITECMD_CONNECTION"
-    );
-    assert_eq!(harness.routes()[7], "POST /v1/connect/secrets-provisioned");
-}
-
-#[tokio::test]
-async fn a_flagged_but_unrotated_approval_reports_a_first_connection_failure() {
-    let mut replies = success(1);
-    replies[7] = Reply::json(401, json!({"code":"unauthorized"}));
-    let mut harness = Harness::new(replies).await;
-    harness.args.rotate = true;
-
-    let error = harness.run().await.0.unwrap_err();
-    assert_eq!(
-        error,
-        "SiteCMD couldn't finish connecting example-org/example-site. Run the same command again."
-    );
-    assert_eq!(harness.routes()[7], "POST /v1/connect/secrets-provisioned");
-}
-
-#[tokio::test]
-async fn rotation_reports_suspension_or_github_disconnection_at_each_secret_door() {
-    for (status, code, recovery) in [
-        (409, "installation_suspended", "The SiteCMD app's access to example-org/example-site is suspended on GitHub. Unsuspend it there, then run the same command again."),
-        (403, "github_not_connected", "Connect GitHub with your own account first."),
-    ] {
-        for step in [3, 7] {
-            let mut replies = success(2);
-            replies[step] = Reply::json(status, json!({"code": code, "detail": recovery}));
-            let mut harness = Harness::new(replies).await;
-            harness.args.rotate = true;
-            let error = harness.run().await.0.unwrap_err();
-            let expected = if step == 7 {
-                format!("Saved SITECMD_CONNECTION to example-org/example-site's Actions secrets. {recovery}")
-            } else {
-                recovery.into()
-            };
-            assert_eq!(error, expected);
-            assert_eq!(super::failure_exit_code(&error), 2);
-            assert_eq!(harness.routes().len(), step + 1);
-        }
-    }
-}
-
-#[tokio::test]
-async fn connect_secret_refusals_revoke_and_never_report_provisioned() {
-    // Bug: a failed public-key read or a secret PUT can report success or leak the installation token.
-    for step in [4, 5] {
-        let mut replies = success(1);
-        replies[step] = Reply::json(
-            403,
-            json!({"message":"ghs_FIXTURE must never be displayed"}),
-        );
-        replies[step + 1] = Reply {
-            status: 204,
-            body: Zeroizing::new(String::new()),
-            retry_after: None,
-        };
-        let harness = Harness::new(replies).await;
-        let (result, stderr) = harness.run().await;
-        let error = result.unwrap_err();
-        assert_eq!(error, "GitHub refused to write the connection secret. Check that the SiteCMD app may manage this repository's secrets, then run the same command again.");
-        assert_eq!(super::failure_exit_code(&error), 2);
-        assert!(!stderr.contains("ghs_FIXTURE"));
-        let routes = harness.routes();
-        assert_eq!(routes.last().unwrap(), "DELETE /installation/token");
-        assert!(!routes.iter().any(|r| r.ends_with("secrets-provisioned")));
-    }
-}
-
-#[tokio::test]
-async fn connect_records_both_receipts_and_reports_the_actual_revoke_result() {
-    for report in [true, false] {
-        let mut replies = success(1);
-        replies[6] = Reply::json(503, json!({}));
-        replies[7] = Reply::json(
-            200,
-            json!({"provisioned":report,"workflow_state":"setup_pr_open"}),
-        );
-        let harness = Harness::new(replies).await;
-        let (result, _) = harness.run().await;
-        let output = result.unwrap();
-        assert!(output.starts_with("Wrote SITECMD_CONNECTION"));
-        let requests = harness.requests.lock().unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&requests[7].body).unwrap(),
-            json!({"token_revoked":false})
-        );
-    }
-}
-
-#[tokio::test]
-async fn connect_rotate_names_the_replaced_connection_secret() {
-    let mut harness = Harness::new(success(2)).await;
-    harness.args.rotate = true;
-    let (result, stderr) = harness.run().await;
-    assert!(stderr.contains("To approve this connection between example-org/example-site and example.com, open https://app.sitecmd.com/device and enter this code:"));
-    assert!(result.unwrap().ends_with(
-        "Replaced example.com's connection keys. The old SITECMD_CONNECTION value no longer works."
-    ));
-    let requests = harness.requests.lock().unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&requests[0].body).unwrap()["rotate"],
-        true
-    );
-}
-
-#[tokio::test]
-async fn connect_maps_secrets_refusals_without_issuing_github_requests() {
-    // Bug: suspended or unavailable installations can fall through to secret writes or expose raw errors.
-    for (fixture, expected) in [
-        ("secrets-installation-suspended", "The SiteCMD app's access to example-org/example-site is suspended on GitHub. Unsuspend it there, then run the same command again."),
-        ("secrets-unavailable", "SiteCMD could not reach GitHub. Run the same command again later."),
-    ] {
-        let mut replies = success(1);
-        replies[3] = Reply::fixture(fixture);
-        let unavailable = fixture == "secrets-unavailable";
-        if unavailable {
-            replies.truncate(4);
-            replies.extend((1..crate::constants::CONNECTED_RETRY_MAX_ATTEMPTS).map(|_| Reply::fixture(fixture)));
-        }
-        let harness = Harness::new(replies).await;
-        assert_eq!(harness.run().await.0.unwrap_err(), expected);
-        assert_eq!(harness.routes().len(), if unavailable { 7 } else { 4 });
     }
 }
 
@@ -521,32 +226,6 @@ async fn connect_approval_fields_cannot_inject_terminal_output_or_invalid_keys()
         let error = result.unwrap_err();
         assert!(!error.contains('\u{1b}') && !stderr.contains('\u{1b}'));
         assert_eq!(harness.routes().len(), 2);
-    }
-}
-
-#[tokio::test]
-async fn connect_token_repository_mismatch_and_bad_public_key_still_revoke() {
-    // Bug: a mismatched repository or malformed sealing key can leak an already issued token.
-    for step in [3, 4] {
-        let mut replies = success(1);
-        if step == 3 {
-            let mut token: Value = serde_json::from_str(&replies[3].body).unwrap();
-            token["repository"] = json!("other/repository");
-            replies[3] = Reply::json(200, token);
-        } else {
-            replies[4] = Reply::json(200, json!({"key_id":"key-id", "key":"invalid"}));
-        }
-        replies[step + 1] = Reply {
-            status: 204,
-            body: Zeroizing::new(String::new()),
-            retry_after: None,
-        };
-        let harness = Harness::new(replies).await;
-        assert!(harness.run().await.0.is_err());
-        assert_eq!(
-            harness.routes().last().unwrap(),
-            "DELETE /installation/token"
-        );
     }
 }
 
@@ -688,13 +367,124 @@ mod standin_coverage {
     }
 }
 
+#[test]
+fn connect_normalizes_default_ports_from_the_parsed_host() {
+    // Bug: raw authority splitting can reject the HTTPS default port that the shared parser canonicalizes away.
+    for (address, expected) in [
+        ("https://Example.com:443/path", "https://example.com"),
+        ("https://[::1]:443/", "https://[::1]"),
+        ("https:example.com:443/#://", "https://example.com"),
+        (
+            "https:/example.com:443/?next=https://a",
+            "https://example.com",
+        ),
+    ] {
+        assert_eq!(normalized_origin(address).unwrap(), expected);
+    }
+}
+
 #[tokio::test]
-async fn rotation_admin_refusal_keeps_the_missing_admin_cause() {
-    let mut replies = success(2);
-    replies[3] = Reply::fixture("secrets-not-repository-admin");
-    let mut harness = Harness::new(replies).await;
-    harness.args.rotate = true;
-    let error = harness.run().await.0.unwrap_err();
-    assert!(error.starts_with(ROTATION_FAILED), "{error}");
-    assert!(error.ends_with("Your GitHub account is not an admin of example-org/example-site now, so SiteCMD gave no token for its secrets. An admin of it can run the same command again."), "{error}");
+async fn connect_rejects_nondefault_ports_in_approved_site_urls() {
+    // Bug: a later :// can make raw authority splitting miss a port in Connect's returned site_url.
+    for address in [
+        "https:/example.com:8443/?next=https://a",
+        "https:example.com:8443/#://x",
+        r"https:\\example.com:8443/a://b",
+        "https:\\example.com:8443/a://b",
+        "https:example.com:8443",
+    ] {
+        let mut replies = success(1);
+        let mut approved: Value = serde_json::from_str(&replies[1].body).unwrap();
+        approved["site_url"] = json!(address);
+        replies[1] = Reply::json(200, approved);
+        let harness = Harness::new(replies).await;
+        assert_eq!(
+            harness.run().await.0.unwrap_err(),
+            "SiteCMD returned an invalid site address"
+        );
+        assert_eq!(harness.routes().len(), 2);
+    }
+}
+
+#[test]
+fn connect_rejects_addresses_with_ports() {
+    // Bug: dropping a site address's port can connect a different origin than the person supplied.
+    for address in [
+        "https://example.com:8443",
+        "https:/example.com:8443/?next=https://a",
+        "https:example.com:8443/#://x",
+        r"https:\\example.com:8443/a://b",
+        "https:\\example.com:8443/a://b",
+        "https:example.com:8443",
+        "https:///example.com:8443",
+        "https:////example.com:8443/x",
+        "https://\\example.com:8443",
+    ] {
+        assert_eq!(
+            normalized_origin(address).unwrap_err(),
+            "The address must be the site's https address, such as https://example.com."
+        );
+    }
+}
+
+#[test]
+fn connect_display_text_enforces_the_printable_character_cap() {
+    // Bug: invalid-repository rejection can make a claimed display-cap assertion vacuous.
+    let value = format!("\u{1b}\n{}", "界".repeat(201));
+    let display = printable(&value, 200);
+    assert_eq!(display.chars().count(), 200);
+    assert!(display.chars().all(|c| c == '界'));
+}
+
+#[tokio::test]
+async fn connect_baseline_transport_failure_uses_w249() {
+    // Bug: W25 can quote local transport text as though it were Connect's own detail.
+    let mut replies = success(1);
+    replies[2] = dropped();
+    let harness = Harness::new(replies).await;
+    assert_eq!(harness.run().await.0.unwrap_err(), "SiteCMD couldn't save this repository's first scan. Nothing was written to example-org/example-site. Try the same command again.");
+    assert_eq!(harness.routes().len(), 3);
+}
+
+#[tokio::test]
+async fn connect_baseline_preserves_approved_connection_and_epoch_details() {
+    // Bug: narrowing the refusal set can erase approved connection-use and key-epoch recovery details.
+    let mut answers: Vec<_> = [
+        "baseline-recorded",
+        "baseline-required",
+        "connection-spent",
+        "lookup-not-found",
+        "key-commitment-mismatch",
+    ]
+    .into_iter()
+    .map(|name| {
+        let wire = fixture(name);
+        (
+            Reply::fixture(name),
+            wire["body"]["detail"].as_str().unwrap().to_string(),
+        )
+    })
+    .collect();
+    for (code, detail) in [
+        ("unclaimed_key_version", "No claim exists for this key version. Claim the rotation first; versions are assigned by the server, never adopted from a submission."),
+        ("stale_key_version", "This evidence was hashed under a retired fingerprint key version. Update the key in this producer's secret store, then resubmit."),
+        ("rotation_incomplete", "The rotation to this key version has not completed. Only a complete project snapshot through a governing door completes it; until then the previous version remains current."),
+    ] {
+        answers.push((Reply::json(409, json!({"code":code, "detail":detail})), detail.to_string()));
+    }
+    let baseline_required = fixture("baseline-required")["body"].clone();
+    for status in [403, 503] {
+        answers.push((
+            Reply::json(status, baseline_required.clone()),
+            baseline_required["detail"].as_str().unwrap().to_string(),
+        ));
+    }
+    for (answer, expected) in answers {
+        let mut replies = success(1);
+        replies[2] = answer;
+        let harness = Harness::new(replies).await;
+        let error = harness.run().await.0.unwrap_err();
+        assert_eq!(error, format!("SiteCMD couldn't save this repository's first scan: {expected} Nothing was written to example-org/example-site. Run the same command again once that's fixed."));
+        assert_eq!(harness.routes().len(), 3);
+    }
 }

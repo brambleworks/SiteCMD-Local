@@ -383,21 +383,14 @@ is the record's identity epoch. Epoch migration uses complete coverage:
   Approving a `sitecmd connect` code claims the next version with that
   code's commitment, as `connect:<code_id>`, in the same transaction as
   the approval. The signed-in person's account must own the verified site
-  and its linked repository, the code must name that repository (without
-  regard to case), and that person's own connected GitHub identity must
-  still administer it. The installation must be active, and an initial
-  hosted observation must have applied before the first code baseline.
-  A non-rotation request is refused after the connection secret was written;
-  `--rotate` is refused while no key exists. A retry before its earlier
-  baseline aborts that earlier connect claim and burns its version. After
-  a first connection applies its baseline, a retry while its connection
-  secret remains unwritten is treated as a rotation even without `--rotate`.
-  A claim belonging to another caller remains in progress. The first accepted
-  project baseline completes the first connection's claim even if coverage
-  is incomplete. A rotation baseline is staged until the provisioning report
-  commits.
+  and approve the repository named by the code. The approval page presents that
+  repository and the site together. The site must have an applied hosted observation.
+  A completed connection requires an explicit rotation. A retry of an unfinished
+  connection can receive an approved rotation even without the flag. The first
+  baseline claims the key; a rotation stages the baseline until the replacement
+  CI credential authenticates after receipt of the provisioning report.
 - **Distribution to CI:** the CLI writes the versioned connection export to
-  `SITECMD_CONNECTION` alongside the separate App-written CI token. The
+  `SITECMD_CONNECTION` alongside the separate `SITECMD_CI_TOKEN` in the repository's CI secrets. The
   export is JSON with `schema_version: 1`, `site_id`, `fingerprint_key_version`,
   and the hex-encoded
   `fingerprint_key`. The CLI refuses any other format version. CI reads the
@@ -1269,28 +1262,17 @@ setup grant until the provisioning report commits. It can stage either
 complete or incomplete project coverage. A rotation baseline with another
 coverage kind answers `409 rotation_incomplete`.
 The response is `200 { status: "bootstrapped" | "applied", key_version, withheld_routes }`.
-A staged rotation answers `status: "applied"` before the provisioning report
-applies the snapshot and activates the new key.
+A staged rotation answers `status: "applied"`. It activates when the replacement
+CI credential first authenticates after the provisioning report.
 `withheld_routes` counts distinct paths omitted by the route storage policy.
-It records `baseline_at` atomically with applying the first baseline or
-staging the rotation and writes no finding alert intent. Activity records
-`code_connected` on every first connection, including sites already
-bootstrapped by hosted scans, and `connection_keys_replaced` when the
-provisioning report applies the rotation.
-Without a standing refusal, a second baseline is `409 baseline_recorded`.
-A mismatched commitment or unclaimed version is respectively
-`409 key_commitment_mismatch` or `409 unclaimed_key_version`. The snapshot
-must use the exact version the approval claimed. Erasing the site before
-the baseline is `401`.
-A standing setup refusal recorded after approval is also refused before
-applying the baseline: `409 ci_token_refused`, `409 setup_pull_request_refused`
-or `409 repository_unlinking`. Suspension takes precedence and answers
-`409 installation_suspended` with the existing repository-specific sentence.
-A repeated baseline answers a standing refusal before `baseline_recorded`.
-The baseline receipt also checks the repository state it observed and refuses
-a suspended GitHub connection for the approving person and installation; a
-change during planning rolls back the bootstrap or staging and its receipt
-together.
+The first baseline applies its snapshot and records `baseline_at` atomically. A
+rotation atomically records its staged snapshot and receipt. Neither writes a
+finding alert intent. Activity records `code_connected` for a first connection
+and `connection_keys_replaced` when the rotation activates.
+A repeated baseline answers `409 baseline_recorded`. A mismatched commitment
+or unclaimed version answers `409 key_commitment_mismatch` or
+`409 unclaimed_key_version`, respectively. An invalid or unlinked connection
+answers `401 unauthorized`.
 
 Bootstrap carries the group set with, for every group whose local state
 is `verified`, the claimed state and the last-known occurrence
@@ -1547,29 +1529,27 @@ inspector and `--dry-run` render exactly these objects.
 ## Credentials
 
 Two credential families. **Bearer credentials** include dashboard sessions
-and Connect's personal, CI, job, and connection tokens. Connect mints these
-four with the checksum format below and stores only their SHA-256 digests.
+and Connect's personal, CI, and connection tokens. Connect mints these
+three with the checksum format below and stores only their SHA-256 digests.
 **Capability tokens** are narrow, single-purpose, and mostly
 single-use; each grants exactly one operation on exactly one resource,
 and the complete inventory lives with the public-surface table below -
 there is no such thing as an unlisted way in.
 
-| Credential                 | Kind       | Scope                                          | Issued by                        | Held by                      |
-| -------------------------- | ---------- | ---------------------------------------------- | -------------------------------- | ---------------------------- |
-| Dashboard session          | bearer     | The signed-in person's account                 | WorkOS AuthKit                   | Dashboard                    |
-| Personal token             | bearer     | Account or selected sites, with named scopes   | Signed-in person                 | Client credential store      |
-| Connection token           | bearer     | One approved site connection                   | Signed-in dashboard approval     | CLI memory                   |
-| GitHub secrets token       | bearer     | Actions secrets write in the linked repository | Connect through the GitHub App   | CLI memory                   |
-| Job token                  | bearer     | Assigned fix-job operations                    | Connect                          | Fix-job runner               |
-| CI token                   | bearer     | Submit and read deployment cursor for one site | Signed-in person or SiteCMD App  | CI secret store              |
-| Webhook secret             | MAC        | Sign deploy events for one site environment    | Signed-in person                 | Deploy pipeline secret store |
-| Report link token          | capability | Render one report until TTL or revocation      | Service, at report creation      | Email or clipboard           |
-| Alert nonce                | capability | Redeem one alert view, once                    | Service, at alert delivery       | The alert email              |
-| Alert view session         | capability | View one alert for 30 minutes                  | Service, at redemption           | HttpOnly cookie              |
-| Confirmation token         | capability | Confirm one destination, once                  | Service, at destination creation | The confirmation email       |
-| Erasure confirmation token | capability | Confirm erasure of one account                 | Service, at erasure request      | The confirmation email       |
-| Site removal token         | capability | Confirm removal of one site, once              | Service, at site removal request | The confirmation email       |
-| Unsubscribe token          | capability | Demote one destination's cadence               | Service, per message             | `List-Unsubscribe-Post`      |
+| Credential                 | Kind       | Scope                                          | Issued by                              | Held by                      |
+| -------------------------- | ---------- | ---------------------------------------------- | -------------------------------------- | ---------------------------- |
+| Dashboard session          | bearer     | The signed-in person's account                 | WorkOS AuthKit                         | Dashboard                    |
+| Personal token             | bearer     | Account or selected sites, with named scopes   | Signed-in person                       | Client credential store      |
+| Connection token           | bearer     | One approved site connection                   | Signed-in dashboard approval           | CLI memory                   |
+| CI token                   | bearer     | Submit and read deployment cursor for one site | Signed-in person or approved CLI setup | CI secret store              |
+| Webhook secret             | MAC        | Sign deploy events for one site environment    | Signed-in person                       | Deploy pipeline secret store |
+| Report link token          | capability | Render one report until TTL or revocation      | Service, at report creation            | Email or clipboard           |
+| Alert nonce                | capability | Redeem one alert view, once                    | Service, at alert delivery             | The alert email              |
+| Alert view session         | capability | View one alert for 30 minutes                  | Service, at redemption                 | HttpOnly cookie              |
+| Confirmation token         | capability | Confirm one destination, once                  | Service, at destination creation       | The confirmation email       |
+| Erasure confirmation token | capability | Confirm erasure of one account                 | Service, at erasure request            | The confirmation email       |
+| Site removal token         | capability | Confirm removal of one site, once              | Service, at site removal request       | The confirmation email       |
+| Unsubscribe token          | capability | Demote one destination's cadence               | Service, per message                   | `List-Unsubscribe-Post`      |
 
 - **Dashboard session.** Accounts are WorkOS AuthKit organizations. A person
   signs in at `app.sitecmd.com`; the dashboard holds the session and forwards
@@ -1598,16 +1578,6 @@ there is no such thing as an unlisted way in.
   with `403 signed_in_required`, regardless of their scopes. A session
   without an account receives `403 account_required` on account routes;
   an unavailable sign-in provider answers `503 identity_unavailable`.
-- **App-written CI token.** Linking a repository authorizes the App to write
-  `SITECMD_CI_TOKEN`, sealed to that repository's Actions public key. Connect
-  reads the key before minting and retains only the token's SHA-256 digest,
-  public id and provenance pins, with `created_by = app:github`. A failed
-  write revokes its minted token. Revoking this App token through the site
-  token route, secret scanning or site disconnect clears `ci_token_id`,
-  `ci_token_written_at` and `secrets_provisioned_at` in the same transaction;
-  after reconnect where needed, the next minute pass writes a replacement.
-  The CLI writes `SITECMD_CONNECTION` directly to GitHub. Provisioning
-  completes once both the App CI token and the connection secret have written stamps.
 - **Connection token.** An approved `sitecmd connect` code redeems once at
   `POST /v1/cli/token` for `{ kind: "connect", connection_token, site_id,
 site_url, key_version, rotation, repository }`. The required boolean
@@ -1618,58 +1588,23 @@ site_url, key_version, rotation, repository }`. The required boolean
   only as its SHA-256 hash and expires 3,600 seconds after redemption.
   It binds the approving account and person, site, repository, and claimed
   key version. It reaches only the connection doors, never account or CI
-  operations. An accepted provisioning report closes the baseline and
-  secrets-token doors. An unknown, expired, erased, disconnected, or no
-  longer linked connection answers the uniform `401 unauthorized`. A new
-  key claim can end an unfinished connection before a rotation baseline
-  is staged.
-- **Secrets token.** After its baseline, a connection token calls
-  `POST /v1/connect/secrets-token` once for `{ token, expires_at, repository }`.
-  Connect rechecks repository admin access with the approving person's own
-  GitHub user id. The GitHub installation token requests exactly
-  `repository_ids: [<linked repository id>]` and `permissions: { secrets: "write" }`.
-  Connect stores no copy. The CLI writes `SITECMD_CONNECTION`,
-  revokes this token through GitHub, then
-  reports `{ token_revoked: boolean }` to `POST /v1/connect/secrets-provisioned`.
-  A false records the revoke failure and still records the connection secret as written.
-  With setup available, before the baseline issuance answers
-  `409 baseline_required`; a second
-  issuance answers `409 connection_spent`. The admin and connection checks
-  can answer `403 not_repository_admin`, `403 github_not_connected`,
-  `409 installation_suspended`, or `503 unavailable`. A standing repository
-  setup refusal is a specific `409 ci_token_refused`,
-  `409 setup_pull_request_refused`, or `409 repository_unlinking` at either
-  secrets door. The first two carry the existing setup permission sentences.
-  The unlinking refusal carries: "This repository is being unlinked. Once
-  that finishes, link it again in the site's Settings, then run the command again."
-  Suspension takes precedence over
-  a setup refusal at lookup, approval and all three connection doors. Thus a
-  repository both suspended and unlinking is installation_suspended, with the
-  existing repository-specific suspension sentence. Lookup reports that code
-  in its connection view; approval refuses before claiming a key.
-  A report before issuance answers `409 connection_spent`. An accepted
-  report answers `200 { provisioned: boolean, workflow_state: "setup_pending" |
-"setup_pr_open" | "installed" | "setup_pr_closed" }`. The same connection token
-  can replay the saved report receipt until it expires while its connection
-  remains valid. Both secrets count as provisioned once both writers have
-  recorded their writes. With an installed workflow, that releases jobs
-  awaiting setup. A rotation report applies the staged baseline, activates
-  the new fingerprint key, and marks the CI token as awaiting replacement in
-  the same transaction. Its receipt always reports `provisioned: false`.
-  First connect also reports `false` while the CI token write is pending.
-  The repository setup pass writes `SITECMD_CI_TOKEN` and retries transient
-  failures. For a replacement, it revokes the predecessor only after GitHub
-  accepts the write. Setup already in progress answers `503 unavailable` and
-  leaves the report retryable. A recorded setup refusal answers its specific 409.
-  For a lost issuance answer or an unreported secrets write during first
-  connection, run the same command again. The approved claim rotates the key
-  for the unfinished connection automatically. While a rotation is staged,
-  another approval answers `409 rotation_in_progress`. The staged rotation
-  expires no later than one hour after code redemption. After it expires,
-  run `sitecmd connect <url> --rotate` again to recover an unfinished rotation.
-- **Minted bearer format.** Personal, CI, job, and connection tokens use
+  operations. After the baseline, `POST /v1/connect/ci-token` accepts
+  `{ default_branch, workflow }` and issues `{ token, repository }`.
+  The workflow must match `^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$`.
+  A retry revokes the unprovisioned token from this code and issues a replacement.
+  Requesting a token before the baseline answers `409 baseline_required`.
+  After both secrets have been written, `POST /v1/connect/secrets-provisioned`
+  takes no body and returns `200 {}`. A retry with the same connection bearer
+  returns the same empty object. An attempt to issue a token after that receipt,
+  or to report provisioning before issuance, answers `409 connection_spent`.
+  An expired or unlinked connection answers `401 unauthorized` at all three doors.
+  During rotation, the receipt leaves the existing key and credential active.
+  The first CI request authenticated with the replacement token applies the staged
+  baseline and revokes its predecessor before evaluating that request.
+
+- **Minted bearer format.** Personal, CI, and connection tokens use
   `sitecmd_<kind>_` followed by 30 base62 body characters and a six-character
-  base62 CRC32 checksum. The kinds are `pat`, `ci`, `job`, and `cnx`.
+  base62 CRC32 checksum. The kinds are `pat`, `ci`, and `cnx`.
   The alphabet is `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz`.
   The body encodes 22 random bytes and is left-padded with `0` to 30
   characters. The checksum covers the prefix and body, encodes the unsigned
@@ -1678,22 +1613,15 @@ site_url, key_version, rotation, repository }`. The required boolean
   Dashboard sessions, webhook secrets, and the separate capability tokens
   do not use this format. A generic webhook secret is `sitecmd_whs_`
   followed by a base64url-encoded 32-byte HMAC-SHA256 value.
-- **Job token.** A `sitecmd_job_` bearer authorizes the fix-job operations
-  assigned to that token. It is distinct from the site's CI credential.
-- **CI token.** Minted by a signed-in person through the dashboard, bound to exactly one site, shown
-  once, and stored hash-only. Every CI request checks the site's
-  subscription admission and answers `403 entitlement_suspended` when
-  watching is refused, or `403 account_inactive` when the account is
-  inactive. Repository identity is recorded as both the canonical
-  `owner/repo` and GitHub's immutable decimal repository id when a trusted
-  workflow is pinned. The shipped desktop resolves both directly from
-  GitHub, but minting requires a dashboard session. No implemented handoff
-  transfers those desktop-resolved values to the dashboard request.
-  Connect checks the immutable id so a repository rename or later reuse
-  of the old name cannot satisfy the OIDC binding. These are additional
-  constraints the server
-  checks against submitted deployment facts, not an alternative scope. It
-  can submit deployments, CI sync payloads, and coverage for its site. Its
+- **CI token.** Minted by a signed-in person or by an approved CLI connection,
+  bound to one site, shown once, and stored hash-only. Each request checks the
+  site's subscription admission. A suspended subscription answers
+  `403 entitlement_suspended` and an inactive account answers `403 account_inactive`.
+  A token minted by an approved CLI connection pins the repository name,
+  workflow path, and a keyed digest of the default-branch ref. The first
+  verified CI upload binds the immutable repository ID. A person who mints a
+  workflow-pinned token supplies the repository ID at minting. A CI token can
+  submit deployments, CI sync payloads, and coverage for its site. Its
   only state read is `GET /v1/sites/{site}/deployment-head`, which returns
   the active ordering authority only when the credential's stored authority
   matches it, plus the current provider deployment id and an explicit
@@ -1730,7 +1658,7 @@ revoke the old token; revoked personal tokens are deleted after 30 days.
 
 An unknown or revoked credential answers uniform `401 unauthorized`.
 Entitlement is checked separately for operations that watch sites, dispatch
-fix jobs, or add sites. A credential does not expire solely because a
+or add sites. A credential does not expire solely because a
 subscription stops; account access and credential management remain available.
 
 ## API protocol
@@ -1807,9 +1735,8 @@ share the CLI's `build_code_snapshot`
 payload builder. The composite action at
 `.github/actions/sitecmd-gate` installs the published CLI and reports a
 blocked merge as exit 1 and an unreachable service as neither. An inactive
-account's CI doors and fix-job doors answer `403 account_inactive`, and on
-that code `sitecmd gate`, `sitecmd deploy`, `sitecmd connected --submit`
-and the fix job's `sitecmd autofix prepare-job` and `publish-job` print a notice
+account's CI doors answer `403 account_inactive`, and on
+that code `sitecmd gate`, `sitecmd deploy`, and `sitecmd connected --submit` print a notice
 and exit 0, so the account's pipelines stay green. The gate action reports
 that run's verdict as `inactive`, never as a pass.
 
@@ -1852,7 +1779,7 @@ normative and closed, in **two route classes** with
 different rules, because signed deploy hooks and mail systems are not
 browsers and must not be handed browser assumptions:
 
-- **Server-to-server doors** (the signed webhook doors, fix-job doors,
+- **Server-to-server doors** (the signed webhook doors,
   the RFC 8058 unsubscribe, the deploy's storage probe, and the restore
   operation and the CLI code doors): no origin policy and no
   cookies - the callers cannot and need not establish browser context;
@@ -1882,36 +1809,31 @@ limits come from the beta operating configuration, which carries
 per-class keys (hook doors per site, Resend intake globally, browser-form
 routes per source address per resource).
 
-| Method + path                           | Authentication                                               | Single-use                         | TTL                                    | Behavior                                                                                                                                           |
-| --------------------------------------- | ------------------------------------------------------------ | ---------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /v1/cli/codes`                    | The code flow; no grant before signed-in dashboard approval  | A retry starts a new code          | 15 minutes                             | Issues device and user codes; 2048-byte body limit                                                                                                 |
-| `POST /v1/cli/token`                    | The device code, with a signed-in decision before any grant  | One token delivery per code        | 15 minutes                             | Polls approval and redeems once; 2048-byte body limit                                                                                              |
-| `POST /v1/connect/baseline`             | The connection token one approved code handed over           | One baseline per connection        | One hour after code redemption         | Applies the first code baseline or stages the rotation baseline; 4 MiB body limit                                                                  |
-| `POST /v1/connect/secrets-token`        | The connection token one approved code handed over           | One issuance per connection        | One hour after code redemption         | Rechecks the approving person's admin access and issues a GitHub token for secrets write in the linked repository alone                            |
-| `POST /v1/connect/secrets-provisioned`  | The connection token one approved code handed over           | One accepted report per connection | One hour after code redemption         | Records the connection secret write and token revocation result, applies staged rotation, and saves the provisioning receipt; 4096-byte body limit |
-| `POST /v1/hooks/github-secret-scanning` | GitHub ECDSA signature over raw body                         | Revocation is idempotent           | n/a                                    | Leaked-token feedback and security notice; 1 MiB body limit                                                                                        |
-| `POST /v1/hooks/github`                 | `X-Hub-Signature-256`: HMAC-SHA256 over raw body             | No                                 | n/a                                    | GitHub App `pull_request` deliveries for setup and fix pull requests, `installation` deliveries, and `installation_repositories` deliveries        |
-| `POST /v1/fix-jobs/{id}/claim`          | `X-GitHub-OIDC-Token`, checked against the job binding       | One claim per purpose              | OIDC validity                          | Issues a purpose-scoped job token for execute or publish                                                                                           |
-| `POST /v1/fix-jobs/{id}/result`         | Purpose-scoped job-token bearer                              | One result per job attempt         | Job timeout                            | Commits the outcome and revokes the job's live tokens                                                                                              |
-| `POST /v1/fix-jobs/{id}/publish-token`  | Publish-purpose job-token bearer                             | No                                 | Job timeout                            | Mints a GitHub token for contents and pull requests in one repository                                                                              |
-| `POST /v1/fix-jobs/{id}/issue-token`    | Publish-purpose job-token bearer                             | No                                 | Job timeout                            | Mints a GitHub token for issues in one repository                                                                                                  |
-| `POST /v1/hooks/{site}/deploy`          | `sha256=` HMAC over `{sent_at}.{raw body}`                   | Dedup by `event_id`                | 5-minute skew window                   | Generic deploy door; body schema below; duplicate `event_id` converges `200`                                                                       |
-| `POST /v1/hooks/resend`                 | Svix signature over raw body                                 | Dedup by `svix-id`                 | 5-minute tolerance                     | Bounce and complaint intake (delivery spec)                                                                                                        |
-| `POST /v1/hooks/stripe`                 | `Stripe-Signature`, verified by the Stripe SDK over raw body | Dedup by event id                  | 5-minute tolerance                     | Refreshes the customer's newest subscription; an unprocessed delivery remains retryable                                                            |
-| `GET /a/{alert}/{nonce}`                | None (landing renders nothing sensitive)                     | No (non-consuming)                 | 72h from first send initiation         | Alert landing page: one button, no alert content                                                                                                   |
-| `POST /a/{alert}/{nonce}/redeem`        | Alert nonce (bound to `{alert}`)                             | Yes                                | 72h from first send initiation         | Exchanges nonce for the 30-minute view session cookie                                                                                              |
-| `GET /a/view`                           | Alert view session cookie                                    | No                                 | 30 minutes                             | The alert view (delivery spec's content ceiling)                                                                                                   |
-| `POST /a/{alert}/{nonce}/resend`        | The nonce record (used or expired counts)                    | Rate-limited                       | Nonce TTL + 7 days                     | Fresh link to the currently verified destination only; generic `200` always                                                                        |
-| `GET /d/{token}`                        | None (landing, non-consuming)                                | No                                 | 24h from first send initiation         | Destination confirmation landing: one button                                                                                                       |
-| `POST /d/{token}/confirm`               | Confirmation token                                           | Yes                                | 24h from first send initiation         | Confirms the destination (double-opt-in completes)                                                                                                 |
-| `GET /e/{token}`                        | Erasure confirmation token (landing, non-consuming)          | No                                 | 24h to confirm; replay until cancelled | Account erasure confirmation landing: one button, or the confirmed schedule                                                                        |
-| `POST /e/{token}`                       | Erasure confirmation token                                   | No; idempotent replay              | 24h to confirm; replay until cancelled | Records confirmation and schedules account erasure 30 days later                                                                                   |
-| `GET /s/{token}`                        | Site removal token (landing, non-consuming)                  | No                                 | 24h from request                       | Site removal confirmation landing: one button                                                                                                      |
-| `POST /s/{token}`                       | Site removal token                                           | Yes                                | 24h from request                       | Removes the site at once                                                                                                                           |
-| `POST /u/{token}`                       | Unsubscribe token (RFC 8058)                                 | Yes, idempotent replay             | 30d from first send initiation         | Sets destination policy per its message class; expired answers `410`                                                                               |
-| `GET /r/{token}`                        | Report link token plus registry check                        | No                                 | Report TTL, revocable                  | Renders the stored report projection                                                                                                               |
-| `GET /v1/internal/storage-probe`        | Deploy probe bearer, constant-time                           | No                                 | n/a                                    | Deploy check: writes, reads back and deletes one row; no tenant data                                                                               |
-| `POST /v1/internal/restore/reapply`     | `RESTORE_TOKEN` bearer, constant-time; `RESTORE_MODE=1`      | No; same-cursor retries            | Restore mode only                      | Reapplies erasures and revocations by cursor; no email; 4 KiB body limit                                                                           |
+| Method + path                           | Authentication                                               | Single-use                                                     | TTL                                    | Behavior                                                                                |
+| --------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------- |
+| `POST /v1/cli/codes`                    | The code flow; no grant before signed-in dashboard approval  | A retry starts a new code                                      | 15 minutes                             | Issues device and user codes; 2048-byte body limit                                      |
+| `POST /v1/cli/token`                    | The device code, with a signed-in decision before any grant  | One token delivery per code                                    | 15 minutes                             | Polls approval and redeems once; 2048-byte body limit                                   |
+| `POST /v1/connect/baseline`             | The connection token one approved code handed over           | One baseline per connection                                    | One hour after code redemption         | Applies the first code baseline or stages the rotation baseline; 4 MiB body limit       |
+| `POST /v1/connect/ci-token`             | Approved connection bearer                                   | Replaces the token issued by the same code before provisioning | One hour after redemption              | Issues a CI token pinned to the approved repository, default branch, and workflow       |
+| `POST /v1/connect/secrets-provisioned`  | Approved connection bearer                                   | Replays the receipt                                            | One hour after redemption              | Records both secret writes and returns an empty object                                  |
+| `POST /v1/hooks/github-secret-scanning` | GitHub ECDSA signature over raw body                         | Revocation is idempotent                                       | n/a                                    | Leaked-token feedback and security notice; 1 MiB body limit                             |
+| `POST /v1/hooks/{site}/deploy`          | `sha256=` HMAC over `{sent_at}.{raw body}`                   | Dedup by `event_id`                                            | 5-minute skew window                   | Generic deploy door; body schema below; duplicate `event_id` converges `200`            |
+| `POST /v1/hooks/resend`                 | Svix signature over raw body                                 | Dedup by `svix-id`                                             | 5-minute tolerance                     | Bounce and complaint intake (delivery spec)                                             |
+| `POST /v1/hooks/stripe`                 | `Stripe-Signature`, verified by the Stripe SDK over raw body | Dedup by event id                                              | 5-minute tolerance                     | Refreshes the customer's newest subscription; an unprocessed delivery remains retryable |
+| `GET /a/{alert}/{nonce}`                | None (landing renders nothing sensitive)                     | No (non-consuming)                                             | 72h from first send initiation         | Alert landing page: one button, no alert content                                        |
+| `POST /a/{alert}/{nonce}/redeem`        | Alert nonce (bound to `{alert}`)                             | Yes                                                            | 72h from first send initiation         | Exchanges nonce for the 30-minute view session cookie                                   |
+| `GET /a/view`                           | Alert view session cookie                                    | No                                                             | 30 minutes                             | The alert view (delivery spec's content ceiling)                                        |
+| `POST /a/{alert}/{nonce}/resend`        | The nonce record (used or expired counts)                    | Rate-limited                                                   | Nonce TTL + 7 days                     | Fresh link to the currently verified destination only; generic `200` always             |
+| `GET /d/{token}`                        | None (landing, non-consuming)                                | No                                                             | 24h from first send initiation         | Destination confirmation landing: one button                                            |
+| `POST /d/{token}/confirm`               | Confirmation token                                           | Yes                                                            | 24h from first send initiation         | Confirms the destination (double-opt-in completes)                                      |
+| `GET /e/{token}`                        | Erasure confirmation token (landing, non-consuming)          | No                                                             | 24h to confirm; replay until cancelled | Account erasure confirmation landing: one button, or the confirmed schedule             |
+| `POST /e/{token}`                       | Erasure confirmation token                                   | No; idempotent replay                                          | 24h to confirm; replay until cancelled | Records confirmation and schedules account erasure 30 days later                        |
+| `GET /s/{token}`                        | Site removal token (landing, non-consuming)                  | No                                                             | 24h from request                       | Site removal confirmation landing: one button                                           |
+| `POST /s/{token}`                       | Site removal token                                           | Yes                                                            | 24h from request                       | Removes the site at once                                                                |
+| `POST /u/{token}`                       | Unsubscribe token (RFC 8058)                                 | Yes, idempotent replay                                         | 30d from first send initiation         | Sets destination policy per its message class; expired answers `410`                    |
+| `GET /r/{token}`                        | Report link token plus registry check                        | No                                                             | Report TTL, revocable                  | Renders the stored report projection                                                    |
+| `GET /v1/internal/storage-probe`        | Deploy probe bearer, constant-time                           | No                                                             | n/a                                    | Deploy check: writes, reads back and deletes one row; no tenant data                    |
+| `POST /v1/internal/restore/reapply`     | `RESTORE_TOKEN` bearer, constant-time; `RESTORE_MODE=1`      | No; same-cursor retries                                        | Restore mode only                      | Reapplies erasures and revocations by cursor; no email; 4 KiB body limit                |
 
 The generic deploy door's body, exact:
 
@@ -2075,7 +1997,7 @@ nothing else, which is the honest answer.
   `409 secret_already_issued` whose `issued` member names the created
   resource's kind and id; the remedy for a lost secret is
   revoke-and-recreate. An effect outside the service that a request
-  under a record causes, such as a webhook delivery or a mail send,
+  under a record causes, such as a mail send,
   either commits with the record's completion or carries a key derived
   from the record that a takeover does not change, so a receiver that
   deduplicates by that key sees one effect. Generic deploy hooks do not
@@ -2088,8 +2010,8 @@ nothing else, which is the honest answer.
   its own also uses this default, since the key is bound to the body's
   hash; 4 MiB for the desktop
   and CI submissions, the CI gate, the mutation batch and the scope write;
-  512 KiB for a capability manifest; 64 KiB for a fix-job result;
-  256,000 bytes for the GitHub App, Stripe, and site deploy webhook
+  512 KiB for a capability manifest;
+  256,000 bytes for the Stripe and site deploy webhook
   doors; 1 MiB for GitHub secret-scanning reports; 64,000 bytes for the
   Resend webhook door), each stated in bytes as the route's `x-body-limit`
   in the OpenAPI document, and a body over its route's limit is refused with
@@ -2167,175 +2089,12 @@ resumes from now without needing any per-site state.
 
 ### Endpoints
 
-GitHub authorization (signed in through the dashboard service binding only;
-personal tokens answer `403 signed_in_required`):
+Repository link (signed in through the dashboard or a scoped personal token):
 
-- `POST /v1/github/connections` (`github.connections.create`) accepts
-  `{ code, code_verifier, redirect_uri }`, with `redirect_uri` exactly
-  `<DASHBOARD_ORIGIN>/github/callback`. The body limit is 4096 bytes.
-  The dashboard starts the OAuth web flow with state and S256 PKCE.
-  Its host-only state cookie includes the SHA-256 of the initiating session
-  id. A callback from another signed-in session is refused before Connect is
-  called. The callback clears the state cookie, and sign-out clears both
-  GitHub state and installation-return cookies. Connect
-  exchanges the code through GitHub's web endpoint, reads `/user`, pages
-  `/user/installations` for its own App, and pages each installation's user
-  repositories. Only repositories with `permissions.admin = true` survive;
-  installations with none are dropped. A per-installation repository listing's
-  `403` or `404` contributes no repositories for that installation, including
-  any earlier pages. A rate-limit `403` (`x-ratelimit-remaining: 0` or a
-  `retry-after` header), transport failure or `5xx` aborts authorization with
-  `503 unavailable` and records no connections or repository ids.
-  Installation state still comes from GitHub's suspension field.
-  A setup URL's `installation_id`
-  grants nothing. Connect deletes the user's whole App grant, including its
-  refresh tokens, in this request, before recording any connection. No user
-  token, refresh token, login, repository name or provider response is stored.
-  The person's sign-in provider, issuer and subject, scoped to this account,
-  are the natural replacement key: one transaction replaces only their
-  connections and administered repository ids. A second member's
-  authorization never changes the first member's rows. `200` returns
-  `{ connections: GitHubConnectionView[] }`; a refused code or callback URI
-  is `400 github_authorization_failed`, and an unreachable provider or
-  unsuccessful grant deletion is `503 unavailable`.
-- `GET /v1/github/connections` (`github.connections.list`) returns
-  `{ connections: GitHubConnectionView[] }` for this person in this account.
-  Each view is `{ installation_id, account_login, account_type, state, repositories }`. `account_login` and `account_type` are read live and
-  nullable; type is `User` or `Organization`, state is `active` or
-  `suspended`, read from GitHub's suspension at authorization, and
-  `repositories` counts that person's administered ids after excluding the
-  erasure refusal list. An unavailable installation display read leaves
-  `account_login` and `account_type` null and still answers `200`, including
-  after a successful authorization write.
-- `GET /v1/github/connections/{installation}/repositories`
-  (`github.repositories.list`) accepts a positive integer `page`, default 1,
-  and returns at most 100 of this person's administered ids, ordered by id,
-  as `{ repositories: [{ repository_id, full_name, linked_site_id }], next_page }`.
-  The erasure refusal list is excluded before counting or slicing ids.
-  Names are read from GitHub
-  with one installation token restricted to exactly this page's ids and
-  `metadata: read`, revoked after use. No token can cover a repository in
-  the erasure refusal list. `linked_site_id` is nullable and names only a
-  site belonging to this account; `next_page` is null at the end. Another
-  person's or account's connection answers `404 installation_not_connected`;
-  a suspended connection answers `409 installation_suspended`. Provider
-  failures answer `503 unavailable`.
-
-Repository links (signed in through the dashboard service binding only;
-all three routes refuse a site outside this account with `404`, and personal
-tokens with `403 signed_in_required`):
-
-- `POST /v1/sites/{site}/repository` (`site.repository.link`) accepts
-  `{ installation_id, repository_id }`, both positive decimal GitHub id
-  strings fitting signed 64-bit integers, with a 4096-byte body limit and
-  optional `Idempotency-Key`. Connect checks this person's active connection
-  to the installation, the site's standing ownership proof, the current
-  repository name and default branch, and this person's current admin
-  permission, in that order. The admin check resolves this person's durable
-  GitHub user id to its current login, then reads repository permission;
-  only `permission = admin` admits the link. Another member's GitHub rights
-  grant nothing. `201` returns the repository view, or `200` for the same
-  site, repository and installation again. Refusals are `403 unverified_site`,
-  `403 not_repository_admin`, `403 github_not_connected`,
-  `404 installation_not_connected`, and `409 installation_suspended`,
-  `repository_linked`, `site_linked`, `repository_refused` or
-  `installation_being_removed`. GitHub reads that fail answer
-  `503 unavailable`. GitHub failures during setup leave the link standing
-  for the minute pass to retry.
-- `DELETE /v1/sites/{site}/repository` (`site.repository.unlink`) revokes
-  the App's CI credentials, deletes `SITECMD_CONNECTION` and
-  `SITECMD_CI_TOKEN`, closes an open setup
-  pull request and removes the link. A ledger outage does not fail the unlink.
-  `200` returns `{ secrets: deleted }`, or `{ secrets: unreachable }` when
-  GitHub could not delete the secrets; either answer removes the local link.
-  An absent link answers `404 repository_not_linked`, including after a lost
-  unlink answer, with detail "{host} has no linked repository." and makes no
-  claim about remote secrets. While setup is running, unlink may answer
-  `503 unavailable`. If an unlink is interrupted, the retained link reports
-  `setup_refusal: unlinking`; setup cannot provision it or clear that intent,
-  and link or setup retries answer `503 unavailable`. Retry unlink to finish
-  removing it. The workflow file remains in the repository.
-- `POST /v1/sites/{site}/repository/setup` (`site.repository.setup`) clears
-  a permission refusal (`ci_token` or `setup_pull_request`), retries an unwritten
-  CI token and opens a closed setup pull request again. It accepts optional
-  `Idempotency-Key` and returns the repository view with `200`. It preserves
-  `unlinking` and answers `503 unavailable` until unlink is retried.
-
-For a keyed link or setup retry, acceptance includes both the repository
-snapshot and the link or refusal-clearing change. A retry replays that
-accepted snapshot without another GitHub operation. Setup is attempted
-after acceptance and is retried after a crash or GitHub outage. Read the
-repository again for its latest setup progress.
-
-The repository view returned by these writes and the existing repository read
-includes `ci_token_id`, `ci_token_written_at`, `connection_secrets_written_at`,
-`setup_refusal` (null, `ci_token`, `setup_pull_request` or `unlinking`) and
-`installation_state` (`active` or `suspended`), beside its repository ids,
-name, workflow state and timestamps. Token ids and stamps are metadata,
-never credentials. The minute pass attempts at most 25 unfinished links,
-with never-attempted links first and older attempts before newer attempts,
-so links that keep failing do not starve later links. Disconnected sites,
-suspended installations and setup refusals pause GitHub setup work.
-Missing App configuration or an untrusted or missing Action pin also pauses
-setup. A GitHub `403` or `404`, or a token-mint `422`, pauses that setup step
-until retry; rate limits and transport or server failures remain pending.
-A failed site's attempt does not prevent other sites or an already-committed
-link from succeeding. Automatic revocations use `replaced`, `write_failed` or `access_lost`.
-A ledger outage does not prevent setup or unlink from finishing, and missed
-revocations are reconciled later. Disconnected sites issue no replacement
-credential until reconnect.
-
-GitHub `installation` deliveries update each link's `installation_state`
-from the installation's current `suspended_at`. If that read fails, a
-`suspend` still suspends the installation, while an `unsuspend` preserves
-the stored state; both answer `503 unavailable` so redelivery re-reads GitHub.
-`new_permissions_accepted` clears only permission refusals while preserving
-`unlinking`. Removing an installation or repository immediately marks the
-link `unlinking` and revokes its App CI credentials as `access_lost`; a
-redelivery finishes unlinking once setup releases its claim. The repository's
-Actions secrets remain. Activity names `SITECMD_CONNECTION` for removal
-only when `connection_secrets_written_at` records its provisioning.
-
-Setup pull-request deliveries are fenced by GitHub's `updated_at`. A merge
-records `installed` only after Connect reads a workflow on the linked default
-branch that exactly matches the render for a pin still in `PUBLISH_WORKFLOW_SHAS`;
-its version comments may describe that earlier release; a different or missing file returns setup to
-`setup_pending`, and an unreadable file leaves the delivery unfinished.
-Delivery work is bounded by GitHub's ten-second response deadline. An
-unfinished probe answers `503 unavailable`; only definite mint refusals establish
-access loss. Selection probes run at most three repositories concurrently, and
-confirmed losses are recorded before retrying unfinished work. The next delivery
-starts with unprobed links, then the oldest recorded attempts, so a stalled prefix
-does not prevent progress. Failed deliveries require manual or API redelivery.
-
-The setup pull request uses `sitecmd/setup` as its natural GitHub write key.
-Connect adopts an open pull request only against the default branch, with
-exactly the rendered workflow as its whole change. It builds a one-file
-commit on the default head and moves the setup branch directly to that
-finished commit, keeping an existing pull request open. It re-reads an open
-pull request after a creation `422` and restores the finished commit before
-adopting that pull request too. The default branch's file is read before
-changing the setup branch: an exact render records `installed`, including
-directly from `setup_pr_closed`, without creating a branch or opening a pull
-request. Commits use the App's identity with no custom author, committer or
-signature, and the branch is moved only after GitHub verifies the commit. The workflow runs
-only `repository_dispatch` with action `sitecmd-fix`; top-level permissions
-are `contents: read`. Prepare and publish also grant `id-token: write`. The
-build job grants only `contents: read` and receives no connection secrets.
-Checkout uses the dispatched `base_sha` with credentials persistence off.
-Checkout is `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1`
-with the version comment `v7`.
-The released Action commit must be a 40-character hex SHA named in
-`PUBLISH_WORKFLOW_SHAS`, with a `vMAJOR.MINOR.PATCH` version. The publish job
-calls the reusable workflow at that same pinned commit and runs only when
-prepare outputs `publish = true` and an immutable candidate artifact ID. The
-build job passes its verdict as a job output. Publish requires a passing verdict
-and a matching regenerated Git tree for template edits. The caller passes
-`SITECMD_CONNECTION` as a secret to the reusable workflow,
-which exposes it only to the `publish-job` step. The CLI reads the
-plaintext export for issue briefs to verify the freshly audited file against the
-claimed location hash before asking for an issue token. Rejections report
-structured outcomes to Connect and keep diagnostics in the Actions log.
+- `GET /v1/sites/{site}/repository` reads `full_name`, `repository_id`, and `connection_secrets_written_at`.
+- `DELETE /v1/sites/{site}/repository` removes the link and revokes the
+  connection's CI credentials. A person removes the repository's secrets
+  using their code host's settings.
 
 Site lifecycle (signed in through the dashboard):
 
@@ -2464,7 +2223,7 @@ specified:
   opaque tokens minted from `alert_sequence`; no cursor returns the
   newest page. Content rules in the delivery spec. Each alert's `issues`
   lists the check ID and finding cause of each issue that raised it, for
-  linking to that issue; it isn't part of mail, webhooks or the alert view.
+  linking to that issue; it isn't part of mail or the alert view.
 
 Connect stores route profiles in `site_route_profiles` and exports them as
 `route_profile` records. Site deletion cascades to those profiles and the
@@ -2588,17 +2347,7 @@ semantics in the alert and report delivery spec):
   **takes precedence over** site notification settings: digest-only
   demotes every subscribed site's immediates, digest-off silences
   the digest to that address entirely, both visibly.
-- `POST /v1/sites/{site}/alert-webhooks` - create an outbound alert
-  webhook (secret minted and shown once);
-  `GET /v1/sites/{site}/alert-webhooks` - metadata and secret
-  fingerprint, never the secret;
-  `POST /v1/sites/{site}/alert-webhooks/{id}/test` - signed,
-  explicitly-marked test delivery;
-  `POST /v1/sites/{site}/alert-webhooks/{id}/rotate` - secret
-  rotation with a bounded dual-validity overlap;
-  `DELETE /v1/sites/{site}/alert-webhooks/{id}`.
-
-Reports (signed in for changes, `read` for reads; rendering rules in the delivery spec):
+  Reports (signed in for changes, `read` for reads; rendering rules in the delivery spec):
 
 - `POST /v1/sites/{site}/reports` - create a report registry row from
   current connect state with explicit content toggles; returns the
@@ -2655,11 +2404,9 @@ CLI codes:
   `status: "approved"` or `status: "denied"`. The approving session chooses
   the account; someone in two accounts switches account before approving.
   A connect lookup returns its site id, host, repository, rotation flag and
-  nullable refusal in `connect`. Suspension takes precedence over a standing setup refusal,
-  including a repository marked suspended and unlinking together. Otherwise
-  lookup reports `ci_token_refused`, `setup_pull_request_refused`, or
-  `repository_unlinking`, and approval answers the matching 409. Otherwise the approved code redeems for the connection
-  credential described above.
+  nullable refusal in `connect`. Approval checks site ownership, the first
+  scan, and whether the requested connection or rotation is eligible.
+  The approved code redeems for the connection bearer described above.
 - Code rows expire one day after their code expiry, or connection expiry
   when later. Account and site erasure cascade their decided code rows.
 
@@ -2802,9 +2549,8 @@ GitHub secret scanning:
   GitHub source vocabulary is stored as `unknown`.
   Malformed reports answer `400`, invalid signatures `401`, oversized
   bodies `413`, throttling `429`, and unavailable published keys `503`.
-- Personal, CI, and job tokens are revoked atomically with a
-  `token_found_in_public` security notice. A job-token report revokes
-  every token of that job. A connection-token report ends the connection
+- Personal and CI tokens are revoked atomically with a
+  `token_found_in_public` security notice. A connection-token report ends the connection
   by expiring its grant, atomically with a `cnx` notice naming the code id
   and its approving account. A completed or expired run still owes one
   notice. The label is the site's alias or host. The notice calls it a
@@ -2874,7 +2620,7 @@ deploy-during-commit, and scope-change-during-commit. The operation is
 idempotent by scan id and appears in the OpenAPI document's internal
 section with the same rigor as the public surface.
 
-## Notification settings, destinations, and outbound webhooks
+## Notification settings and destinations
 
 The delivery spec's user controls exist as revisioned resources, not
 prose:
@@ -2906,24 +2652,7 @@ destination_in_use` while any site references it, exactly as the
   Sites reference destinations from their
   notification settings; deleting a site removes its references,
   deleting the account removes the destinations.
-- **Outbound alert webhooks** are machine destinations with secrets:
-  secret minted and shown once, listed thereafter only as a
-  fingerprint, tested via an explicitly-marked signed test delivery,
-  rotated with a bounded dual-validity overlap so consumers can roll
-  without a delivery gap, deleted immediately. Deliveries are signed
-  in the [Standard Webhooks](https://www.standardwebhooks.com/)
-  format: `webhook-id` (the attempt id, stable across retries),
-  `webhook-timestamp` (each try's own send time), and
-  `webhook-signature` (`v1,` plus base64 HMAC-SHA256 over
-  `{webhook-id}.{webhook-timestamp}.{raw body}`, with both
-  generations' signatures space-separated during a rotation
-  overlap). The secret is shown as `whsec_` plus base64, and
-  receivers verify with any Standard Webhooks library, which also
-  refuses a stale timestamp, so a captured delivery cannot be
-  replayed.
-
-All three ride export as registry record types and erase in the
-cascade.
+  Both resources ride export as registry record types and erase in the cascade.
 
 ## Hosted scan freshness
 
@@ -3039,23 +2768,31 @@ CI token:
   job must grant `permissions: id-token: write`. A GitHub Actions submission
   that cannot obtain the witness fails visibly rather than silently entering
   the generic lane.
-- **App token pins.** The App's `SITECMD_CI_TOKEN` pins the linked repository's
-  `owner/name`, immutable repository ID, workflow path
-  `owner/name/.github/workflows/sitecmd.yml`, and exact constraint
-  `refs/heads/<default_branch>`. Connect reads the current default branch from
-  GitHub's installation repository listing when it prepares the pin. Connect
-  stores the workflow path and the keyed digest and key ID for the ref
-  constraint. When the App replaces a credential with the same repository ID
-  and workflow path, it carries over the previous stored ordering authority
-  if both credentials omit the ref constraint or the new ref verifies against
-  the previous pin. Re-provisioning after the linked token ID is cleared
-  searches this site's CI credentials for the same repository ID and workflow
-  path, including retained revoked credentials. Connect checks credentials
-  with the site's selected authority first. The first credential whose ref
-  pin verifies against the new ref, or whose ref constraint and the new one
-  are both absent, supplies its stored authority. The replacement pin is
-  computed under the active key. When no candidate matches, Connect derives
-  the authority for the new pins. Provisioning uses a workflow-pinned CI credential.
+- **Connection CI token pins.** The approved code supplies the repository
+  name. The CLI supplies the selected workflow path and default branch.
+  The server stores the workflow path and a keyed digest and key ID for
+  `refs/heads/<default_branch>`. The first verified `/sync/ci` upload binds
+  the immutable repository ID and selects its ordering authority. Until then,
+  `deployment-head` returns `ordering_authority: null` and
+  `submission_attestation: "github_oidc"`. The CLI sends that upload signed
+  and without ordering. It uses an authority furnished by a subsequent head
+  read to form future ordered claims, including after rotation.
+- **Ordered deployment writes.** The CLI reads `deployment-head` to
+  determine whether the token uses GitHub OIDC, including when the person
+  supplied ordering flags. For an ordered write using GitHub OIDC, it sends
+  the witness in `X-GitHub-OIDC-Token` on `POST /v1/sites/{site}/deployments`.
+  If it can't obtain the witness, it stops before posting the deployment.
+- **Witnessed commit SHA.** Deployment records and CI submissions carrying
+  a GitHub Actions witness send the full 40-character `commit_sha`. The
+  server checks it against the witness exactly. After reading the head for
+  a witnessed write, the CLI expands a short `--commit` in the checkout
+  and stops before requesting a witness or sending the write if it can't
+  resolve the prefix to one commit. Unattested writes preserve the supplied
+  `--commit` value.
+- **Runtime verification.** Completing a runtime or dead-click fix attempt
+  requires a `fix_commit_sha` attested by CI. A completion without attestation
+  answers `403 runtime_attestation_required`.
+
 - **Generic CI is `unattested`, permanently non-governing and
   non-causal.** Not `compatible`: that kind carries the RFC's
   known-ancestor-with-unchanged-files predicate, which an unverified
@@ -3070,24 +2807,13 @@ CI token:
   trusted workflow identity, and the submitted snapshot digest;
   until a provider's mechanism meets that bar, its submissions
   inform but never verify.
-- A stolen generic CI token therefore buys non-governing observation
-  submission; a stolen GitHub CI token buys nothing outside its
-  pinned workflow. The residual trust boundary is the pinned workflow
-  itself: a compromised trusted workflow can lie about its own
-  checkout, which is exactly the boundary every OIDC-based deploy
-  trust model shares, and is stated here so nobody mistakes the
-  guarantee for more. A key rotation replaces the App's CI token in the
-  repository setup pass after the provisioning report commits. The pass
-  revokes the predecessor after GitHub accepts the replacement.
-
-Manifest publication verifies the allowlisted workflow and exact ref. Stored
-publisher provenance contains the repository identity, commit SHA, and the
-workflow path before `@`.
+  The CI credential's workflow pins apply to the provenance checks on signed
+  uploads. The server matches the witnessed SHA to the deployment's commit SHA.
 
 ## Storage
 
 Connect stores its accounts, membership, subscriptions, sites, findings,
-alerts, delivery attempts, reports, and fix jobs in Postgres through the
+alerts, delivery attempts, and reports in Postgres through the
 `HYPERDRIVE` binding. Hyperdrive query caching is disabled so reads after
 writes reflect current credentials and state. Each invocation opens a
 postgres.js client and binds SQL values as parameters. Submission writes
@@ -3564,7 +3290,7 @@ storage contract specifies:
 
 Connect has one hosted subscription offering. Entitlement reads
 `subscriptions`, which the Stripe refresh updates. `trialing` and `active`
-allow watching, fix-job dispatch, and adding sites. `past_due` allows
+allow watching, and adding sites. `past_due` allows
 watching but refuses dispatch and adding sites. `canceled`, `unpaid`,
 `incomplete`, `incomplete_expired`, `paused`, and no subscription allow none
 of those operations. A self-hosted Connect with `SELF_HOSTED=1` has no
@@ -3691,8 +3417,7 @@ over the UTF-8 encoding of
 `sitecmd-publish-authority-v2\0<repository id>\0<workflow path>\0<ref-pin HMAC hex>`.
 Each `\0` represents one NUL byte. The last component is the stored lowercase
 HMAC hex or the empty string for an unpinned workflow. The SHA-256 output is
-lowercase hexadecimal. Equivalent App token replacements retain the stored
-authority as described in CI provenance binding. A generic CI credential has
+lowercase hexadecimal. A replacement credential binds its authority on its first verified upload. A generic CI credential has
 no authority.
 
 An environment can have one active authority, independent of its deployment
@@ -3708,16 +3433,10 @@ returns `400 malformed_request`. The response reports the selected
 `GET /v1/sites/{site}/deployment-head`. The transition is idempotent, guarded by
 `based_on_epoch`, and recorded in site events.
 
-When GitHub accepts the new workflow-pinned App CI token during repository
-setup, Connect revokes the previous credential if present and selects the
-new credential's authority if no live credential holds the site's selection.
-Revocation, recording the new token write, and any selection and
-`ordering_authority_changed` event commit in the same transaction. Automatic
-selection follows the same epoch and seed rules as the PUT. A selection held
-by a live credential stays in place.
-An equivalent App credential replacement carries over the authority without
-another event. Manual and generic credentials never auto-select. Use the PUT
-to switch authorities.
+A connection credential selects its authority on binding when no active
+credential holds the site's selection. The same authority keeps its epoch
+when a credential is replaced with equivalent pins. Use the PUT to switch
+authorities manually.
 
 Facts are evaluated against the authority under which they arrive: facts
 from a non-authoritative namespace or from an earlier epoch are recorded
@@ -3835,55 +3554,24 @@ Retention values, v1. This spec is the authority for these numbers; the
 trust and privacy pages must state them, and the guardrail in the
 disclosure section keeps the two in agreement.
 
-| Data                                               | Retention                                                                               |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Current state (groups, occurrence records)         | Life of the connected site, compacted                                                   |
-| Current deployment head and ordering watermarks    | Life of the connected site                                                              |
-| Events, observations, deployments, alerts          | 90 days                                                                                 |
-| Disconnected-site state                            | 30 days after disconnect, then expired                                                  |
-| Idempotency-Key records (key stored as a hash)     | 24 hours                                                                                |
-| Route profiles (signatures, MAC salt)              | Life of the site; 180-day route compaction is not implemented                           |
-| Measurement series                                 | 90 days                                                                                 |
-| Notification settings, alert webhooks              | Life of the connected site                                                              |
-| Destinations (account-level)                       | Life of the account or explicit delete                                                  |
-| Report registry rows                               | Life of the site; links by their TTL                                                    |
-| Coalescing generation watermark                    | Life of the site; survives disconnect, resets only with erasure                         |
-| `delivery_attempt` rows (every delivery class)     | 7 days after terminal outcome, then deleted                                             |
-| Personal tokens                                    | Live until revoked; deleted 30 days after revocation                                    |
-| Security notices                                   | Pending until drained; deleted 30 days after draining                                   |
-| GitHub connections and administered repository ids | Until the person authorizes again, the installation is removed or the account is erased |
-| Erasure receipts (see contents below)              | 1 year                                                                                  |
-
-Account erasure captures every installation
-its connections or linked repositories name before deleting its connection
-records, including installations with no linked repository. It removes each
-installation unless another SiteCMD account still has a connection or linked
-repository using it. Site erasure also keeps an installation while anyone in
-the site's account has a connection to it or another linked repository uses
-it. A retained installation with no erased repository creates no repository
-refusal.
-
-Before the erasure fence deletes any data, Connect records each captured
-cleanup once per scope and target in the erasure ledger, outside Postgres
-backups. Cleanup records hold only the scope, account, installation and
-optional repository ids. The scope entry also retains its real erasure job
-id, requested and fence instants, and fixed start reason. An undecided cleanup
-remains owed until its step settles. A capture that changes between preflight
-and the fence is refused as `concurrent_write`. The site confirmation answers
-`409`; a daily start logs the conflict and retries on its next run. Retrying
-records the new target before another fence.
-
-After a restore, the database pass leaves existing captured steps on their
-real jobs. Missing work is reconstructed under the job named by its scope
-entry. With no captured step, an entry whose scope is absent or has no job
-record is skipped because nothing is owed. Restore leaves notice and mail
-timestamps unchanged and makes no GitHub request. GitHub cleanup is excluded
-from the restore's `provider_deletions` count and does not delay the end of
-restore mode. After serving resumes, the ordinary erasure pass clears repository
-secrets before deciding about the installation, using its usual installation
-lock, current connection and repository checks, retries and notices. Removal
-stays pending until that pass reads GitHub's `404`; a stalled removal holds
-its erasure receipt pending while the restored service serves requests.
+| Data                                            | Retention                                                       |
+| ----------------------------------------------- | --------------------------------------------------------------- |
+| Current state (groups, occurrence records)      | Life of the connected site, compacted                           |
+| Current deployment head and ordering watermarks | Life of the connected site                                      |
+| Events, observations, deployments, alerts       | 90 days                                                         |
+| Disconnected-site state                         | 30 days after disconnect, then expired                          |
+| Idempotency-Key records (key stored as a hash)  | 24 hours                                                        |
+| Route profiles (signatures, MAC salt)           | Life of the site; 180-day route compaction is not implemented   |
+| Measurement series                              | 90 days                                                         |
+| Notification settings                           | Life of the connected site                                      |
+| Destinations (account-level)                    | Life of the account or explicit delete                          |
+| Report registry rows                            | Life of the site; links by their TTL                            |
+| Coalescing generation watermark                 | Life of the site; survives disconnect, resets only with erasure |
+| `delivery_attempt` rows (every delivery class)  | 7 days after terminal outcome, then deleted                     |
+| Personal tokens                                 | Live until revoked; deleted 30 days after revocation            |
+| Security notices                                | Pending until drained; deleted 30 days after draining           |
+| Repository link                                 | Until the repository is unlinked or the site is erased          |
+| Erasure receipts (see contents below)           | 1 year                                                          |
 
 **The export record registry, v1.** Connect's Postgres data families are
 classified into exactly one of four classes, and the classification
@@ -3896,8 +3584,7 @@ itself is part of this registry:
   `measurement_sample`, `route_profile` (signatures and revisions,
   never the MAC key), `verified_good_profile`,
   `notification_settings` (including its destination references),
-  `alert_webhook` (metadata and secret
-  fingerprint, never the secret), `report_registry_row` (including
+  `report_registry_row` (including
   the stored report projection), `token_metadata` (scopes,
   timestamps, watermarks, never secrets), `site_metadata`, and -
   account export only - `destination` (with verification,
@@ -3905,13 +3592,7 @@ itself is part of this registry:
   `slot_lease` (site, release time),
   `account_settings`, `member` (provider identifiers and membership),
   `subscription`, `personal_token` (metadata, never its hash or secret),
-  `personal_token_site`, `github_connection` and
-  `github_connection_repository`. The two GitHub record types are
-  account-scoped: the former exports the account and person provider ids,
-  installation id, GitHub user id, state and connection/update times; the
-  latter exports the same account/person/installation key and each
-  administered repository id. Replacing a person's authorization replaces
-  their repository rows too.
+  `personal_token_site`.
 - **Operational** is service telemetry about the tenant's traffic,
   not tenant content, excluded from export with its retention stated:
   `security_notices` contains internal token identifiers and a closed
@@ -3937,8 +3618,8 @@ itself is part of this registry:
   empty for pure account-scope classes); the **source key** - a
   **closed per-class tuple that includes the target identity**:
   `(class, target, dedup basis, generation)`, where target is the
-  destination id or webhook endpoint id and the dedup basis is
-  **closed per class, enumerated here for all eight**: immediate
+  destination id and the dedup basis is
+  **closed per class**: immediate
   alert `(site, observation)`; storm summary
   `(site, 55-minute window index)`; digest
   `(account, destination, mode, cadence, window)`; confirmation and
@@ -3947,8 +3628,7 @@ itself is part of this registry:
   `(site, notification_revision)`; security notice
   `(security notice id, notice kind)`; fresh-link resend
   `(alert, destination)`, each rate-limited human click a new
-  generation; webhook `(site, observation)` for alert deliveries
-  and `(endpoint, test idempotency key)` for explicit test sends.
+  generation.
   The **delivery generation** increments on every replacement
   attempt - supersede, erasure rebuild, integrity re-render - and
   is the axis outcomes order on; the **dispatch generation**
@@ -3962,13 +3642,9 @@ itself is part of this registry:
   reductions reference; `(attempt, dispatch_generation)` is what
   pointers carry. Unique, so
   creating the same attempt twice converges on one row instead of
-  two sends, while one leaked-token notice **per verified destination**
-  and one alert **per webhook endpoint** stay distinct rows rather
-  than collapsing under a target-blind constraint; the destination
-  or webhook endpoint reference **plus
-  the authorization revisions in force at creation** - destination
-  revision, notification-settings revision, endpoint secret
-  generation, and alert mode, held **per dependency for multi-site
+  two sends. References retain the destination and the authorization
+  revisions in force at creation: destination revision, notification-settings
+  revision, and alert mode, held **per dependency for multi-site
   classes**: a digest's site-dependency set stores one
   authorization snapshot per member
   (`{site, erasure_epoch, notification_revision, alert_mode, destination}`),
@@ -4032,17 +3708,7 @@ itself is part of this registry:
   never part of any body. **Frozen requests have fixed per-class size
   ceilings enforced before insertion**, measured on the **sealed
   body as stored** (IV, ciphertext, and tag included; the protected
-  header and `kid` are not counted): **256 KB per email-class attempt**
-  (the report-projection precedent) and **64 KB per webhook
-  attempt** - fixed here, not operational configuration, because a
-  valid observation can carry 50,000 occurrences and no path may
-  serialize an unbounded record into a row. Email bodies cannot
-  reach the ceiling by construction (counts and classes, never
-  occurrence lists); webhook payloads are a versioned bounded
-  projection with **deterministic overflow selection** - members
-  ordered by severity, then class, then stable identity, truncated
-  at the ceiling with an explicit `overflow: {dropped}` count, so
-  two renders of the same alert drop the same members. When
+  header and `kid` are not counted): **256 KB per email-class attempt**. When
   insertion would still fail (a bug, by definition), the runtime
   outcome is a delivery, not only an alarm: the attempt is created
   with the class's **declared bounded fallback body**, one per
@@ -4060,12 +3726,7 @@ itself is part of this registry:
   falls back to its fixed informational sentence with the
   truncated alias; the leaked-token notice uses its original body as
   the fallback: token kind, label and source, the revocation statement,
-  and the desktop settings deep link. A job-token notice also states
-  that every token for the job is revoked. Webhooks fall back to
-  the bounded projection reduced
-  to counts with its overflow marker. The owner is still woken -
-  or the capability still delivered - while the integrity alarm
-  pages the operator.
+  and the desktop settings deep link.
   Maximum-size conformance fixtures pin the ceilings and the
   fallback. Then: the deterministic
   idempotency key; claim, lease, and recorded-outcome state;
@@ -4105,9 +3766,7 @@ itself is part of this registry:
   claim), duplicate pointers, DLQ arrival with prompt redispatch,
   and Queue expiry. Unknown-outcome reconciliation is
   **provider-specific and named per connector**: Resend follows the
-  same-key replay contract above; outbound webhooks have no
-  idempotency contract at all, so an expired webhook claim closes
-  as `outcome_indeterminate` directly, without replay. **Queue
+  same-key replay contract above. **Queue
   messages for any delivery class carry no
   tenant content at all** - only the attempt row id, the scope
   fence (erasure epoch), and the **expected `dispatch_generation`
@@ -4125,8 +3784,7 @@ itself is part of this registry:
   acceptance is the delivery linearization point**. **A claim
   revalidates authorization, never merely existence**: the frozen
   body is immutable but eligibility is not - an unsubscribe,
-  suppression, destination reassignment, alert-mode change, or
-  webhook deletion or rotation can land between creation and claim,
+  suppression, destination reassignment, or alert-mode change can land between creation and claim,
   and a claim that checks only the row and the fences would send
   yesterday's authorized mail into today's revoked channel. The
   claim CAS therefore re-evaluates the delivery spec's complete
@@ -4207,16 +3865,7 @@ itself is part of this registry:
   exists; never sent (fenced before any claim, refused terminally,
   or closed `superseded` by the claim-time revalidation); or
   indeterminate - initiated strictly before `send_quiesced_at`,
-  with the provider-side outcome unknowable, **and honest
-  per connector about multiplicity**: for mail, possibly delivered
-  once (the idempotency key bounds it); for webhooks, possibly
-  delivered zero, one, or several times - **best-effort with
-  bounded retries**, named as such, because bounded retries with
-  persistent-failure auto-disable guarantee neither delivery nor
-  singleness, and the spec says so rather than promising either
-  "exactly once" or "at least once", both of which this connector
-  cannot keep - which is why every webhook payload carries a stable
-  delivery id for cooperative receiver deduplication. The receipt
+  with the provider-side outcome unknowable. Resend's idempotency key bounds duplicate sends. The receipt
   attests "no send initiated after `send_quiesced_at`, and none
   ever will be" - never "no provider finished one after this
   timestamp", a claim that would need a provider-side processing
@@ -4228,8 +3877,7 @@ itself is part of this registry:
   delivery the service initiates - immediate alerts, digests and
   storm summaries, destination confirmation and re-verification
   mail, courtesy notes, security notices, fresh-link resends from
-  the public fallback page, and outbound alert webhooks with their
-  retries - is initiated only through a scoped, claimed attempt row
+  and the public fallback page - is initiated only through a scoped, claimed attempt row
   governed by `admission_fenced_at`, in the delivery classes the
   delivery spec enumerates; a send path outside the machinery would
   be a delivery no fence covers, racing erasure into a
@@ -4397,8 +4045,7 @@ visible backpressure, never silent dropping.
   section's barrier rule), the site's records in the account's
   write coordinator - activation clocks, terminal outcomes, and
   attempt identifiers, keyed by site-dependency set and purged
-  through the coordinator behind the fence, siblings untouched -
-  outbound alert webhooks and their secrets, report registry rows
+  through the coordinator behind the fence, siblings untouched -, report registry rows
   (rendering a revoked-and-erased report's surviving link fails at
   the registry check), and
   credential rows for the site, plus the site's deletable R2
@@ -4475,10 +4122,7 @@ visible backpressure, never silent dropping.
   **alert content-mode reductions** (private to minimal is a
   disclosure reduction: restoring behind it must not recreate
   private-mode deliveries carrying alias, severity, and cause -
-  minimal wins); report revocations; webhook deletions, secret
-  rotations, and
-  **auto-disable** (restoring behind an auto-disable must not
-  resume delivery to a dead endpoint); fingerprint-key rotation
+  minimal wins); report revocations; fingerprint-key rotation
   completion and ordering-authority transitions (evidence
   authority is authority); capability consumption (a redeemed
   nonce or consumed token must never be un-consumed by a restore);
@@ -4515,8 +4159,6 @@ visible backpressure, never silent dropping.
   | Mute / severity floor / cadence change  | removing | Replay                                                                                                                                                                                                                                                                          |
   | Content-mode reduction                  | removing | Replay; minimal wins                                                                                                                                                                                                                                                            |
   | Report revocation                       | removing | Replay                                                                                                                                                                                                                                                                          |
-  | Webhook deletion / auto-disable         | removing | Replay                                                                                                                                                                                                                                                                          |
-  | Webhook secret rotation                 | compound | Revocation replays, activation aborts (endpoint visibly disabled, never quietly dual-valid)                                                                                                                                                                                     |
   | Fingerprint-key rotation completion     | adding   | Abort; the rotation protocol re-runs its own completion                                                                                                                                                                                                                         |
   | Ordering-authority transition           | adding   | Abort; never replayed from a lost CAS                                                                                                                                                                                                                                           |
   | Capability consumption                  | removing | Replay; consumed stays consumed                                                                                                                                                                                                                                                 |
@@ -4930,8 +4572,9 @@ instruction. The new token is then stored, an earlier token it overwrote stays
 live and unnamed, and following the instruction revokes the stored token.
 Closing this window needs a cancellable save.
 
-`sitecmd connect <url> [--repo owner/name] [--rotate]` also accepts
-`--connect-origin <url>` and `--path <PATH>`. It attaches the selected checkout
+`sitecmd connect <url>` accepts `--repo owner/name`, `--rotate`,
+`--branch <NAME>`, `--workflow <PATH>`, `--connect-origin <url>`, and
+`--path <PATH>`. It attaches the selected checkout
 to the verified site the dashboard created. Both the supplied address and
 Connect's `site_url` use `url::Url` as their sole URL parser. The parsed scheme
 must be HTTPS, with no username or password, no non-default port, and a host.
@@ -4940,6 +4583,13 @@ form is accepted. Raw control characters remain forbidden at the command
 boundary, independently of URL normalization. The command requires a Git
 checkout with a HEAD, then resolves the repository from the flag or its GitHub `origin` (HTTPS, scp-style SSH, or SSH
 URL). The address becomes `https://<lowercased host>` with its path dropped.
+Without `--branch`, the CLI reads `refs/remotes/origin/HEAD` and asks for
+the default branch if the ref is missing. Without `--workflow`, it asks
+which file to use. If the checkout has one valid workflow file, the person
+confirms it by pressing Enter or typing y. The CLI prints the chosen workflow
+and default branch before requesting a code. A checkout with no eligible
+workflow stops before requesting a code. Approval and secret setup require
+an interactive terminal.
 
 The CLI generates a 32-byte fingerprint key and its commitment, audits the
 checkout, and builds a snapshot from the checkout's HEAD. If coverage is
@@ -4953,91 +4603,32 @@ waits under the same polling rules as login. On approval it uses the answer's
 success messages. It sets the approved key version and sends
 `POST /v1/connect/baseline`. An applied or
 bootstrapped receipt must name that key version. The CLI reports a nonzero
-`withheld_routes` count to stderr. A refusal stops before requesting a secrets
-token or writing any repository secret. Only the approved
-code-flow and connection-use details, or the signed key-epoch details, can
-supply the baseline refusal reason. The code alone selects that reason,
-without a separate HTTP-status guard. Other codes, including unauthorized and
-unavailable, local transport errors and empty problem details use the approved
-standalone recovery sentence: "SiteCMD couldn't
-save this repository's first scan. Nothing was written to {repository}. Try
-the same command again." The permitted reason codes are `code_not_found`,
-`authorization_pending`, `slow_down`, `access_denied`, `expired_token`,
-`baseline_recorded`, `baseline_required`, `connection_spent`,
-`github_not_connected`, `stale_key_version`, `key_commitment_mismatch`,
-`unclaimed_key_version` and `rotation_incomplete`.
+`withheld_routes` count to stderr. A refusal stops before requesting a CI
+token or adding secrets. A `401 unauthorized` at any connection step tells
+the person to run connect again.
 
-Only after the baseline receipt does the CLI request the secrets token.
-Repository-admin, suspension and GitHub-unavailable refusals select their CLI
-recovery sentences by code, even without detail. At both secret doors only
-`ci_token_refused`, `setup_pull_request_refused`, `repository_unlinking`,
-`baseline_required`, `connection_spent` and `github_not_connected` may print
-Connect's sanitized nonempty detail on its own. Both doors map suspension to
-the CLI sentence including the unsuspend instruction. All other codes, absent
-detail or a transport failure use "SiteCMD couldn't finish connecting
-{repository}. Run the same command again." The versioned plaintext export contains the
-approved site ID, fingerprint key, and key version. The CLI seals it once with GitHub's repository public key in
-a libsodium-compatible sealed box and writes it to `SITECMD_CONNECTION`.
-The CLI retries transient failures fetching the secrets token, reading the
-public key, and writing the secret. The key, export, and owned token buffers
-use zeroizing memory during provisioning. The CLI measures the plaintext
-JSON length before writing the export to a pre-sized zeroizing buffer, so the
-buffer does not grow while the key is written. Received application buffers
-and formatted bearer temporaries are zeroizing; HTTP header storage and
-reqwest, hyper and TLS transport buffers can retain copies outside application
-zeroization. By-value key copies on the stack remain best effort. Repository
-display text is printable and
-capped at 200 characters; raw response fields never become diagnostics.
+After the baseline, the CLI requests `POST /v1/connect/ci-token`. It encodes
+the versioned JSON export in a zeroizing buffer. The CLI offers `gh` when
+`gh auth status` and the repository's Actions public-key probe succeed. It
+calls `gh secret set` only after an affirmative answer and sends each value
+on stdin. With no usable `gh`, a declined prompt, or a first write failure,
+it shows the repository's Actions secret settings link and each value once.
+Every GitHub CLI call has a 15-second timeout. A timeout uses manual setup,
+even when the first secret was written. If either value exceeds 512 bytes,
+the CLI shows both values for manual setup. The person presses Enter after
+adding the secrets or types q to quit. The quit response accepts either case
+and surrounding whitespace. Any other text repeats the prompt without
+showing the values again. A definitive second-write failure, EOF, or quitting
+leaves the provisioning report unsent and instructs the person to run the
+command again.
 
-Every path receiving an installation token attempts its GitHub revocation,
-including preparation, public-key and secret-write failures. A successful
-secret write allows `POST /v1/connect/secrets-provisioned`, which reports
-whether revocation succeeded. An accepted `200` report records the CLI's
-connection secret and commits any staged rotation. The CLI prints the
-secret-write confirmation and exits 0 for either `provisioned` value. A
-`false` receipt means the repository setup pass still has to write or replace
-the CI token. The CLI also prints "SiteCMD will write SITECMD_CI_TOKEN
-automatically."
-Within this invocation the report is retryable on a transport or response-read
-failure, `409 request_in_progress`, `429`, or `5xx`. The CLI makes at most four
-attempts. It waits the `Retry-After` delay when supplied, capped at 30 seconds.
-The fallback delays for the three retries are 2, 4, and 8 seconds. Connect
-accepts one report per connection and replays the saved receipt. The report
-body and its actual revoke result are unchanged across retries.
-Provisioned-door refusals use the same six-code detail allowlist and suspension
-instruction as the secrets-token door. Everything else, including unauthorized
-and exhausted retries, uses the connection recovery sentence for initial setup.
-After a rotation saves `SITECMD_CONNECTION`, the fallback confirms the saved
-secret and says "SiteCMD couldn't confirm the new key. If the report didn't go
-through, SiteCMD still uses the old key and GitHub has the new value. In that case,
-CI submissions will fail until you run sitecmd connect <url> --rotate again. Wait for
-this attempt to expire before retrying. It expires within an hour."
-For a first connection, the final success line follows the report's `workflow_state`: `installed`
-confirms the workflow is in place, `setup_pr_closed` explains that fixes await
-its workflow, and `setup_pending`, `setup_pr_open` or an unknown state use the
-setup-pull-request instruction. An approved rotation confirms that the old
-`SITECMD_CONNECTION` value no longer works.
-Setup code requests and polling are public doors; no personal token or
-repository-selected credential origin enters this flow. A retry requests a
-new code and key. After the first connection's baseline, Connect may approve
-the next key version without an explicit rotate flag. For an unfinished staged
-rotation, retry after the attempt expires.
-
-`sitecmd connect` exits 0 after an accepted provisioning report, including incomplete
-App CI-token provisioning, 1 on code denial or expiry, and 2 on parsing,
-validation, transport or other refusal errors. A kill between installation-token
-issuance and revocation can leave that secrets-write token live for up to one
-hour. The CLI holds it in memory only and cannot guarantee remote revocation
-after process termination.
-
-A single GitHub PUT replaces `SITECMD_CONNECTION`. The rotation baseline
-leaves the old key active until the provisioning report commits. After the
-baseline, a failure before the secret is saved during an approved rotation
-exits 2 with "SiteCMD couldn't save the new key to GitHub. GitHub still has
-the old value and the old key is still active, so CI keeps working. Run sitecmd
-connect --rotate again after this attempt expires, which can take up to an hour."
-Suspension and GitHub disconnection keep their recovery instructions at either
-secrets door.
+The provisioning report is a bodyless POST. It returns `{}`. Transient
+issuance and report failures retry up to four attempts with the service's
+`Retry-After` capped at 30 seconds or fallback delays of 2, 4, and 8 seconds.
+A retry does not display the secrets again. Rotation takes effect on the
+first CI request authenticated with the replacement token after the report.
+`sitecmd connect` exits 0 after the report, 1 after denied or expired approval or an
+expired connection, and 2 on other failures.
 
 The CLI builds connected Code Scan snapshots in memory for `connect`,
 `connected --submit`, and `gate`. Snapshots carry the module manifest digest,
@@ -5051,8 +4642,8 @@ supplies the ordering flags. CI submissions carry code evidence and deployment
 facts. Connect assigns CI occurrence provenance and sequences accepted events.
 
 Connection exports carry plaintext site metadata and a project fingerprint
-key. During provisioning the CLI stores the export only in the repository's
-GitHub secrets as `SITECMD_CONNECTION`. CI credentials are supplied separately.
+key. The person adds the export as `SITECMD_CONNECTION` and the separate CI token
+as `SITECMD_CI_TOKEN`.
 Key rotation and lifecycle mutations are subject to the service's authorization rules.
 
 ## Disclosure contract
@@ -5184,9 +4775,9 @@ The implementation contract rests on these decisions:
     timestamps never break ties. Each environment can have one active
     ordering authority with a concrete identity
     `{ kind, authority_id, epoch }`, stored as environment state
-    independent of the head. After GitHub accepts the new App CI token and
-    setup revokes the previous credential if present, setup selects the App
-    credential's authority when no live credential holds the selection. A signed-in
+    independent of the head. The first verified upload binds the replacement
+    credential's authority. It selects that authority when no active credential
+    holds the selection. A signed-in
     person can switch it through the epoch-guarded endpoint and supply a
     watermark or deployment as the new anchor. For an unseeded selection,
     the authority starts active with a watermark of 0 when the site has no

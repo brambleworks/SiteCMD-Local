@@ -13,8 +13,8 @@ and accepted decisions only.
   runs the precompiled module as native code.
 - `engineering/connected-service/connected-protocol-spec.md`: the connected-service wire contract,
   including the versioned `SITECMD_CONNECTION` export, incomplete connection baselines, approved
-  rotation decisions, dormant groups after key rotation, App CI authority selection, explicit
-  ordering seeds, the staged autofix workflow,
+  rotation decisions, dormant groups after key rotation, CI repository binding, explicit
+  ordering seeds,
   the one-check read that serves a hosted fix guide, and the site list's `last_scan_at` (the latest
   applied scan). No surface carries a score.
 - `engineering/connected-service/alert-delivery-spec.md`: alert and report delivery.

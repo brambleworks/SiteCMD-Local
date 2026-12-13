@@ -55,31 +55,6 @@ refusal_case!(
     "key_commitment_mismatch",
     KeyCommitmentMismatch
 );
-refusal_case!(
-    preserves_installation_suspended,
-    "installation_suspended",
-    InstallationSuspended
-);
-refusal_case!(
-    preserves_not_repository_admin,
-    "not_repository_admin",
-    NotRepositoryAdmin
-);
-refusal_case!(
-    preserves_ci_token_refused,
-    "ci_token_refused",
-    CiTokenRefused
-);
-refusal_case!(
-    preserves_setup_pull_request_refused,
-    "setup_pull_request_refused",
-    SetupPullRequestRefused
-);
-refusal_case!(
-    preserves_repository_unlinking,
-    "repository_unlinking",
-    RepositoryUnlinking
-);
 refusal_case!(preserves_unavailable, "unavailable", Unavailable);
 refusal_case!(preserves_rate_limited, "rate_limited", RateLimited);
 refusal_case!(preserves_code_not_found, "code_not_found", CodeNotFound);
@@ -130,11 +105,6 @@ refusal_case!(
     preserves_concurrent_write,
     "concurrent_write",
     ConcurrentWrite
-);
-refusal_case!(
-    preserves_github_not_connected,
-    "github_not_connected",
-    GithubNotConnected
 );
 refusal_case!(
     preserves_malformed_request,

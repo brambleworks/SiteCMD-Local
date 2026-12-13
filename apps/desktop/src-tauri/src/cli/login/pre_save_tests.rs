@@ -96,7 +96,7 @@ async fn interrupted_final_poll(failed_revoke: bool) {
     let interrupt = Interrupt::new();
     let event = interrupt.clone();
     let response = if failed_revoke {
-        fixture("secrets-unavailable")
+        fixture("unavailable")
     } else {
         (String::new(), "204 No Content")
     };
@@ -204,7 +204,7 @@ async fn login_recovery_prints_exact_approved_text_with_optional_reason() {
         ("could not write the private credential file", "Couldn't sign you in, because this computer couldn't save your sign-in (the credentials file couldn't be written). Delete the newest token on your account's Personal tokens page, then run `sitecmd login` again."),
         ("could not save to the system credential store", "Couldn't sign you in, because this computer couldn't save your sign-in. Delete the newest token on your account's Personal tokens page, then run `sitecmd login` again."),
     ] {
-        let mut double = ConnectDouble::serve(vec![fixture("issued"), fixture("login"), fixture("secrets-unavailable")], None, &[]).await;
+        let mut double = ConnectDouble::serve(vec![fixture("issued"), fixture("login"), fixture("unavailable")], None, &[]).await;
         let interrupt = Interrupt::new();
         let store = ImmediateFailure { interrupt: interrupt.clone(), reason };
         let mut stdout = Vec::new();

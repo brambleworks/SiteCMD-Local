@@ -316,27 +316,6 @@ fn ci_deployments_path(site_id: &str) -> [&str; 4] {
     ["v1", "sites", site_id, "deployments"]
 }
 
-impl ConnectedServiceClient {
-    /// Request GitHub's short-lived workload witness when this command is
-    /// running inside Actions. A GitHub job without id-token permission fails
-    /// visibly instead of silently downgrading a governing submission.
-    pub async fn github_actions_oidc_token(
-        &self,
-        submission_attestation: CiSubmissionAttestation,
-    ) -> Result<Option<Zeroizing<String>>, String> {
-        let audience = self.origin();
-        let Some(request) = github_actions_oidc_request(
-            submission_attestation,
-            |name| std::env::var(name).ok(),
-            &audience,
-        )?
-        else {
-            return Ok(None);
-        };
-        request.send().await.map(Some)
-    }
-}
-
 impl GitHubActionsOidcRequest {
     pub(crate) async fn send(self) -> Result<Zeroizing<String>, String> {
         const UNREACHABLE: &str = "GitHub's OIDC provider could not be reached";
@@ -388,11 +367,19 @@ impl ConnectedServiceClient {
         &self,
         site_id: &str,
         facts: &DeploymentFacts,
+        github_oidc_token: Option<&str>,
         sleep: impl Fn(Duration) -> BoxFuture<'static, ()>,
     ) -> Result<DeploymentReceipt, ConnectedServiceError> {
         let url = self.url(&ci_deployments_path(site_id))?;
-        self.post_retrying(url, None, facts, None, API_TIMEOUT_SHORT, sleep)
-            .await
+        self.post_retrying(
+            url,
+            None,
+            facts,
+            github_oidc_token,
+            API_TIMEOUT_SHORT,
+            sleep,
+        )
+        .await
     }
 
     /// Submit the typed CI envelope, deriving idempotency from its wire bytes.

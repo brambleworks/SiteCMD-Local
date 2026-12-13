@@ -67,15 +67,12 @@ the timer's supported range.
   (`/tools/scripts/audit/check-rust-dependency-policy.mjs`).
 - `pnpm audit:deps:rust` fails on a yanked crate in `Cargo.lock` as well as on an unexpected
   advisory, and names the crate either way (`/tools/scripts/format-rust-audit-finding.mjs`).
-- `deny.toml` and `/tools/scripts/audit-rust-deps.mjs` accept one advisory, RUSTSEC-2026-0620
-  (curve25519-dalek's AVX-512 backend, which 4.x builds only on nightly), until crypto_box moves to
-  curve25519-dalek 5.1. The audit script fails once the advisory stops being reported, so the
-  exception is removed then.
 - No engine source path or engine crate name enters the tree:
   `/tools/scripts/lib/publication-history-rules.mjs`, run by the public tree check.
-- The CLI and runtime versions match each other and `Cargo.lock`, and every member declares
-  `rust-version = "1.95.0"`: `/tools/scripts/lib/guardrail-version-sync-rules.mjs`. Bump versions
-  with `pnpm release <version>`.
+- The CLI and runtime versions match each other and `Cargo.lock`, are never lower than the
+  newest release in `/CHANGELOG.md`, and every member declares `rust-version = "1.95.0"`:
+  `/tools/scripts/lib/guardrail-version-sync-rules.mjs`. Bump versions with
+  `pnpm release <version>`.
 - The toolchain pin stays explicit, and the toolchain and cargo-deny graph cover every shipped
   CLI target: `/tools/scripts/audit/check-rust-toolchain.mjs`.
 - Rust files stay within line budgets (`/tools/scripts/lib/guardrail-rust-loc-rules.mjs`), and
@@ -103,11 +100,12 @@ cargo fmt --check --all
 Add `-p <package>` for one crate and `-- <test_name>` for one test. CI also runs doctests with
 `cargo test --locked --doc --workspace` and checks the workspace on Rust 1.95.0.
 
-Release preflight runs nextest with the pinned module and the `release-real` profile in
-`.config/nextest.toml`. Start test names and dedicated fixture helpers with `standin_` when they
-rely on the stand-in's synthetic rules, findings, or responses. The `release-real` profile excludes
-those tests and runs the embedded module's ABI and import checks. The `ci` profile runs the full
-workspace with the stand-in in preflight, and the required CI workflow uses the full stand-in suite.
+Release preflight and the engine pin workflow run nextest with the pinned module and the
+`release-real` profile in `.config/nextest.toml`. Start test names and dedicated fixture helpers
+with `standin_` when they rely on the stand-in's synthetic rules, findings, or responses. The
+`release-real` profile excludes those tests and runs the embedded module's ABI and import checks.
+The `ci` profile runs the full workspace with the stand-in in preflight, and the required CI
+workflow uses the full stand-in suite.
 
 ## Boundaries
 
@@ -117,7 +115,7 @@ workspace with the stand-in in preflight, and the required CI workflow uses the 
 - The ABI between this workspace and the module is `crates/protocol/src/engine_abi/`.
 - The connected service implements the other side of the wire types in `crates/protocol/src/sync/`,
   specified in `/docs/engineering/connected-service/connected-protocol-spec.md`.
-- Connected-service and GitHub requests use Hyper's system proxy matcher through `hyper-util`,
+- Connected-service and GitHub Actions OIDC requests use Hyper's system proxy matcher through `hyper-util`,
   the same dependency reqwest uses for proxy selection.
 - `/.github/workflows/release.yml` builds `sitecmd-cli` for macOS universal, static musl Linux
   x86_64 and arm64, and Windows x86_64. `/packaging/npm/` and `/install.sh` distribute the result.

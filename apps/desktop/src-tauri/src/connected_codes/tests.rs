@@ -218,7 +218,7 @@ async fn repeated_transient_poll_failures_do_not_extend_the_approval_deadline() 
     authorization.expires_in = 45;
     let elapsed = Cell::new(Duration::ZERO);
     let sleeps = std::cell::RefCell::new(Vec::new());
-    let unavailable = fixture("secrets-unavailable")["body"].to_string();
+    let unavailable = fixture("unavailable")["body"].to_string();
     let responses = vec![(unavailable, "503 Service Unavailable"); 4];
     let (answer, requests) = respond_during(responses, async |origin| {
         let client =
@@ -256,7 +256,7 @@ async fn every_vendored_fixture_deserializes_as_its_wire_type() {
     // Bug: CLI response types can drift from Connect while both test suites pass.
     let provenance = fixture("provenance");
     let files = provenance["files"].as_array().unwrap();
-    assert_eq!(files.len(), 26);
+    assert_eq!(files.len(), 17);
     for entry in files {
         let name = entry["file"]
             .as_str()
@@ -293,18 +293,6 @@ async fn every_vendored_fixture_deserializes_as_its_wire_type() {
                 assert_eq!(body["withheld_routes"].as_u64(), Some(0));
                 assert_eq!(receipt.withheld_routes, 0);
             }
-            "secrets-token" => {
-                serde_json::from_value::<SecretsToken>(body).unwrap();
-            }
-            "secrets-provisioned"
-            | "secrets-provisioned-installed"
-            | "secrets-provisioned-setup-pr-closed" => {
-                let receipt = serde_json::from_value::<ProvisionedReceipt>(body.clone()).unwrap();
-                assert_eq!(
-                    receipt.workflow_state,
-                    body["workflow_state"].as_str().unwrap()
-                );
-            }
             _ => {
                 let problem: CodeProblem = serde_json::from_value(body).unwrap();
                 assert!(!problem.code.is_empty());
@@ -320,9 +308,11 @@ fn debug_output_never_contains_device_or_bearer_secrets() {
     let auth = authorization();
     assert!(!format!("{auth:?}").contains("DEVICECODEFIXTURE"));
     assert_eq!(format!("{:?}", auth.device_code), "DeviceCode(***)");
-    let secrets: SecretsToken =
-        serde_json::from_value(fixture("secrets-token")["body"].clone()).unwrap();
-    assert!(!format!("{secrets:?}").contains("ghs_FIXTURE"));
+    let secrets: CiToken = serde_json::from_value(serde_json::json!({
+        "token":"sitecmd_ci_FIXTURE", "repository":"example-org/example-site"
+    }))
+    .unwrap();
+    assert!(!format!("{secrets:?}").contains("sitecmd_ci_FIXTURE"));
     for name in ["login", "connect"] {
         let answer: PollAnswer = serde_json::from_value(fixture(name)["body"].clone()).unwrap();
         assert!(!format!("{answer:?}").contains("FIXTURE"));
@@ -358,96 +348,53 @@ async fn code_request_sends_build_metadata_and_connect_fields() {
 
 #[tokio::test]
 async fn connection_routes_use_connection_bearer_and_preserve_baseline() {
-    // Bug: setup calls can send the personal bearer or alter the signed baseline.
-    let (client, captured) = server(&[
-        "baseline-bootstrapped",
-        "secrets-token",
-        "secrets-provisioned",
-    ])
-    .await;
-    let baseline = baseline();
-    let body = serde_json::to_string(&baseline).unwrap();
+    let (client, captured) = server_wires(vec![
+        fixture("baseline-bootstrapped"),
+        serde_json::json!({"status":200,"body":{"token":"sitecmd_ci_FIXTURE","repository":"example-org/example-site"}}),
+        serde_json::json!({"status":200,"body":{}}),
+    ]).await;
+    let bearer = "sitecmd_cnx_FIXTURE";
     assert_eq!(
         client
-            .connect_baseline("connection-fixture", &baseline)
+            .connect_baseline(bearer, &baseline())
             .await
             .unwrap()
             .key_version,
         1
     );
-    assert_eq!(
-        client
-            .connect_secrets_token("connection-fixture")
-            .await
-            .unwrap()
-            .repository,
-        "example-org/example-site"
-    );
-    let receipt = client
-        .connect_secrets_provisioned("connection-fixture", true)
-        .await
-        .unwrap();
-    assert!(receipt.provisioned);
-    assert_eq!(receipt.workflow_state, "setup_pr_open");
+    let body = CiTokenRequest {
+        default_branch: "main".parse().unwrap(),
+        workflow: ".github/workflows/sitecmd.yml".parse().unwrap(),
+    };
+    let token = client.connect_ci_token(bearer, &body).await.unwrap();
+    assert!(token.token.as_str() == "sitecmd_ci_FIXTURE");
+    client.connect_secrets_provisioned(bearer).await.unwrap();
     let requests = captured.await.unwrap();
-    for (request, route) in
-        requests
-            .iter()
-            .zip(["baseline", "secrets-token", "secrets-provisioned"])
+    for (request, name) in requests
+        .iter()
+        .zip(["baseline", "ci-token", "secrets-provisioned"])
     {
-        assert!(request.starts_with(&format!("POST /v1/connect/{route} ")));
-        assert!(request
-            .to_lowercase()
-            .contains("authorization: bearer connection-fixture"));
+        assert!(request.starts_with(&format!("POST /v1/connect/{name} HTTP/1.1")));
+        assert!(request.contains("authorization: Bearer sitecmd_cnx_FIXTURE"));
     }
-    assert!(requests[0].ends_with(&body));
-    assert!(requests[2].contains("\"token_revoked\":true"));
+    assert!(requests[2].split_once("\r\n\r\n").unwrap().1.is_empty());
 }
 
 #[tokio::test]
-async fn setup_refusals_keep_machine_codes_and_remove_untrusted_details() {
-    // Bug: setup errors can lose actionable codes or echo bearer secrets.
-    for name in [
-        "baseline-required",
-        "connection-spent",
-        "secrets-installation-suspended",
-        "secrets-not-repository-admin",
-        "secrets-setup-ci-token",
-        "secrets-setup-setup-pull-request",
-        "secrets-setup-unlinking",
-        "secrets-unavailable",
-        "baseline-recorded",
-        "key-commitment-mismatch",
-    ] {
-        let (client, captured) = server(&[name]).await;
-        let error = client
-            .connect_secrets_token("connection-fixture")
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, fixture(name)["body"]["code"].as_str().unwrap());
-        assert_eq!(
-            error.status,
-            fixture(name)["status"].as_u64().unwrap() as u16
-        );
-        assert!(error.details.is_none());
-        assert_eq!(
-            error.message,
-            fixture(name)["body"]["detail"].as_str().unwrap()
-        );
-        captured.await.unwrap();
-    }
-    let mut wire = fixture("secrets-setup-ci-token");
-    wire["body"]["detail"] = "Cannot write sitecmd_cnx_FIXTURE".into();
-    wire["body"]["request_id"] = "sitecmd_pat_FIXTURE".into();
+async fn ci_token_refusal_does_not_echo_secrets() {
+    let mut wire = fixture("baseline-required");
+    wire["body"]["detail"] = "Unexpected sitecmd_ci_FIXTURE".into();
     let (client, captured) = server_wires(vec![wire]).await;
+    let body = CiTokenRequest {
+        default_branch: "main".parse().unwrap(),
+        workflow: ".github/workflows/sitecmd.yml".parse().unwrap(),
+    };
     let error = client
-        .connect_secrets_token("sitecmd_cnx_FIXTURE")
+        .connect_ci_token("sitecmd_cnx_FIXTURE", &body)
         .await
         .unwrap_err();
-    assert_eq!(error.code, "ci_token_refused");
+    assert_eq!(error.code_refusal(), Some(CodeRefusal::BaselineRequired));
     assert!(error.message.is_empty());
-    assert!(error.details.is_none() && error.request_id.is_none());
-    assert!(!format!("{error:?}").contains("FIXTURE"));
     captured.await.unwrap();
 }
 
