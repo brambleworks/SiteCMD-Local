@@ -52,8 +52,7 @@ synthetic module with the same ABI that tests and CI use in place of the real on
    `resume` until `Done`. `ModuleSession` drains audit report pages internally, checking their
    framed size, order and final counts before returning a complete `Done::Audit`. The sequence has
    a 1 GiB framed byte budget and stops at the earlier of 60 seconds from the first page or the
-   session's audit deadline. The host also accepts the single audit answer produced by the pinned
-   module.
+   session's audit deadline. The host also accepts a single audit answer.
 4. `AnalyzeFiles` wants run through `ModuleSession::analyze_files`, which spreads the files over
    up to eight worker instances chosen by `SITECMD_ENGINE_WORKERS` or the available parallelism.
    Every worker inherits the session's absolute audit deadline. A worker frees an oversized answer

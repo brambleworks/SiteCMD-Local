@@ -28,6 +28,12 @@ public repository history.
   Windows, so Code Scan takes much less time there. The signed macOS binary
   carries one hardened runtime entitlement for this,
   `com.apple.security.cs.allow-unsigned-executable-memory`.
+- Code Scan's finding for a sensitive handler with no authorization decision
+  clears for a route only when Code Scan can prove the route checks the caller,
+  hands the request to the configured upstream, or serves a public or gated
+  asset. When it can't finish the proof, the finding stays.
+- A role check in a Remix or React Router layout no longer clears that finding
+  for the pages under it.
 
 ### Removed
 

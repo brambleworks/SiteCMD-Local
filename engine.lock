@@ -1,10 +1,10 @@
 {
-  "version": "0.5.0",
-  "sha256": "1a3b7cf8e2a5509369a5c83651809837d5382e93064a346e2cc321d949363f08",
+  "version": "0.5.1",
+  "sha256": "30f5b8750cf9f72916c9fb9a0cabb5499e38f00fe457e42c67752fc97b799480",
   "abi_version": 2,
-  "url": "https://releases.sitecmd.com/engine/v0.5.0/local-engine.wasm",
+  "url": "https://releases.sitecmd.com/engine/v0.5.1/local-engine.wasm",
   "github_release": {
     "repository": "brambleworks/SiteCMD-Engine-Releases",
-    "tag": "engine-v0.5.0"
+    "tag": "engine-v0.5.1"
   }
 }
