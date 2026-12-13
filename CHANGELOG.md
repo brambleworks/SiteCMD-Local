@@ -11,6 +11,8 @@ public repository history.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-13
+
 ### Changed
 
 - `sitecmd connect` guides you through adding `SITECMD_CI_TOKEN` and
