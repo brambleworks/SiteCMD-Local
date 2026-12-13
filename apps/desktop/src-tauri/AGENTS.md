@@ -69,9 +69,10 @@ the timer's supported range.
   advisory, and names the crate either way (`/tools/scripts/format-rust-audit-finding.mjs`).
 - No engine source path or engine crate name enters the tree:
   `/tools/scripts/lib/publication-history-rules.mjs`, run by the public tree check.
-- The CLI and runtime versions match each other and `Cargo.lock`, and every member declares
-  `rust-version = "1.95.0"`: `/tools/scripts/lib/guardrail-version-sync-rules.mjs`. Bump versions
-  with `pnpm release <version>`.
+- The CLI and runtime versions match each other and `Cargo.lock`, are never lower than the
+  newest release in `/CHANGELOG.md`, and every member declares `rust-version = "1.95.0"`:
+  `/tools/scripts/lib/guardrail-version-sync-rules.mjs`. Bump versions with
+  `pnpm release <version>`.
 - The toolchain pin stays explicit, and the toolchain and cargo-deny graph cover every shipped
   CLI target: `/tools/scripts/audit/check-rust-toolchain.mjs`.
 - Rust files stay within line budgets (`/tools/scripts/lib/guardrail-rust-loc-rules.mjs`), and

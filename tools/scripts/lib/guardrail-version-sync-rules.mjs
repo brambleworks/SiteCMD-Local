@@ -2,6 +2,7 @@ import { posix } from "node:path";
 
 import { tomlFields, tomlText } from "./toml-fields.mjs";
 import { isPrivateRustPath, RUST_WORKSPACE } from "./guardrail-protocol-contents-rules.mjs";
+import { compareVersions, parseVersion } from "./guardrail-supply-chain-rules.mjs";
 import { VERSION_FILES } from "./version-files.mjs";
 
 const RUST_MSRV = "1.95.0";
@@ -15,6 +16,19 @@ export function versionSyncFailures(read) {
       `SiteCMD version is out of sync across release files: ${found
         .map(([file, version]) => `${file}=${version ?? "MISSING"}`)
         .join("; ")}. Run \`pnpm release <version>\` to bump them together.`,
+    );
+  }
+  const [version] = versions;
+  const current = parseVersion(version);
+  const released = Array.from(
+    read("CHANGELOG.md").matchAll(/^## \[(\d+\.\d+\.\d+)\]/gm),
+    ([, v]) => v,
+  )
+    .sort((a, b) => compareVersions(parseVersion(a), parseVersion(b)))
+    .at(-1);
+  if (current && released && compareVersions(current, parseVersion(released)) < 0) {
+    failures.push(
+      `SiteCMD version ${version} is lower than ${released}, the newest release in CHANGELOG.md.`,
     );
   }
 
