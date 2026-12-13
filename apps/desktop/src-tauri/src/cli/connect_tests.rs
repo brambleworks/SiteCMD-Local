@@ -44,6 +44,7 @@ fn connect_coverage_escapes_control_characters_in_paths_and_rule_samples() {
     use sitecmd_protocol::engine_abi::Refusal;
 
     let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("package.json"), "{}\n").unwrap();
     let mut audit = audit_checkout(root.path()).unwrap();
     let mut report = audit_project(root.path(), AuditOptions::default()).unwrap();
     let path = "rules/\u{202e}file\nname.rules";

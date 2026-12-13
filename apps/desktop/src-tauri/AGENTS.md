@@ -99,11 +99,12 @@ cargo fmt --check --all
 Add `-p <package>` for one crate and `-- <test_name>` for one test. CI also runs doctests with
 `cargo test --locked --doc --workspace` and checks the workspace on Rust 1.95.0.
 
-Release preflight runs nextest with the pinned module and the `release-real` profile in
-`.config/nextest.toml`. Start test names and dedicated fixture helpers with `standin_` when they
-rely on the stand-in's synthetic rules, findings, or responses. The `release-real` profile excludes
-those tests and runs the embedded module's ABI and import checks. The `ci` profile runs the full
-workspace with the stand-in in preflight, and the required CI workflow uses the full stand-in suite.
+Release preflight and the engine pin workflow run nextest with the pinned module and the
+`release-real` profile in `.config/nextest.toml`. Start test names and dedicated fixture helpers
+with `standin_` when they rely on the stand-in's synthetic rules, findings, or responses. The
+`release-real` profile excludes those tests and runs the embedded module's ABI and import checks.
+The `ci` profile runs the full workspace with the stand-in in preflight, and the required CI
+workflow uses the full stand-in suite.
 
 ## Boundaries
 

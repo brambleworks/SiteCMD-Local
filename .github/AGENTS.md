@@ -14,7 +14,9 @@ the settings contracts that tooling checks against the live repository.
 - `workflows/module-pin.yml`: builds the CLI with the public engine module, verifies its embedded
   pin, and reports the module load time on all four runner platforms. On macOS it also signs
   the Apple silicon CLI ad hoc with hardened runtime, checks the signed entitlement, and runs
-  the engine smoke. A new revision cancels its pull request's superseded builds.
+  the engine smoke. On x86_64 Linux it also runs nextest's `release-real` profile, the Rust
+  tests that release preflight runs with the pinned module. A new revision cancels its pull
+  request's superseded builds.
 - `workflows/manual.yml`: an on-demand Rust coverage report.
 - `workflows/weekly-advisories.yml`: the weekly dependency advisory audit.
 - `workflows/release.yml`: verifies signed release tags, builds and signs the CLI in separate jobs, checks the
@@ -124,6 +126,9 @@ the local pack.
   `/tools/scripts/lib/guardrail-release-pipeline-rules.mjs`.
 - The macOS signer puts its temporary keychain on the user search list before `codesign`, which
   finds a signing identity only there: `/tools/scripts/release-workflow-scripts.test.mjs`.
+- The engine pin workflow runs the `release-real` Rust tests with the pinned module on x86_64
+  Linux, so a test that passes only with the stand-in fails on its pull request:
+  `/tools/scripts/lib/guardrail-engine-pin-workflow-rules.mjs`.
 - The macOS signer uses the same entitlement plist as the engine pin smoke:
   `/tools/scripts/lib/guardrail-macos-signing-rules.mjs` and
   `/tools/scripts/lib/guardrail-engine-pin-workflow-rules.mjs`.

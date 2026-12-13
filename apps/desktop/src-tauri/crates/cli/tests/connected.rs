@@ -154,6 +154,7 @@ fn runtime_option_validation_does_not_echo_the_supplied_secret() {
 
     let blocking_file = "synthetic-key-fixture";
     std::fs::write(directory.path().join(blocking_file), "").unwrap();
+    std::fs::write(directory.path().join("package.json"), "{}\n").unwrap();
     let path = format!("{blocking_file}/report");
     for (args, flag) in [
         (&["audit", "."][..], "--output"),

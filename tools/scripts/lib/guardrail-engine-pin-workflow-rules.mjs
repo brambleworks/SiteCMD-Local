@@ -31,6 +31,8 @@ const linuxPinTargets = new Map(
 );
 const pinBuildCommand = 'cargo build --release --locked --manifest-path crates/cli/Cargo.toml "$@"';
 const pinVerifyCommand = 'node tools/scripts/verify-engine-pin.mjs "$binary"';
+const pinnedTestCommand =
+  "cargo nextest run --locked --no-fail-fast --workspace --profile release-real";
 const pinPushPaths = [
   "engine.lock",
   "apps/desktop/src-tauri/crates/engine-host/**",
@@ -174,6 +176,21 @@ export function publicEnginePinWorkflowFailures(fields, events, jobs, steps) {
   if (!runsMacosHardenedSmoke(jobSteps)) {
     failures.push(
       "module-pin.yml must run the hardened macOS engine smoke after building the CLI.",
+    );
+  }
+  if (
+    !jobSteps.some(
+      (step, index) =>
+        conditionOf(step) === `matrix.os == '${linuxReleaseRunners["linux-x86_64"]}'` &&
+        !step.has("continue-on-error") &&
+        runCommand(step) === pinnedTestCommand &&
+        jobSteps
+          .slice(0, index)
+          .some((earlier) => runCommand(earlier) === "node tools/scripts/fetch-engine.mjs"),
+    )
+  ) {
+    failures.push(
+      "module-pin.yml must run the release-real Rust tests against the pinned engine on x86_64 Linux.",
     );
   }
   return failures;

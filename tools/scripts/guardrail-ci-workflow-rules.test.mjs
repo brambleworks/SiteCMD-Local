@@ -100,7 +100,8 @@ it("checks the profiles an additional workflow passes to nextest", () => {
   ].join("\n");
   const failures = fixture({
     [`${directory}/example.yml`]: workflow,
-    [config]: '[profile."ci"]\n# [profile.coverage]\n[profile.coverage.junit]\n',
+    [config]:
+      '[profile."ci"]\n[profile.release-real]\n# [profile.coverage]\n[profile.coverage.junit]\n',
   });
   expect(failures).toEqual([
     `example.yml uses nextest profile coverage, but ${config} has no [profile.coverage] table.`,
@@ -157,6 +158,17 @@ it.each([
     '"$binary" audit "$fixture" --format json |',
     "echo '{}' |",
     "must run the hardened macOS engine smoke after building the CLI",
+  ],
+  // Bug: A test that passes only with the stand-in first fails in release preflight, after the tag.
+  [
+    "run: cargo nextest run --locked --no-fail-fast --workspace --profile release-real",
+    "run: cargo nextest run --locked --no-fail-fast --workspace --profile ci",
+    "must run the release-real Rust tests against the pinned engine on x86_64 Linux",
+  ],
+  [
+    "        if: matrix.os == 'ubuntu-22.04'\n        working-directory: apps/desktop/src-tauri\n",
+    "        if: false\n        working-directory: apps/desktop/src-tauri\n",
+    "must run the release-real Rust tests against the pinned engine on x86_64 Linux",
   ],
 ])("rejects engine pin workflow drift from %s", (before, after, diagnostic) => {
   expect(fixture({ [enginePin]: mustMutate(read(enginePin), before, after) }).join("\n")).toContain(
