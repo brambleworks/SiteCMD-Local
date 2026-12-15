@@ -123,6 +123,7 @@
     "seo.charset",
     "seo.citation_meta",
     "seo.content_freshness",
+    "seo.date_consistency",
     "seo.duplicate_description",
     "seo.duplicate_description_across_pages",
     "seo.duplicate_h1",
@@ -159,6 +160,7 @@
     "seo.temporary_redirect",
     "seo.thin_content",
     "seo.title",
+    "seo.tool_promise",
     "seo.twitter_cards",
     "seo.url_structure",
     "seo.viewport"
