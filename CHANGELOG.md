@@ -11,6 +11,12 @@ public repository history.
 
 ## [Unreleased]
 
+### Security
+
+- Updated Wasmtime, which runs the engine module, to 48.0.12, past
+  RUSTSEC-2026-0691 through RUSTSEC-2026-0693, under which a WebAssembly
+  module could crash its host or corrupt host memory.
+
 ## [2.4.0] - 2026-12-13
 
 ### Changed

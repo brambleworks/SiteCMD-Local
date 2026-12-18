@@ -1308,7 +1308,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-assembler-x64-meta",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": null,
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1320,7 +1320,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-assembler-x64",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": null,
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1332,7 +1332,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-bforest",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1349,7 +1349,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-bitset",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1361,7 +1361,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-codegen-meta",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1378,7 +1378,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-codegen-shared",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1395,7 +1395,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-codegen",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1412,7 +1412,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-control",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1429,7 +1429,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-entity",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1446,7 +1446,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-frontend",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1463,7 +1463,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-isle",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime/tree/main/cranelift/isle",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1475,7 +1475,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-native",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1492,7 +1492,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-srcgen",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4360,7 +4360,7 @@
     {
       "ecosystem": "cargo",
       "name": "pulley-interpreter",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime/tree/main/pulley",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4372,7 +4372,7 @@
     {
       "ecosystem": "cargo",
       "name": "pulley-macros",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime/tree/main/pulley/macros",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6627,7 +6627,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-environ",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6644,7 +6644,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-component-util",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6656,7 +6656,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-core",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": null,
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6668,7 +6668,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-cranelift",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6685,7 +6685,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-jit-icache-coherence",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6697,7 +6697,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-unwinder",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6714,7 +6714,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-versioned-export-macros",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6726,7 +6726,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
