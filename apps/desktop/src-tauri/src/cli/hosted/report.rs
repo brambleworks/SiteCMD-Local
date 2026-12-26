@@ -119,8 +119,24 @@ pub(in crate::cli) fn read_artifact(dir: &Path) -> Result<Artifact, String> {
     serde_json::from_str(&text).map_err(|error| error.to_string())
 }
 
+/// Creates the folder, or accepts an existing one that `find_config_dir` would trust. Another
+/// user can take the name while the hosted scan runs.
+fn claim_dir(dir: &Path) -> Result<(), String> {
+    match std::fs::create_dir(dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            std::fs::symlink_metadata(dir)
+                .is_ok_and(|metadata| {
+                    metadata.is_dir() && super::super::trusted_owner(&metadata, Path::new("."))
+                })
+                .then_some(())
+                .ok_or_else(|| ".sitecmd isn't a folder you own".into())
+        }
+        result => result.map_err(|error| error.to_string()),
+    }
+}
+
 fn write_artifact(dir: &Path, artifact: &Artifact) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    claim_dir(dir)?;
     let json = serde_json::to_string_pretty(artifact).map_err(|error| error.to_string())?;
     crate::cli::export::write_file(dir, "last-scan.json", &json)?;
     super::export::write(dir, &artifact.hosted)
@@ -471,6 +487,23 @@ fn exit_code(view: &View<'_>, args: &ScanArgs) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_another_user_created_during_the_scan_is_refused() {
+        // Bug: The report is saved to a .sitecmd that appeared after the folder search.
+        let start = tempfile::tempdir().unwrap();
+        let dir = start.path().join(".sitecmd");
+        assert_eq!(claim_dir(&dir), Ok(()));
+        assert_eq!(claim_dir(&dir), Ok(()));
+        let link = start.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(claim_dir(&link).is_err());
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(claim_dir(Path::new("/usr")).is_err());
+        }
+    }
 
     #[test]
     fn clean_strips_bidirectional_format_characters_from_server_text() {
