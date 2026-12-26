@@ -5,6 +5,7 @@
 use std::io::{self, BufRead, Write};
 
 use crate::cli::{write_config, CliConfig};
+use crate::terminal_text::clean;
 
 pub struct InitArgs {
     pub url: Option<String>,
@@ -45,7 +46,7 @@ fn resolve_url(args: &InitArgs, manifest: Option<&serde_json::Value>) -> Result<
     let suggestion = args
         .url
         .clone()
-        .or_else(|| manifest_string(manifest, "homepage").map(str::to_owned));
+        .or_else(|| manifest_string(manifest, "homepage"));
 
     if args.yes {
         match suggestion {
@@ -57,11 +58,9 @@ fn resolve_url(args: &InitArgs, manifest: Option<&serde_json::Value>) -> Result<
     prompt_url(suggestion.as_deref())
 }
 
-fn manifest_string<'a>(manifest: Option<&'a serde_json::Value>, field: &str) -> Option<&'a str> {
-    manifest?
-        .get(field)?
-        .as_str()
-        .filter(|value| !value.is_empty())
+/// A package.json value, without characters that could change what a prompt shows.
+fn manifest_string(manifest: Option<&serde_json::Value>, field: &str) -> Option<String> {
+    Some(clean(manifest?.get(field)?.as_str()?)).filter(|value| !value.is_empty())
 }
 
 fn prompt_url(suggestion: Option<&str>) -> Result<String, String> {
@@ -129,14 +128,11 @@ fn resolve_name(
     }
 
     // Detect from package.json `name` field or directory name
-    let detected = manifest_string(manifest, "name")
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            cwd.file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("my-site")
-                .to_string()
-        });
+    let detected = manifest_string(manifest, "name").unwrap_or_else(|| {
+        cwd.file_name()
+            .and_then(|n| n.to_str())
+            .map_or_else(|| "my-site".into(), clean)
+    });
 
     if args.yes {
         return detected;
@@ -358,6 +354,23 @@ mod tests {
             resolve_url(&args, Some(&manifest)).unwrap(),
             "https://example.com"
         );
+    }
+
+    #[test]
+    fn package_metadata_cannot_change_what_a_prompt_shows() {
+        // Bug: A cloned package.json hides the real URL and name from the person who confirms them.
+        let manifest = serde_json::json!({
+            "name": "my\u{1b}[2K\u{202e}-site", "homepage": "https://a.example/\u{1b}[2K\rb"
+        });
+        let args = InitArgs {
+            url: None,
+            name: None,
+            yes: true,
+        };
+        let url = resolve_url(&args, Some(&manifest)).unwrap();
+        assert_eq!(url, "https://a.example/[2Kb");
+        let name = resolve_name(&args, std::path::Path::new("/"), Some(&manifest));
+        assert_eq!(name, "my[2K-site");
     }
 
     #[test]

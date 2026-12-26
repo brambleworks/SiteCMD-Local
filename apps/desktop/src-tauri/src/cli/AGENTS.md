@@ -6,7 +6,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 
 ## Code map
 
-- `mod.rs`: project .sitecmd/config.json reads and writes, quiet exit on a broken Unix standard stream,
+- `mod.rs`: project .sitecmd/config.json reads and writes, the site that `--url`, `--env` or the
+  config names for `scan` and `watch`, quiet exit on a broken Unix standard stream,
   and `ConnectStop`, which turns a Connect refusal into a command result.
 - `scan.rs`, `lane.rs`, `local_redirects.rs`: `sitecmd scan`. `lane.rs` picks the local or hosted
   lane and confines local fetches to loopback. Local text output strips control characters from
@@ -91,9 +92,18 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 
 - Command errors are sanitized; production code here never uses `.map_err(|e| e.to_string())`,
   and never constructs a reqwest client: `/tools/scripts/audit/forbid-adhoc-rust-patterns.sh`.
-- Gate summaries strip control and bidirectional formatting characters from server text before
-  collapsing backtick runs. See `gate_summary_strips_controls_and_collapses_split_backtick_runs`
-  in `connected.rs`.
+- Gate summaries, submit and deploy receipts, and refusals pass service text through
+  `clean_service_text` in `../terminal_text.rs`, which strips control and bidirectional formatting
+  characters and breaks up CI workflow commands. Gate summaries also collapse backtick runs. See
+  `gate_summary_strips_controls_and_collapses_split_backtick_runs` in `connected.rs` and
+  `service_receipts_cannot_inject_workflow_commands_or_terminal_controls` in
+  `connected_submit_tests.rs`.
+- Text from the project's own files is cleaned before it is printed: parse errors, environment names,
+  package.json values, saved findings, fix prompts, and file names. See
+  `config_errors_do_not_print_terminal_controls` in `mod.rs` and
+  `standin_a_saved_finding_cannot_drive_the_terminal` in `fix.rs`.
+- The audit reads the project's .sitecmd/config.json without following links. See
+  `a_linked_config_is_refused_without_following_the_link` in `audit_suppressions.rs`.
 - Scan artifacts use the shared bounded readers and atomic writer:
   `/tools/scripts/lib/guardrail-sitecmd-artifact-rules.mjs`.
   `fix_refuses_a_linked_scan_cache` in `fix.rs` checks linked reads.

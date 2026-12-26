@@ -32,7 +32,7 @@ and outbound URL policy, credentials, and the client for the connected service. 
 - `audit_log.rs`: inline best-effort JSONL appends for sensitive operations.
 - `app_identity.rs`: the per-user storage directory and owner-only file writes.
 - `constants.rs`: timeouts, limits, and tuning values.
-- `terminal_text.rs`: shared bidirectional control detection for terminal output.
+- `terminal_text.rs`: shared cleaning of file and service text for terminal and CI log output.
 - `time.rs`: the native clock helpers `now_utc` and `now_millis`.
 - `*_tests.rs` and `test_home.rs`: tests and home-directory fixtures.
 

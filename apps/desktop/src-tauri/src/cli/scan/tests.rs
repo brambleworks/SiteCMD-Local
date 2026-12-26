@@ -287,4 +287,13 @@ fn local_titles_and_stack_summaries_cannot_write_terminal_controls() {
         "  HIGH fixture - beforeafter"
     );
     assert_eq!(stack_line(text), "Stack: beforeafter");
+
+    // Bug: The parse error of a crafted cache repeats its escape sequences.
+    let dir = tempfile::tempdir().unwrap();
+    let cache = r#"{"mode":"live","scanType":"\u001b[2J\u202e"}"#;
+    std::fs::write(dir.path().join("last-scan.json"), cache).unwrap();
+    let url = url::Url::parse("http://127.0.0.1/").unwrap();
+    let error = load_diff_baseline(dir.path(), &url).unwrap_err();
+    assert!(error.contains("unknown variant"), "{error}");
+    assert!(!error.contains(['\u{1b}', '\u{202e}']), "{error:?}");
 }

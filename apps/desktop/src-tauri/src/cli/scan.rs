@@ -144,10 +144,10 @@ fn load_diff_baseline(
         return Ok(None);
     }
     let cached: CachedScan<ScanResult> = serde_json::from_str(&contents).map_err(|e| {
-        format!(
+        clean(&format!(
             "Failed to parse last-scan.json: {e}. {}",
             super::fix::REFRESH_CACHE
-        )
+        ))
     })?;
     Ok(cached.into_scan_for_url(requested_url))
 }
@@ -201,32 +201,7 @@ async fn local_scan(
 }
 
 fn resolve_url(args: &ScanArgs) -> Result<String, String> {
-    if let Some(ref url) = args.url {
-        return Ok(url.clone());
-    }
-
-    if let Some(sitecmd_dir) = crate::cli::find_config_dir() {
-        let config = crate::cli::read_config(&sitecmd_dir)?;
-
-        if let Some(ref env_name) = args.env_name {
-            if let Some(env_url) = config.environments.get(env_name) {
-                return Ok(env_url.clone());
-            }
-            return Err(format!(
-                "--env must name an environment in .sitecmd/config.json. Available names: {}",
-                config
-                    .environments
-                    .keys()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-
-        return Ok(config.url);
-    }
-
-    Err("No URL provided. Use --url or run `sitecmd init` first.".into())
+    super::resolve_site(args.url.as_deref(), args.env_name.as_deref(), None)
 }
 
 fn check_severity_gate(scan: &ScanResult, args: &ScanArgs) -> u8 {

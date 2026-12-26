@@ -20,7 +20,7 @@ pub struct WatchArgs {
 
 /// Run the watch subcommand. Loops forever until Ctrl+C.
 pub async fn run(args: WatchArgs) -> Result<(), String> {
-    let url = resolve_url(&args)?;
+    let url = super::resolve_site(args.url.as_deref(), args.env_name.as_deref(), Some("local"))?;
 
     let mut previous: Option<ScanResult> = None;
     let mut announced = false;
@@ -115,39 +115,6 @@ fn write_iteration_summary(
         writeln!(output, "  \u{2717} {} - {}", row.check_id, row.title)?;
     }
     Ok(())
-}
-
-fn resolve_url(args: &WatchArgs) -> Result<String, String> {
-    if let Some(ref url) = args.url {
-        return Ok(url.clone());
-    }
-
-    if let Some(sitecmd_dir) = crate::cli::find_config_dir() {
-        let config = crate::cli::read_config(&sitecmd_dir)?;
-
-        if let Some(ref env_name) = args.env_name {
-            if let Some(env_url) = config.environments.get(env_name) {
-                return Ok(env_url.clone());
-            }
-            return Err(format!(
-                "--env must name an environment in .sitecmd/config.json. Available names: {}",
-                config
-                    .environments
-                    .keys()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-
-        if let Some(local_url) = config.environments.get("local") {
-            return Ok(local_url.clone());
-        }
-
-        return Ok(config.url);
-    }
-
-    Err("No URL provided. Use --url or run `sitecmd init` first.".into())
 }
 
 #[cfg(test)]

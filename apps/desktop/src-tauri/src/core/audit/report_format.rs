@@ -1,6 +1,7 @@
 use super::{
     code_issue_category, CodeIssue, CodeScanReport, CodeScanReportFormat, CodeScanReportView,
 };
+use crate::terminal_text::{clean_lines, is_bidi_control};
 use sitecmd_protocol::engine_abi::{EngineInfo, Refusal};
 use sitecmd_protocol::vocab::Severity;
 use std::collections::BTreeMap;
@@ -33,7 +34,13 @@ pub fn format_report(
             format_report_sarif(report, rules, env!("CARGO_PKG_VERSION"))
         }
     }?;
-    let notes = coverage_notes(report);
+    let mut notes = coverage_notes(report);
+    if matches!(
+        format,
+        CodeScanReportFormat::Markdown | CodeScanReportFormat::Review
+    ) {
+        notes.rule_note = rule_note(report, |sample| format!("- {}", code_span(sample)));
+    }
     let note = notes
         .file_note()
         .into_iter()
@@ -98,7 +105,19 @@ pub(crate) fn coverage_notes(report: &CodeScanReport) -> CoverageNotes {
             .entry(CoverageNotes::file_reason(entry.reason))
             .or_insert(0) += 1;
     }
-    let rule_note = report
+    CoverageNotes {
+        file_count: report.coverage.len(),
+        file_reasons: counts
+            .into_iter()
+            .map(|(reason, count)| format!("{reason} ({count})"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        rule_note: rule_note(report, escape_terminal_text),
+    }
+}
+
+fn rule_note(report: &CodeScanReport, sample_line: fn(&str) -> String) -> Option<String> {
+    report
         .skipped_scopes
         .rule_blocks_skipped
         .filter(|&count| count > 0)
@@ -111,20 +130,11 @@ pub(crate) fn coverage_notes(report: &CodeScanReport) -> CoverageNotes {
                     .as_deref()
                     .unwrap_or_default()
                     .iter()
-                    .map(|sample| escape_terminal_text(sample))
+                    .map(|sample| sample_line(sample))
                     .collect::<Vec<_>>()
                     .join("\n")
             )
-        });
-    CoverageNotes {
-        file_count: report.coverage.len(),
-        file_reasons: counts
-            .into_iter()
-            .map(|(reason, count)| format!("{reason} ({count})"))
-            .collect::<Vec<_>>()
-            .join(", "),
-        rule_note,
-    }
+        })
 }
 
 fn sarif_level(severity: Severity) -> &'static str {
@@ -211,8 +221,6 @@ fn scan_report_labels() -> (&'static str, &'static str, &'static str, &'static s
 }
 
 pub(crate) fn escape_terminal_text(text: &str) -> String {
-    use crate::terminal_text::is_bidi_control;
-
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         if is_bidi_control(character) {
@@ -221,10 +229,29 @@ pub(crate) fn escape_terminal_text(text: &str) -> String {
         if character.is_control() {
             escaped.extend(character.escape_default());
         } else {
+            // A CI runner reads `##[` anywhere in a line, and `::` where a line starts, as a command.
+            if (character == '[' && escaped.ends_with("##"))
+                || (character == ':' && escaped.trim_start() == ":")
+            {
+                escaped.push(' ');
+            }
             escaped.push(character);
         }
     }
     escaped
+}
+
+/// A Markdown code span with a fence that no backtick run in the text can close.
+pub(crate) fn code_span(text: &str) -> String {
+    let text = escape_terminal_text(text);
+    let longest = text.split(|character| character != '`').map(str::len).max();
+    match longest.unwrap_or(0) {
+        0 => format!("`{text}`"),
+        run => {
+            let fence = "`".repeat(run + 1);
+            format!("{fence} {text} {fence}")
+        }
+    }
 }
 
 fn format_report_summary(
@@ -303,16 +330,12 @@ fn format_report_markdown(
     let _ = writeln!(output);
     let _ = writeln!(
         output,
-        "- Project: `{}`",
-        escape_terminal_text(&project_path.to_string_lossy())
+        "- Project: {}",
+        code_span(&project_path.to_string_lossy())
     );
-    let _ = writeln!(
-        output,
-        "- Checked: `{}`",
-        escape_terminal_text(&report.checked_at)
-    );
+    let _ = writeln!(output, "- Checked: {}", code_span(&report.checked_at));
     if let Some(framework) = &report.framework {
-        let _ = writeln!(output, "- Framework: `{}`", escape_terminal_text(framework));
+        let _ = writeln!(output, "- Framework: {}", code_span(framework));
     }
     let _ = writeln!(output, "- Total issues: `{}`", report.issue_count);
     let _ = writeln!(output);
@@ -348,8 +371,8 @@ fn format_report_markdown(
             );
             let _ = writeln!(
                 output,
-                "- File: `{}`{}",
-                escape_terminal_text(&issue.relative_path),
+                "- File: {}{}",
+                code_span(&issue.relative_path),
                 issue
                     .line
                     .map(|line| format!(" (line {})", line))
@@ -393,16 +416,12 @@ fn format_report_review(
     let _ = writeln!(output);
     let _ = writeln!(
         output,
-        "- Project: `{}`",
-        escape_terminal_text(&project_path.to_string_lossy())
+        "- Project: {}",
+        code_span(&project_path.to_string_lossy())
     );
-    let _ = writeln!(
-        output,
-        "- Checked: `{}`",
-        escape_terminal_text(&report.checked_at)
-    );
+    let _ = writeln!(output, "- Checked: {}", code_span(&report.checked_at));
     if let Some(framework) = &report.framework {
-        let _ = writeln!(output, "- Framework: `{}`", escape_terminal_text(framework));
+        let _ = writeln!(output, "- Framework: {}", code_span(framework));
     }
     let _ = writeln!(output, "- Findings: `{}` total", report.issue_count);
     let _ = writeln!(output);
@@ -437,11 +456,7 @@ fn format_report_review(
                 "- Category: {}",
                 code_issue_category(issue, rules)?.label()
             );
-            let _ = writeln!(
-                output,
-                "- Location: `{}`",
-                escape_terminal_text(&file_location(issue))
-            );
+            let _ = writeln!(output, "- Location: {}", code_span(&file_location(issue)));
             let _ = writeln!(
                 output,
                 "- Why it matters: {}",
@@ -537,19 +552,15 @@ fn file_location(issue: &CodeIssue) -> String {
 }
 
 fn escape_github_property(value: &str) -> String {
-    value
+    clean_lines(value)
         .replace('%', "%25")
-        .replace('\r', "%0D")
         .replace('\n', "%0A")
         .replace(':', "%3A")
         .replace(',', "%2C")
 }
 
 fn escape_github_data(value: &str) -> String {
-    value
-        .replace('%', "%25")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A")
+    clean_lines(value).replace('%', "%25").replace('\n', "%0A")
 }
 
 #[cfg(test)]
@@ -620,11 +631,24 @@ mod tests {
                         "::warning::Rules analysis incomplete. Skipped rules constructs: 2.%0Afirestore.rules:3:7: unsupported match\n"
                     );
                 }
-                Summary | Markdown | Review => {
-                    assert!(report.ends_with(&format!("\n{NOTE}\n")), "{name}");
+                Summary => assert!(report.ends_with(&format!("\n{NOTE}\n")), "{name}"),
+                Markdown | Review => {
+                    let note = NOTE.replace(SAMPLE, &format!("- `{SAMPLE}`"));
+                    assert!(report.ends_with(&format!("\n{note}\n")), "{name}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_file_name_cannot_leave_its_code_span_or_start_a_workflow_command() {
+        // Bug: A backtick in a path ends the code span, and `##[` in a path is a runner command.
+        assert_eq!(code_span("src/a.ts"), "`src/a.ts`");
+        assert_eq!(code_span("a`b"), "`` a`b ``");
+        assert_eq!(code_span("``![x](y)`"), "``` ``![x](y)` ```");
+        assert_eq!(escape_terminal_text("a ##[error]b"), "a ## [error]b");
+        assert_eq!(escape_terminal_text(" ::error::b"), " : :error::b");
+        assert_eq!(escape_terminal_text("std::process"), "std::process");
     }
 
     #[test]

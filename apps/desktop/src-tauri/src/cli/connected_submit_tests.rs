@@ -798,6 +798,54 @@ async fn unbound_tokens_send_a_signed_upload_without_inventing_ordering() {
 }
 
 #[tokio::test]
+async fn service_receipts_cannot_inject_workflow_commands_or_terminal_controls() {
+    // Bug: Receipt fields reach the CI log raw, where `##[` starts a runner command anywhere.
+    const SPOOF: &str = "x\u{1b}[2J\n::error::y ##[error]z";
+    let (_checkout, root, sha) = clean_checkout();
+    let workspace = tempfile::tempdir().unwrap();
+    let args = live_submit_args(workspace.path(), "SITECMD_TEST_SPOOF", Some(root), &sha);
+    let head = UNATTESTED_HEAD.to_string();
+    let receipt = serde_json::json!({ "status": SPOOF }).to_string();
+    let (submitted, _) = respond_during(
+        vec![
+            (head.clone(), "200 OK"),
+            (head.clone(), "200 OK"),
+            (receipt, "200 OK"),
+        ],
+        async |origin| {
+            submit(
+                args,
+                through(&origin),
+                &mut std::io::sink(),
+                audit_checkout,
+                |_| None,
+                async |_| unreachable!("an unattested head asks for no witness"),
+            )
+            .await
+        },
+    )
+    .await;
+
+    let record = serde_json::json!({ "deployment": {
+        "provider_deployment_id": SPOOF, "commit_sha": SPOOF, "ordering": SPOOF
+    } })
+    .to_string();
+    let (origin, _captured) = respond_in_sequence(vec![(head, "200 OK"), (record, "200 OK")]).await;
+    let deployed =
+        run_deploy_with(deploy_args("SITECMD_TEST_SPOOF_DEPLOY"), through(&origin)).await;
+
+    let mut issued = error("secret_already_issued", "refused");
+    issued.details = Some(Box::new(serde_json::json!({ "issued": { "id": SPOOF } })));
+    let action = next_action(&issued, "SITECMD_CI_TOKEN").unwrap();
+
+    for text in [submitted.unwrap(), deployed.unwrap(), action] {
+        assert!(text.contains("error]z"), "{text}");
+        assert!(!text.contains("##[") && !text.contains("::"), "{text}");
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+    }
+}
+
+#[tokio::test]
 async fn ordered_deployment_from_github_actions_carries_the_oidc_witness() {
     let (_repo, checkout, full_sha) = clean_checkout();
     let mut args = deploy_args("SITECMD_TEST_DEPLOY_WITNESS");

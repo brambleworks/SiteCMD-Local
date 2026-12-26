@@ -41,6 +41,7 @@ use crate::connected_service::{
     inactive_output, is_account_inactive, ConnectedServiceError, ACCOUNT_INACTIVE_GATE_NOTICE,
     ACCOUNT_INACTIVE_NOTICE, ACCOUNT_INACTIVE_RESULT_NOTICE,
 };
+use crate::core::audit::escape_terminal_text;
 
 pub use audit_suppressions::CodeScanConfig;
 
@@ -240,22 +241,75 @@ fn trusted_owner(_: &std::fs::Metadata, _: &Path) -> bool {
 
 /// Read and parse `config.json` from a `.sitecmd/` directory.
 pub fn read_config(sitecmd_dir: &Path) -> Result<CliConfig, String> {
+    read_optional_config(sitecmd_dir)?.ok_or_else(|| {
+        format!(
+            "{} does not exist",
+            sitecmd_dir.join("config.json").display()
+        )
+    })
+}
+
+fn read_optional_config(sitecmd_dir: &Path) -> Result<Option<CliConfig>, String> {
     let path = sitecmd_dir.join("config.json");
-    let contents = read_cli_artifact(sitecmd_dir, &path, crate::constants::MAX_CLI_CONFIG_BYTES)?;
+    let limit = crate::constants::MAX_CLI_CONFIG_BYTES;
+    let Some(contents) = read_optional_cli_artifact(sitecmd_dir, &path, limit)? else {
+        return Ok(None);
+    };
     let config: CliConfig = serde_json::from_str(&contents)
-        .map_err(|e| format!("failed to parse {}: {}", path.display(), e))?;
+        .map_err(|e| escape_terminal_text(&format!("failed to parse {}: {}", path.display(), e)))?;
     if config.version != CONFIG_VERSION {
         return Err(format!(
             "unsupported .sitecmd/config.json version {}; expected {}",
             config.version, CONFIG_VERSION
         ));
     }
-    Ok(config)
+    Ok(Some(config))
 }
 
-fn read_cli_artifact(root: &Path, path: &Path, max_bytes: u64) -> Result<String, String> {
-    read_optional_cli_artifact(root, path, max_bytes)?
-        .ok_or_else(|| format!("{} does not exist", path.display()))
+/// The site that `--url` or `--env` names, or the one that the project config names.
+fn resolve_site(
+    url: Option<&str>,
+    env_name: Option<&str>,
+    default_env: Option<&str>,
+) -> Result<String, String> {
+    if let Some(url) = url {
+        if env_name.is_some() {
+            return Err(
+                "--url cannot be combined with --env. Pass the one that names the site to scan."
+                    .into(),
+            );
+        }
+        return Ok(url.into());
+    }
+    let sitecmd_dir =
+        find_config_dir().ok_or("No URL provided. Use --url or run `sitecmd init` first.")?;
+    configured_site(read_config(&sitecmd_dir)?, env_name, default_env)
+}
+
+fn configured_site(
+    config: CliConfig,
+    env_name: Option<&str>,
+    default_env: Option<&str>,
+) -> Result<String, String> {
+    if let Some(url) = env_name
+        .or(default_env)
+        .and_then(|name| config.environments.get(name))
+    {
+        return Ok(url.clone());
+    }
+    if env_name.is_none() {
+        return Ok(config.url);
+    }
+    let mut names: Vec<_> = config
+        .environments
+        .keys()
+        .map(|name| escape_terminal_text(name))
+        .collect();
+    names.sort();
+    Err(format!(
+        "--env must name an environment in .sitecmd/config.json. Available names: {}",
+        names.join(", ")
+    ))
 }
 
 fn read_last_scan(dir: &Path) -> Result<Option<String>, String> {
@@ -316,7 +370,7 @@ pub fn write_config(sitecmd_dir: &Path, config: &CliConfig) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
-    use super::{read_config, CliConfig};
+    use super::{configured_site, read_config, resolve_site, CliConfig};
     use crate::connected_service::{ConnectedServiceError, ACCOUNT_INACTIVE_NOTICE};
 
     #[cfg(unix)]
@@ -332,6 +386,48 @@ mod tests {
         if unsafe { libc::geteuid() } != 0 {
             assert!(!super::trusted_owner(&roots, home.path()));
         }
+    }
+
+    #[test]
+    fn config_errors_do_not_print_terminal_controls() {
+        // Bug: A cloned config writes escape sequences through a parse error or an environment name.
+        let dir = tempfile::tempdir().unwrap();
+        let config = r#"{"version":1,"url":"https://example.com","name":"x","fail_on":"\u001b]52;c;x\u0007\u202e"}"#;
+        std::fs::write(dir.path().join("config.json"), config).unwrap();
+        let parse = read_config(dir.path()).unwrap_err();
+        assert!(parse.contains("unknown variant"), "{parse}");
+
+        let mut config = CliConfig::new("https://example.com", "x");
+        config
+            .environments
+            .insert("a\u{1b}[2J\u{202e}".into(), String::new());
+        let names = configured_site(config, Some("missing"), None).unwrap_err();
+        assert!(names.contains("Available names: a"), "{names}");
+        for error in [parse, names] {
+            assert!(
+                !error.contains(['\u{1b}', '\u{7}', '\u{202e}']),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_site_comes_from_one_flag_or_from_the_config() {
+        // Bug: `--url` with `--env` scans the URL and drops the environment without a word.
+        let both = resolve_site(Some("https://a.example"), Some("production"), None);
+        assert!(both.unwrap_err().contains("cannot be combined with --env"));
+
+        let site = |env_name, default_env| {
+            let mut config = CliConfig::new("https://example.com", "x");
+            config
+                .environments
+                .insert("local".into(), "http://localhost:3000".into());
+            configured_site(config, env_name, default_env).unwrap()
+        };
+        assert_eq!(site(None, None), "https://example.com");
+        assert_eq!(site(None, Some("local")), "http://localhost:3000");
+        assert_eq!(site(None, Some("absent")), "https://example.com");
+        assert_eq!(site(Some("local"), None), "http://localhost:3000");
     }
 
     #[test]

@@ -19,7 +19,8 @@ use crate::core::audit::{connected_audit_at, coverage_notes, CoverageNotes};
 use crate::core::code_provenance::CodeCheckoutProvenance;
 use crate::core::normalized_scan::code_coverage;
 
-use super::{connect_repo, hosted::report::clean, settle, ConnectStop};
+use super::{connect_repo, settle, ConnectStop};
+use crate::terminal_text::clean_service_text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateArgs {
@@ -274,7 +275,7 @@ pub(super) fn build_candidate_snapshot(
 }
 
 fn clean_gate_text(text: &str) -> String {
-    let mut text = clean(text);
+    let mut text = clean_service_text(text);
     let mut previous_was_backtick = false;
     text.retain(|ch| {
         let is_backtick = ch == '`';
@@ -560,7 +561,7 @@ mod tests {
                 "identity": "id\u{7}entity",
                 "warned_because": "uncer\ntain``",
             }],
-            "warnings": ["ok\n::error file=x::spoof"],
+            "warnings": ["ok\n::error file=x::spoof ##[error]spoof"],
         });
         let (origin, _captured) = respond_in_sequence(vec![(response.to_string(), "200 OK")]).await;
 
@@ -572,6 +573,7 @@ mod tests {
         let has_workflow_command = summary
             .lines()
             .any(|line| line.trim_start().starts_with("::"));
+        let has_workflow_command = has_workflow_command || summary.contains("##[");
         let has_code_fence = summary.contains("```");
         assert_eq!(
             (has_workflow_command, has_code_fence),
@@ -583,7 +585,7 @@ mod tests {
             concat!(
                 "PASS: 1 new finding(s), 0 at or above high, 1 warned\n",
                 "  low check`id identity (warned: uncertain`)\n",
-                "  note: ok::error file=x::spoof"
+                "  note: ok: :error file=x: :spoof ## [error]spoof"
             )
         );
     }

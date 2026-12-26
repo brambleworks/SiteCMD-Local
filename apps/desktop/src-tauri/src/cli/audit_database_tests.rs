@@ -141,3 +141,29 @@ fn standin_database_offer_findings_for_ignored_databases_are_relative_to_each_au
         assert!(issue.line.is_none());
     }
 }
+
+#[test]
+fn an_audit_error_does_not_print_direction_controls_from_a_folder_name() {
+    // Bug: The MySQL refusal prints a folder name that reorders the rest of the terminal line.
+    let project = TempDir::new().unwrap();
+    let folder = project.path().join("app\u{202e}s");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(
+        folder.join(".env.local"),
+        "DATABASE_URL=mysql://a@localhost/b\n",
+    )
+    .unwrap();
+    let error = run_audit(&AuditArgs {
+        project_path: project.path().into(),
+        format: CodeScanReportFormat::Summary,
+        fail_on: None,
+        output: None,
+        baseline: None,
+        inspect_local_databases: true,
+    })
+    .unwrap_err();
+    assert!(
+        error.contains("DATABASE_URL from apps/.env.local"),
+        "{error:?}"
+    );
+}

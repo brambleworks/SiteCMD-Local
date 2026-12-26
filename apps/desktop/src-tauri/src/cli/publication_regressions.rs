@@ -177,6 +177,7 @@ fn standin_terminal_summary_does_not_emit_source_control_sequences() {
             CodeScanReportFormat::Summary,
             CodeScanReportFormat::Markdown,
             CodeScanReportFormat::Review,
+            CodeScanReportFormat::Github,
         ] {
             let rendered = run_with_output(
                 &AuditArgs {
@@ -194,8 +195,10 @@ fn standin_terminal_summary_does_not_emit_source_control_sequences() {
             )
             .unwrap()
             .rendered;
-            assert!(rendered.contains("fixture-findings.txt"));
-            if suppressed {
+            // GitHub annotations leave out suppressed findings.
+            let github = format == CodeScanReportFormat::Github;
+            assert!(rendered.contains("fixture-findings.txt") || (github && suppressed));
+            if suppressed && !github {
                 assert!(rendered.contains("Suppressions"));
             }
             if suppressed && format == CodeScanReportFormat::Summary {
@@ -220,6 +223,10 @@ fn standin_terminal_summary_does_not_emit_source_control_sequences() {
     }
     let project_path = root.path().join(format!("Project {controls}"));
     let engine = sitecmd_engine_host::load().unwrap();
+    let github = CodeScanReportFormat::Github;
+    let annotations = format_report(&report, engine.info(), &project_path, github).unwrap();
+    assert!(annotations.contains("fixture-findings.txt"));
+    assert!(!annotations.contains(['\u{1b}', '\u{7}', '\u{85}']));
     for format in [CodeScanReportFormat::Markdown, CodeScanReportFormat::Review] {
         let rendered = format_report(&report, engine.info(), &project_path, format).unwrap();
         assert!(rendered.contains("Checked"));

@@ -110,6 +110,9 @@ access, and the Web Scan vocabulary.
 - Path-kind probes resolve links through the opened project directory. The
   `path_classification_refuses_absolute_symlink_targets` test in `project_listing_tests.rs`
   pins this boundary.
+- Report formats that a person reads escape control characters and break up CI workflow commands.
+  Markdown formats write paths in a code span that the path can't close. See
+  `a_file_name_cannot_leave_its_code_span_or_start_a_workflow_command` in `audit/report_format.rs`.
 - An unavailable Git index is a host refusal for both path and file-offer tracking requests.
   See `git_index_read_failure_does_not_answer_untracked` in `engine_io_tests.rs`.
 - Checkout identity reads only HEAD. Provenance skips `git status` for a checkout that configures a

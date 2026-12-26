@@ -9,10 +9,11 @@ use crate::cli::audit_suppressions::{
     apply_project_suppressions_at, IgnoredFinding, SuppressedAudit, SuppressionState,
 };
 use crate::core::audit::{
-    audit_with_interrupt_at, escape_terminal_text, format_report, AuditOptions, CodeIssueView,
-    CodeScanReportFormat, CodeScanReportView,
+    audit_with_interrupt_at, code_span, escape_terminal_text, format_report, AuditOptions,
+    CodeIssueView, CodeScanReportFormat, CodeScanReportView,
 };
 use crate::core::scan_types::Severity;
+use crate::terminal_text::clean_lines;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -181,7 +182,7 @@ fn run_with_interrupt_at(
         now_ms,
         interrupt,
     )
-    .map_err(|error| format!("Code Scan audit failed: {error}"))?;
+    .map_err(|error| clean_lines(&format!("Code Scan audit failed: {error}")))?;
     let project_root = std::fs::canonicalize(&args.project_path).map_err(|error| {
         format!(
             "Could not resolve Code Scan project path {}: {error}",
@@ -588,9 +589,9 @@ fn append_text_suppression_details(rendered: &mut String, audit: &SuppressedAudi
     for finding in &audit.ignored_findings {
         let _ = writeln!(
             rendered,
-            "- Ignored `{}` in `{}` ({}) - {}",
+            "- Ignored `{}` in {} ({}) - {}",
             finding.issue.check_id,
-            escape_terminal_text(&finding.issue.relative_path),
+            code_span(&finding.issue.relative_path),
             finding.fingerprint,
             escape_terminal_text(&finding.reason)
         );

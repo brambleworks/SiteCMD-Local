@@ -212,10 +212,10 @@ fn prepare_project_suppressions(
     project_root: &Path,
     today: CalendarDate,
 ) -> Result<Vec<PreparedSuppression>, String> {
-    if !project_root.join(".sitecmd/config.json").is_file() {
+    let Some(config) = crate::cli::read_optional_config(&project_root.join(".sitecmd"))? else {
         return Ok(Vec::new());
-    }
-    crate::cli::read_config(&project_root.join(".sitecmd"))?
+    };
+    config
         .code_scan
         .suppressions
         .into_iter()
@@ -568,6 +568,24 @@ mod tests {
         assert_eq!(audit.stale_suppression_count(), 2);
         assert_eq!(audit.suppressions[0].state, SuppressionState::Expired);
         assert_eq!(audit.suppressions[1].state, SuppressionState::Stale);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_config_is_refused_without_following_the_link() {
+        // Bug: The existence check follows the link, which reaches a network path on Windows.
+        let root = tempfile::tempdir().unwrap();
+        let today = CalendarDate::parse("2026-08-19").unwrap();
+        assert!(prepare_project_suppressions(root.path(), today)
+            .unwrap()
+            .is_empty());
+        std::fs::create_dir(root.path().join(".sitecmd")).unwrap();
+        let config = root.path().join(".sitecmd/config.json");
+        std::os::unix::fs::symlink(root.path().join("missing"), config).unwrap();
+        let Err(error) = prepare_project_suppressions(root.path(), today) else {
+            panic!("followed the link to a missing file");
+        };
+        assert!(error.contains("refused unsafe"), "{error}");
     }
 
     #[test]

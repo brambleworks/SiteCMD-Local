@@ -161,11 +161,7 @@ fn verdict(
         writeln!(
             output,
             "{}",
-            regression_issue_line(
-                issue.severity,
-                &issue.check_id,
-                &report::clean(&issue.title)
-            )
+            regression_issue_line(issue.severity, &issue.check_id, &issue.title)
         )?;
     }
     Ok(1)

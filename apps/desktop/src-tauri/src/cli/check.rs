@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use crate::core::scan_types::{actionable, CheckResult, ScanResult, ScanType, Severity};
 
 use super::export::{export_native_scan, CachedScan};
-use super::hosted;
+use super::hosted::{self, report::clean};
 use super::lane::{self, Lane, LOCAL_CHECKS_NOTICE};
 
 pub struct CheckArgs {
@@ -144,7 +144,7 @@ pub(super) fn regression_issue_line(
     check_id: &impl std::fmt::Display,
     title: &str,
 ) -> String {
-    format!("  [{severity:?}] {check_id} - {title}")
+    format!("  [{severity:?}] {check_id} - {}", clean(title))
 }
 
 /// Apply the severity gate before checking for issues absent from the baseline.
@@ -201,7 +201,9 @@ fn read_baseline_failing_ids(
         ));
     }
     let baseline: CachedScan<ScanResult> = serde_json::from_str(&contents).map_err(|e| {
-        format!("Cannot read last-scan.json baseline: {e}. Run `sitecmd scan` to refresh it.")
+        clean(&format!(
+            "Cannot read last-scan.json baseline: {e}. Run `sitecmd scan` to refresh it."
+        ))
     })?;
     let Some(scan) = baseline.into_scan_for_url(requested_url) else {
         return Ok(None);
@@ -233,7 +235,7 @@ async fn load_or_rescan(
             Err(e) => {
                 eprintln!(
                     "Warning: failed to parse last-scan.json ({}). Running fresh scan...",
-                    e
+                    clean(&e.to_string())
                 );
             }
         }
@@ -365,6 +367,20 @@ mod tests {
                 CheckStatus::Pass,
             ),
         ]
+    }
+
+    #[test]
+    fn a_crafted_baseline_cannot_write_terminal_controls() {
+        // Bug: The parse error or a title from a crafted cache repeats its escape sequences.
+        let dir = tempfile::tempdir().unwrap();
+        let cache = r#"{"mode":"live","scanType":"\u001b[2J\u202e"}"#;
+        std::fs::write(dir.path().join("last-scan.json"), cache).unwrap();
+        let url = url::Url::parse("http://127.0.0.1/").unwrap();
+        let error = read_baseline_failing_ids(dir.path(), &url).unwrap_err();
+        assert!(error.contains("unknown variant"), "{error}");
+        let line = regression_issue_line(Severity::High, &"fixture", "a\u{1b}[2J\u{202e}");
+        assert_eq!(line, "  [High] fixture - a[2J");
+        assert!(!error.contains(['\u{1b}', '\u{202e}']), "{error:?}");
     }
 
     #[test]
