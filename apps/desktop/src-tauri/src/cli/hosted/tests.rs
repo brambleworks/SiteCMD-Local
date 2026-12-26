@@ -207,6 +207,16 @@ async fn run_test(
     run_with(client, &Url::parse(TARGET).unwrap(), args, dir, clock).await
 }
 
+#[test]
+fn a_hosted_scan_never_falls_back_to_a_folder_the_search_refused() {
+    // Bug: Another user's .sitecmd in the working directory is read and written after all.
+    let start = tempfile::tempdir().unwrap();
+    let dir = start.path().join(".sitecmd");
+    assert_eq!(new_config_dir(&dir), Some(dir.clone()));
+    std::fs::create_dir(&dir).unwrap();
+    assert_eq!(new_config_dir(&dir), None);
+}
+
 #[tokio::test]
 async fn a_revoked_token_reads_as_signed_out() {
     // Bug: An expired or revoked bearer is treated as a service outage.

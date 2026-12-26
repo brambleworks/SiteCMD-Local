@@ -1,6 +1,6 @@
 //! The account, request, and reporting flow for public site scans.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -51,6 +51,8 @@ const QUEUED: &str = "Hosted scan queued.";
 const RUNNING: &str = "Hosted scan running.";
 const FINISHED_NOTICE: &str = "Hosted scan finished.";
 const STOPPED: &str = "Hosted scan stopped before the report was available.";
+const NOT_SAVED: &str =
+    "Warning: this scan won't be saved, because .sitecmd here isn't a folder you own.";
 const RATE_LIMITED: &str = "SiteCMD is receiving scan requests too quickly. Try again later.";
 const UNAVAILABLE: &str = "SiteCMD couldn't retrieve a hosted scan report. Try again later.";
 
@@ -161,8 +163,19 @@ impl From<ConnectedServiceError> for HostedError {
 
 pub(super) async fn run(target: &Url, args: &ScanArgs) -> Result<u8, HostedError> {
     let client = connect_client(args.connect_origin.as_deref())?;
-    let dir = super::find_config_dir().unwrap_or_else(|| ".sitecmd".into());
-    run_with(&client, target, args, Some(&dir), &SystemClock).await
+    let dir = super::find_config_dir().or_else(|| new_config_dir(Path::new(".sitecmd")));
+    if dir.is_none() {
+        eprintln!("{NOT_SAVED}");
+    }
+    run_with(&client, target, args, dir.as_deref(), &SystemClock).await
+}
+
+/// The folder that a first hosted scan creates. One that already exists is one that
+/// `find_config_dir` refused.
+fn new_config_dir(dir: &Path) -> Option<PathBuf> {
+    std::fs::symlink_metadata(dir)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        .then(|| dir.to_path_buf())
 }
 
 fn connect_client(origin: Option<&str>) -> Result<ConnectedServiceClient, HostedError> {
