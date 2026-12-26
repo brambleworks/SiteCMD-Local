@@ -16,6 +16,15 @@ public repository history.
 - Updated Wasmtime, which runs the engine module, to 48.0.12, past
   RUSTSEC-2026-0691 through RUSTSEC-2026-0693, under which a WebAssembly
   module could crash its host or corrupt host memory.
+- Git commands that the CLI runs no longer use a transport that a repository's
+  own config allows.
+- On macOS and Linux, the CLI ignores a `.sitecmd` folder that belongs to
+  another user, and hosted scans don't save to it.
+
+### Changed
+
+- After a Code Scan suppression expires, `--fail-on` counts its findings again,
+  even if the `--baseline` report lists them.
 
 ## [2.4.0] - 2026-12-13
 
