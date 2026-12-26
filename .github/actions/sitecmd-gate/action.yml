@@ -84,7 +84,11 @@ runs:
         rm -f "$verdict_path"
 
         strict_flag=()
-        if [ "$SITECMD_STRICT" = "true" ]; then strict_flag=(--strict); fi
+        case "$SITECMD_STRICT" in
+          true) strict_flag=(--strict) ;;
+          false | "") ;;
+          *) echo "::error::The strict input must be true or false."; exit 2 ;;
+        esac
 
         set +e
         summary=$(sitecmd gate \

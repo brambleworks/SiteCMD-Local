@@ -170,6 +170,16 @@ describe("sitecmd-gate action verdict", () => {
     expect(lenient.arguments).toContain("--outputs");
   });
 
+  it("refuses a strict value it does not know instead of running without strict mode", () => {
+    for (const strict of ["True", "yes", "1", " true"]) {
+      const run = runGateStep("pass", { strict });
+      expect(run.status, strict).toBe(2);
+      expect(run.stdout, strict).toContain("::error::The strict input must be true or false.");
+      expect(run.arguments, strict).toEqual([]);
+    }
+    expect(runGateStep("pass", { strict: "" }).status).toBe(0);
+  });
+
   it("refuses a run whose verdict file is missing or names no known verdict", () => {
     for (const outcome of ["no-verdict", "unknown-verdict"]) {
       const run = runGateStep(outcome);

@@ -72,7 +72,8 @@ Two conditions warn instead of failing, and both are deliberate:
 - **`instrument_changed`** - the candidate was scanned by a different engine
   build than the one that established the baseline, so a finding that looks new
   may be a check that did not exist before. Pass `strict: true` to fail on
-  these anyway.
+  these anyway. The step stops with an error if `strict` is anything other than
+  `true` or `false`.
 - **`coverage_incomplete`** - the candidate scan did not finish everything it
   claimed. The repository decides whether that is acceptable to merge on; the
   service does not decide it for you.
