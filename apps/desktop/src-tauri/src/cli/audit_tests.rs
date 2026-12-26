@@ -366,6 +366,60 @@ fn standin_baseline_from_a_previous_json_report_keeps_old_findings_from_failing(
 }
 
 #[test]
+fn standin_an_expired_suppression_fails_the_threshold_despite_the_baseline() {
+    // Bug: A baseline saved while a finding was suppressed hides it after the expiry date.
+    let project = report_project();
+    let sitecmd_dir = project.path().join(".sitecmd");
+    std::fs::create_dir(&sitecmd_dir).unwrap();
+    std::fs::write(
+        sitecmd_dir.join("config.json"),
+        r#"{
+  "version": 1,
+  "url": "https://example.com",
+  "name": "expiry fixture",
+  "code_scan": {
+    "suppressions": [
+      {
+        "match": { "path": "src/fixture-findings.txt" },
+        "reason": "Accepted until the next release.",
+        "expires": "2026-03-01"
+      }
+    ]
+  }
+}"#,
+    )
+    .unwrap();
+    let baselines = TempDir::new().unwrap();
+    let baseline = baselines.path().join("baseline.json");
+    let audit = |time: &str, baseline: Option<PathBuf>| {
+        let args = AuditArgs {
+            project_path: project.path().to_path_buf(),
+            format: CodeScanReportFormat::Json,
+            fail_on: Some(Severity::Low),
+            output: None,
+            inspect_local_databases: false,
+            baseline,
+        };
+        let context = crate::cli::output::OutputContext {
+            terminal: false,
+            ci: false,
+        };
+        let now = time.parse::<jiff::Timestamp>().unwrap().as_millisecond();
+        run_with_output_at(&args, context, now).unwrap()
+    };
+
+    let saved = audit("2026-02-01T12:00:00Z", None);
+    assert!(!saved.threshold_failed);
+    std::fs::write(&baseline, &saved.rendered).unwrap();
+
+    assert!(!audit("2026-03-01T12:00:00Z", Some(baseline.clone())).threshold_failed);
+    let expired = audit("2026-03-02T12:00:00Z", Some(baseline));
+    assert!(expired.threshold_failed);
+    let report: serde_json::Value = serde_json::from_str(&expired.rendered).unwrap();
+    assert_eq!(report["issues"][0]["inBaseline"], false);
+}
+
+#[test]
 fn standin_the_json_report_omits_the_generating_machines_checkout_path() {
     // An active or suppressed finding can expose the machine path in a committed baseline,
     // or show a domain or emit category beside the rule's one category.

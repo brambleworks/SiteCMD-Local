@@ -80,6 +80,8 @@ pub struct IgnoredFinding {
 pub struct SuppressedAudit {
     pub report: CodeScanReport,
     pub fingerprints: Vec<String>,
+    /// Active findings that an expired suppression still matches.
+    pub(super) expired_fingerprints: Vec<String>,
     pub(super) retained_indices: Vec<usize>,
     pub ignored_findings: Vec<IgnoredFinding>,
     pub suppressions: Vec<SuppressionStatus>,
@@ -121,12 +123,14 @@ pub fn apply_project_suppressions(
 
     let positions = ordinals(&report.issues);
     let mut fingerprints = Vec::new();
+    let mut expired_fingerprints = Vec::new();
     let mut active_issues = Vec::with_capacity(report.issues.len());
     let mut retained_indices = Vec::with_capacity(report.issues.len());
     let mut ignored_findings = Vec::new();
     for (issue_index, (issue, ordinal)) in report.issues.drain(..).zip(positions).enumerate() {
         let fingerprint = fingerprint(&issue.check_id, &issue.relative_path, ordinal);
         let mut first_active_match = None;
+        let mut expired_match = false;
         for (index, suppression) in prepared.iter_mut().enumerate() {
             if suppression_matches(suppression, project_root, &issue, &fingerprint) {
                 let count = suppression
@@ -143,6 +147,7 @@ pub fn apply_project_suppressions(
                     continue;
                 }
                 suppression.matched_findings += 1;
+                expired_match |= suppression.expired;
                 if !suppression.expired && first_active_match.is_none() {
                     first_active_match = Some(index);
                 }
@@ -159,6 +164,9 @@ pub fn apply_project_suppressions(
                 suppression_index: index,
             });
         } else {
+            if expired_match {
+                expired_fingerprints.push(fingerprint.clone());
+            }
             fingerprints.push(fingerprint);
             active_issues.push(issue);
             retained_indices.push(issue_index);
@@ -193,6 +201,7 @@ pub fn apply_project_suppressions(
     Ok(SuppressedAudit {
         report,
         fingerprints,
+        expired_fingerprints,
         retained_indices,
         ignored_findings,
         suppressions,
@@ -555,6 +564,7 @@ mod tests {
 
         assert_eq!(audit.report.issues.len(), 1);
         assert!(audit.ignored_findings.is_empty());
+        assert_eq!(audit.expired_fingerprints, audit.fingerprints);
         assert_eq!(audit.stale_suppression_count(), 2);
         assert_eq!(audit.suppressions[0].state, SuppressionState::Expired);
         assert_eq!(audit.suppressions[1].state, SuppressionState::Stale);

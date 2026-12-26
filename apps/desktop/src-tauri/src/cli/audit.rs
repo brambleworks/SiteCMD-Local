@@ -169,7 +169,7 @@ fn run_with_interrupt_at(
     now_ms: i64,
     interrupt: &super::engine::Interrupt,
 ) -> Result<AuditOutcome, String> {
-    let baseline = match &args.baseline {
+    let mut baseline = match &args.baseline {
         Some(path) => read_baseline_fingerprints(path)?,
         None => std::collections::HashSet::new(),
     };
@@ -189,6 +189,10 @@ fn run_with_interrupt_at(
         )
     })?;
     let audit = apply_project_suppressions_at(&project_root, report, now_ms)?;
+    // A baseline must not outlive the date on which a suppression expires.
+    for fingerprint in &audit.expired_fingerprints {
+        baseline.remove(fingerprint);
+    }
     let display_path = if args.project_path.is_absolute() {
         std::path::Path::new(".")
     } else {
@@ -407,6 +411,7 @@ fn published_audit(
     Ok(SuppressedAudit {
         report: crate::core::audit::published_report(&audit.report, rules)?,
         fingerprints: audit.fingerprints.clone(),
+        expired_fingerprints: audit.expired_fingerprints.clone(),
         retained_indices: audit.retained_indices.clone(),
         ignored_findings,
         suppressions,

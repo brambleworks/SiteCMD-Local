@@ -103,6 +103,9 @@ per-rule, per-file counts, including line-less findings: growth reports extra
 findings and shrinkage reports stale entries. A suppression's `count` defaults
 to 1 per matching rule and file; fingerprint entries always have count 1.
 Every entry requires a reason; `expires` is optional and uses `YYYY-MM-DD`.
+An entry last applies on its `expires` date. After that, `--fail-on` counts its
+findings again, even if the `--baseline` report lists them, until you fix them
+or delete the entry.
 
 ```json
 {

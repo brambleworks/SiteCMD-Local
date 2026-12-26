@@ -105,6 +105,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   creates .sitecmd in the working directory, or saves nothing if that name is already taken. See
   `config_folder_of_another_user_is_not_trusted` in `mod.rs` and
   `a_hosted_scan_never_falls_back_to_a_folder_the_search_refused` in `hosted/tests.rs`.
+- An expired suppression outranks the audit baseline, so `--fail-on` counts its findings again. See
+  `standin_an_expired_suppression_fails_the_threshold_despite_the_baseline` in `audit_tests.rs`.
 - Local scans cap HTTP response bodies with and without a declared length. See
   `local_fetch_rejects_an_oversized_response_body` and
   `local_fetch_rejects_an_oversized_close_delimited_body` in `lane_tests.rs`.
