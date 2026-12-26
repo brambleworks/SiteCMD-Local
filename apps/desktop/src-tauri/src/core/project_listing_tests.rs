@@ -463,6 +463,45 @@ fn an_ignore_rule_does_not_hide_a_tracked_file() {
     assert!(listing.is_omitted(&listing.root().join("out/api/chunk.js")));
 }
 
+#[test]
+fn an_index_with_another_spelling_still_counts_as_tracked() {
+    // Bug: On a case-insensitive disk, two index spellings share one folder, and the listing finds
+    // only one of them in the index, so an ignore rule hides the files under the other.
+    let root = tempdir().unwrap();
+    let path = root.path();
+    fs::write(path.join(".gitignore"), "caf\u{e9}/\n").unwrap();
+    fs::create_dir(path.join("caf\u{e9}")).unwrap();
+    fs::write(path.join("caf\u{e9}/route.ts"), "x").unwrap();
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        assert!(command
+            .current_dir(path)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success());
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "core.precomposeunicode", "false"]);
+    git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "100644,e69de29bb2d1d6434b8b29ae775ad8c2e48c5391,Cafe\u{301}/route.ts",
+    ]);
+
+    let listing = list_project(path).unwrap();
+    let ignored: Vec<_> = listing
+        .wire()
+        .entries
+        .iter()
+        .filter(|entry| entry.path.as_str().ends_with("route.ts"))
+        .map(|entry| entry.ignored)
+        .collect();
+    assert_eq!(ignored, [false]);
+}
+
 #[cfg(unix)]
 #[test]
 fn the_listing_does_not_follow_a_symlinked_gitignore() {

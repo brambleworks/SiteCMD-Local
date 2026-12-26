@@ -122,17 +122,25 @@ pub(super) fn tracked_native_files(
         .collect())
 }
 
-/// Every indexed path below the folder, in byte order.
-pub(super) fn index_paths(dir: &Path) -> Option<Vec<Vec<u8>>> {
-    let command = hardened_git_command(dir, &["ls-files", "--cached", "-z"]);
-    let output = bounded_git_stdout(command, MAX_GIT_INDEX_BYTES)?;
+/// Every indexed path below the folder, folded and sorted.
+pub(super) fn index_paths(dir: &Path) -> Option<Vec<String>> {
+    let output = bounded_git_stdout(index_command(dir), MAX_GIT_INDEX_BYTES)?;
     let paths = output.split(|byte| *byte == 0);
-    let mut paths: Vec<_> = paths
-        .filter(|p| !p.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect();
+    let mut paths: Vec<_> = paths.filter(|p| !p.is_empty()).map(folded_path).collect();
     paths.sort_unstable();
     Some(paths)
+}
+
+/// Git refuses a checkout that another user owns, as in a container. The hardened settings run
+/// nothing from the repository, and a listed path only adds files to the audit.
+fn index_command(dir: &Path) -> Command {
+    let args = ["-c", "safe.directory=*", "ls-files", "--cached", "-z"];
+    hardened_git_command(dir, &args)
+}
+
+/// The index can spell a path in another letter case or Unicode form than the file on disk.
+pub(super) fn folded_path(path: &[u8]) -> String {
+    sitecmd_protocol::url_path::nfkc(&String::from_utf8_lossy(path).to_lowercase())
 }
 
 /// A relative path as Git's index spells it.

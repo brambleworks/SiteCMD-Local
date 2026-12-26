@@ -1,6 +1,6 @@
 //! Bounded inventories of local project trees.
 
-use crate::core::git::{index_path, index_paths};
+use crate::core::git::{folded_path, index_path, index_paths};
 use crate::core::safe_fs::{
     open_project_dir, open_project_subdir, project_path_is_symlink, project_path_type,
     read_project_path,
@@ -306,7 +306,7 @@ struct Walker<'a> {
     entries: Vec<(RelPath, PendingEntry)>,
     omitted: HashSet<PathBuf>,
     /// Git's index, read when the first ignore rule matches.
-    index: OnceCell<Vec<Vec<u8>>>,
+    index: OnceCell<Vec<String>>,
 }
 
 impl Walker<'_> {
@@ -478,12 +478,17 @@ impl Walker<'_> {
     /// True when Git's index holds the file, or a file below the directory. Git applies no
     /// ignore rule to such a file, so a rule cannot hide committed code from the audit.
     fn tracks(&self, relative: &Path, is_dir: bool) -> bool {
-        let index = self
-            .index
-            .get_or_init(|| index_paths(self.root).unwrap_or_default());
-        let mut path = index_path(relative).into_owned();
+        let index = self.index.get_or_init(|| {
+            index_paths(self.root).unwrap_or_else(|| {
+                if self.root.ancestors().any(|dir| dir.join(".git").exists()) {
+                    eprintln!("Git couldn't read this repository's index. Code Scan skips ignored files, even if they are committed.");
+                }
+                Vec::new()
+            })
+        });
+        let mut path = folded_path(&index_path(relative));
         if is_dir {
-            path.push(b'/');
+            path.push('/');
         }
         let next = index.partition_point(|indexed| *indexed < path);
         index

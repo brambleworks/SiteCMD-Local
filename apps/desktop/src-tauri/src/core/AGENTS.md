@@ -112,8 +112,11 @@ access, and the Web Scan vocabulary.
   `a_metadata_link_with_an_absolute_target_is_not_offered` in `audit/metadata_offer_tests.rs`
   pin this boundary.
 - An ignore rule applies only to files outside Git's index, as in Git. The walker enters an ignored
-  directory that holds tracked files and lists only those. Without a readable index, every ignore
-  rule applies. See `an_ignore_rule_does_not_hide_a_tracked_file` in `project_listing_tests.rs`.
+  directory that holds tracked files and lists only those. The comparison ignores letter case and
+  Unicode form, as case-insensitive disks do. The index is also read in a checkout that another user
+  owns. If Git can't read it, a notice says that every ignore rule applies. See
+  `an_ignore_rule_does_not_hide_a_tracked_file` and
+  `an_index_with_another_spelling_still_counts_as_tracked` in `project_listing_tests.rs`.
 - Report formats that a person reads escape control characters and break up CI workflow commands.
   Markdown formats write paths in a code span that the path can't close. See
   `a_file_name_cannot_leave_its_code_span_or_start_a_workflow_command` in `audit/report_format.rs`.

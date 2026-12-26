@@ -356,3 +356,26 @@ fn run_git_command_returns_stdout_on_success() {
     assert!(run.ok());
     assert_eq!(run.stdout.trim(), "true");
 }
+
+#[test]
+fn the_index_of_a_checkout_that_another_user_owns_is_readable() {
+    // Bug: In a container, Git refuses the mounted checkout and every ignore rule hides its files.
+    let root = tempfile::tempdir().unwrap();
+    for args in [&["init", "--quiet"][..], &["add", "tracked.ts"]] {
+        std::fs::write(root.path().join("tracked.ts"), "x").unwrap();
+        let git = std::process::Command::new("git")
+            .current_dir(root.path())
+            .args(args)
+            .status();
+        assert!(git.unwrap().success());
+    }
+    let output = |mut command: Command| {
+        // Git's own tests use this variable to stand in for another owner.
+        command.env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1");
+        command.output().unwrap()
+    };
+    assert!(!output(hardened_git_command(root.path(), &["ls-files"]))
+        .status
+        .success());
+    assert_eq!(output(index_command(root.path())).stdout, b"tracked.ts\0");
+}
