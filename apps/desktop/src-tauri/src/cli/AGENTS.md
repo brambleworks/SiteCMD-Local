@@ -106,7 +106,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - Text from the project's own files is cleaned before it is printed: parse errors, environment names,
   package.json values, saved findings, fix prompts, and file names. See
   `config_errors_do_not_print_terminal_controls` in `mod.rs` and
-  `standin_a_saved_finding_cannot_drive_the_terminal` in `fix.rs`.
+  `a_saved_finding_cannot_drive_the_terminal` in `fix.rs`.
 - The audit reads the project's .sitecmd/config.json without following links. See
   `a_linked_config_is_refused_without_following_the_link` in `audit_suppressions.rs`.
 - Scan artifacts use the shared bounded readers and atomic writer:

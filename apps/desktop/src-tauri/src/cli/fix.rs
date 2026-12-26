@@ -42,8 +42,7 @@ struct FixIssue<'a> {
 impl FixIssue<'_> {
     async fn prompt(&self, url: &str, stack: Option<&serde_json::Value>) -> Result<String, String> {
         match self.data {
-            FindingData::Local(issue) => local_prompt_with(issue, url, stack, one_fix_text)
-                .map(|prompt| clean_lines(&prompt)),
+            FindingData::Local(issue) => local_prompt_with(issue, url, stack, one_fix_text),
             FindingData::Hosted(report, issue) => Ok(hosted_text(report, issue).await),
         }
     }
@@ -60,6 +59,7 @@ fn local_prompt_with(
         url: url.into(),
         detected_stack: stack.cloned(),
     })
+    .map(|prompt| clean_lines(&prompt))
 }
 
 async fn hosted_text(report: &Report, issue: &Finding) -> String {
@@ -417,8 +417,8 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn standin_a_saved_finding_cannot_drive_the_terminal() {
+    #[test]
+    fn a_saved_finding_cannot_drive_the_terminal() {
         // Bug: A crafted last-scan.json puts escape sequences into the printed fix prompt.
         let mut scan = serde_json::json!({
             "url": "http://localhost:8080/", "mode": "predeploy", "scanType": "health",
@@ -427,9 +427,17 @@ mod tests {
                 "severity": "low", "title": "Sample\u{1b}]52;c;x\u{7}\u{202e}", "description": ""}]
         });
         let parsed = super::FixScan::parse(&scan.to_string()).unwrap();
-        let (url, stack) = parsed.context();
-        let prompt = parsed.issues()[0].prompt(url, stack).await.unwrap();
-        assert!(prompt.contains("Sample"), "{prompt}");
+        let super::FixScan::Local(local) = &parsed else {
+            panic!("read a local scan as hosted");
+        };
+        let prompt = super::local_prompt_with(&local.issues[0], &local.url, None, |target| {
+            let super::FixTextTarget::Web { issue, .. } = target else {
+                panic!("asked for another kind of fix text");
+            };
+            Ok(format!("Fix:\n{}", issue.title))
+        })
+        .unwrap();
+        assert_eq!(prompt, "Fix:\nSample]52;c;x");
 
         scan["issues"][0]["severity"] = "low\u{1b}[2J\u{202e}".into();
         let Err(error) = super::FixScan::parse(&scan.to_string()) else {
