@@ -91,8 +91,11 @@ function signedAssets(root) {
   for (const [name, content] of [...assets]) {
     const file = path.join(root, name);
     writeFileSync(file, content);
-    minisign(["-S", "-s", secretFile, "-m", file, "-t", "sitecmd local engine v2.0.0"]);
-    assets.set(`${name}.minisig`, readFileSync(`${file}.minisig`));
+    // minisign 2 names a signature .minisig2 unless told otherwise.
+    const signature = `${file}.minisig`;
+    const comment = "sitecmd local engine v2.0.0";
+    minisign(["-S", "-s", secretFile, "-m", file, "-x", signature, "-t", comment]);
+    assets.set(`${name}.minisig`, readFileSync(signature));
   }
   vi.stubGlobal(
     "fetch",
