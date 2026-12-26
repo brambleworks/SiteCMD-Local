@@ -28,7 +28,8 @@ access, and the Web Scan vocabulary.
 - `fix_templates/`: host support for template fixes: host detection, file writers, the
   package manifest reader, and symlink checks. `fixes.rs` adapts fix text and template requests
   to the module.
-- `git.rs`: hardened Git commands for tracked-file checks and checkout provenance.
+- `git.rs`: hardened Git commands for tracked-file checks and checkout provenance, and the hook and
+  top folders that `check --install` uses.
 - `code_provenance.rs`: checkout identity at the audit boundary.
 - `scan_types.rs`: Web Scan results; it re-exports the protocol vocabulary.
 - `normalized_scan/code.rs`: builds the Code Scan coverage manifest from the rule inventory and the audit's coverage gaps.

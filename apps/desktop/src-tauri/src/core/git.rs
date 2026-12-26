@@ -161,11 +161,23 @@ fn run_git_bytes(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Option<Vec
 }
 
 pub(crate) fn hooks_dir(dir: &Path) -> Result<std::path::PathBuf, String> {
+    rev_parse_path(dir, &["--git-path", "hooks"])?
+        .ok_or("Not a git repository. Run `sitecmd check --install` from within a git repo.".into())
+}
+
+/// The top folder of the working tree, where Git starts a pre-push hook.
+pub(crate) fn top_dir(dir: &Path) -> Result<std::path::PathBuf, String> {
+    rev_parse_path(dir, &["--show-toplevel"])?
+        .ok_or("Run `sitecmd check --install` from a working tree, not a bare repository.".into())
+}
+
+fn rev_parse_path(dir: &Path, args: &[&str]) -> Result<Option<std::path::PathBuf>, String> {
     // rev-parse only resolves a path and needs the same configuration as git push.
     let mut command = git_command(dir);
-    command.args(["rev-parse", "--git-path", "hooks"]);
-    let output = bounded_git_stdout(command, MAX_GIT_OUTPUT_BYTES)
-        .ok_or("Not a git repository. Run `sitecmd check --install` from within a git repo.")?;
+    command.arg("rev-parse").args(args);
+    let Some(output) = bounded_git_stdout(command, MAX_GIT_OUTPUT_BYTES) else {
+        return Ok(None);
+    };
     let path = output.strip_suffix(b"\n").unwrap_or(&output);
     #[cfg(unix)]
     let path = {
@@ -175,12 +187,12 @@ pub(crate) fn hooks_dir(dir: &Path) -> Result<std::path::PathBuf, String> {
     #[cfg(not(unix))]
     let path = Path::new(
         std::str::from_utf8(path.strip_suffix(b"\r").unwrap_or(path))
-            .map_err(|_| "Invalid Git hooks directory.")?,
+            .map_err(|_| "Git returned an invalid path.")?,
     );
     if path.as_os_str().is_empty() {
-        return Err("Git returned an empty hooks directory.".into());
+        return Err("Git returned an empty path.".into());
     }
-    Ok(dir.join(path))
+    Ok(Some(dir.join(path)))
 }
 
 fn bounded_git_stdout(mut command: Command, limit: usize) -> Option<Vec<u8>> {

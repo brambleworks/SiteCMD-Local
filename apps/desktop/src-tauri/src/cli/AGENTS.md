@@ -27,6 +27,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   interactive repository approval, baseline, CI token issuance, and secret provisioning.
 - `export.rs` and `export/`: the artifacts a full local scan writes to the project's .sitecmd
   folder, including last-scan.json, issues.md, issues.json, and rules.md.
+- `saved_scan.rs`: reads and writes last-scan.json, and records its digest in the user's storage
+  folder.
 - `impact.rs`, `output.rs`: impact classification and terminal-only suppression details.
 
 ## Entry points
@@ -53,9 +55,12 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   suppressions, renders the chosen format, and reports whether `--fail-on` was crossed. Baseline
   reads use the engine answer size limit. Baseline reads and absolute report paths may follow
   parent directory links. Relative report paths stay below the working directory and refuse
-  linked parents. Both baseline reads and report writes refuse a linked file name.
-- **Check.** Installed pre-push hooks run when the work-tree root has a .sitecmd directory. Strict
-  local checks start a new baseline when a native artifact has no matching URL digest.
+  linked parents. Both baseline reads and report writes refuse a linked file name. The report can't
+  replace the baseline file.
+- **Check.** Installed pre-push hooks run when the work-tree root has a .sitecmd directory, and
+  `--install` refuses a work tree without one. Strict local checks start a new baseline when a native
+  artifact has no matching URL digest. A strict check names every new issue, even when the severity
+  gate fails.
   The severity gate uses `--fail-on` or the project config’s `fail_on` value.
 - **Fix.** For a local finding, `fix.rs` prints the engine module's prompt. For a hosted finding,
   it reads that one check's guide from the connected service when it runs; hosted reports save
@@ -116,6 +121,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   checks the owner again when it saves. See `config_folder_of_another_user_is_not_trusted` in
   `mod.rs`, `a_hosted_scan_never_falls_back_to_a_folder_the_search_refused` in `hosted/tests.rs`,
   and `a_folder_that_another_user_created_during_the_scan_is_refused` in `hosted/report.rs`.
+- The saved scan counts only where this user's CLI wrote it: `saved_scan.rs` compares its digest with
+  the record kept outside the project, so a last-scan.json from a clone counts as no scan. See
+  `a_scan_that_arrived_with_a_clone_is_not_used` in `saved_scan.rs` and
+  `check_ignores_a_scan_that_came_with_the_repository` in `../../crates/cli/tests/local_scan.rs`.
 - `connect` refuses an approval for another site than the one it asked for. See
   `connect_approval_fields_cannot_inject_terminal_output_or_invalid_keys` in `connect_tests.rs`.
 - An expired suppression outranks the audit baseline, so `--fail-on` counts its findings again. See

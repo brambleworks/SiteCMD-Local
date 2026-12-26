@@ -56,16 +56,13 @@ pub(super) fn export_scan(
     std::fs::create_dir_all(sitecmd_dir)
         .map_err(|e| format!("failed to create {}: {}", sitecmd_dir.display(), e))?;
 
-    write_file(
-        sitecmd_dir,
-        "last-scan.json",
-        &build_last_scan_json(&sanitized, Some(requested_url))?,
-    )?;
     write_file(sitecmd_dir, "issues.md", &build_issues_md(&sanitized))?;
     write_file(sitecmd_dir, "issues.json", &build_issues_json(&sanitized)?)?;
     write_file(sitecmd_dir, "rules.md", &build_rules_md(&sanitized))?;
-
-    Ok(())
+    super::saved_scan::write(
+        sitecmd_dir,
+        &build_last_scan_json(&sanitized, Some(requested_url))?,
+    )
 }
 
 pub(super) fn export_native_scan(sitecmd_dir: &Path, scan: &ScanResult, requested_url: &url::Url) {

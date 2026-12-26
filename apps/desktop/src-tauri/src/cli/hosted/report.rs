@@ -115,7 +115,7 @@ impl Artifact {
 }
 
 pub(in crate::cli) fn read_artifact(dir: &Path) -> Result<Artifact, String> {
-    let text = super::super::read_last_scan(dir)?.ok_or("last-scan.json does not exist")?;
+    let text = super::super::saved_scan::read(dir)?.ok_or("last-scan.json does not exist")?;
     serde_json::from_str(&text).map_err(|error| error.to_string())
 }
 
@@ -138,8 +138,8 @@ fn claim_dir(dir: &Path) -> Result<(), String> {
 fn write_artifact(dir: &Path, artifact: &Artifact) -> Result<(), String> {
     claim_dir(dir)?;
     let json = serde_json::to_string_pretty(artifact).map_err(|error| error.to_string())?;
-    crate::cli::export::write_file(dir, "last-scan.json", &json)?;
-    super::export::write(dir, &artifact.hosted)
+    super::export::write(dir, &artifact.hosted)?;
+    crate::cli::saved_scan::write(dir, &json)
 }
 
 pub(super) fn export_artifact(dir: &Path, artifact: &Artifact) -> bool {

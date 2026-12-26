@@ -16,7 +16,7 @@ fn baseline(dir: &Path, origin: &str) {
             "severity": "high", "occurrences": 1
         }]
     }});
-    std::fs::write(dir.join("last-scan.json"), artifact.to_string()).unwrap();
+    crate::cli::saved_scan::write(dir, &artifact.to_string()).unwrap();
 }
 
 async fn check(
@@ -205,6 +205,34 @@ async fn strict_requests_a_fresh_scan() {
     assert!(requests[1]
         .to_ascii_lowercase()
         .contains("\r\nidempotency-key: "));
+}
+
+#[tokio::test]
+async fn strict_names_new_issues_when_the_severity_gate_fails() {
+    // Bug: The severity gate hides a new issue that the saved baseline then absorbs.
+    let mut answers = vec![site_page(), started(), ok(applied())];
+    answers.extend(report_pages(
+        FINISHED,
+        json!([
+            group("seo.title", "seo", "high"),
+            group("seo.description", "seo", "medium")
+        ]),
+    ));
+    let (origin, requests) = respond_in_sequence_with_headers(answers).await;
+    let dir = tempfile::tempdir().unwrap();
+    baseline(dir.path(), &origin);
+    let mut output = Vec::new();
+    assert_eq!(
+        check(&origin, dir.path(), true, Some(Severity::High), &mut output).await,
+        Ok(1)
+    );
+    requests.await.unwrap();
+    let output = String::from_utf8(output).unwrap();
+    assert!(
+        output.contains("1 open issue at or above high")
+            && output.contains("  [Medium] seo.description - "),
+        "{output}"
+    );
 }
 
 fn exhausted() -> Reply {

@@ -2,6 +2,8 @@ use std::process::{Command, Output};
 
 #[path = "support/cli_binary.rs"]
 mod cli_binary;
+#[path = "support/saved_scan.rs"]
+mod saved_scan;
 use cli_binary::cli_binary;
 
 const SIGNED_OUT: &str = concat!(
@@ -117,12 +119,12 @@ fn fix_reports_both_artifact_parse_errors() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join(".sitecmd");
     std::fs::create_dir(&config).unwrap();
-    std::fs::write(
-        config.join("last-scan.json"),
+    saved_scan::save(
+        dir.path(),
+        &config,
         r#"{"hosted":{"connectOrigin":5},"url":false}"#,
-    )
-    .unwrap();
-    let output = Command::new(cli_binary())
+    );
+    let output = saved_scan::use_home(&mut Command::new(cli_binary()), dir.path())
         .current_dir(dir.path())
         .arg("fix")
         .output()
@@ -138,17 +140,17 @@ fn hosted_fix_ignores_a_guide_in_an_old_cache() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join(".sitecmd");
     std::fs::create_dir(&config).unwrap();
-    std::fs::write(
-        config.join("last-scan.json"),
+    saved_scan::save(
+        dir.path(),
+        &config,
         r#"{"hosted":{"connectOrigin":"https://connect.invalid","siteId":"site_a",
             "scanId":"hs_a","url":"https://example.com",
             "timestamp":"2026-11-21T16:00:00.000Z",
             "issues":[{"checkId":"security.headers","title":"Missing headers",
             "category":"security","severity":"high","occurrences":4,
             "fixGuide":{"steps":["Outdated instructions"]}}]}}"#,
-    )
-    .unwrap();
-    let output = Command::new(cli_binary())
+    );
+    let output = saved_scan::use_home(&mut Command::new(cli_binary()), dir.path())
         .current_dir(dir.path())
         .env("SITECMD_CONNECT_ORIGIN", "https://connect.invalid")
         .env("SITECMD_TOKEN", "")

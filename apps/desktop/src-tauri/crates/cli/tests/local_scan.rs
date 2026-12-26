@@ -6,6 +6,8 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 #[path = "support/cli_binary.rs"]
 mod cli_binary;
 use cli_binary::cli_binary;
+#[path = "support/saved_scan.rs"]
+mod saved_scan;
 use std::time::{Duration, Instant};
 
 #[path = "support/local_page.rs"]
@@ -59,6 +61,7 @@ fn scan_page(args: &[&str], respond: impl FnOnce(&mut TcpStream) + Send + 'stati
 fn cli(directory: &Path) -> Command {
     let mut command = Command::new(cli_binary());
     command.current_dir(directory).env_remove("RUST_LOG");
+    saved_scan::use_home(&mut command, directory);
     command
 }
 
@@ -90,6 +93,7 @@ fn check_install_preserves_existing_pre_push_hooks() {
         .status()
         .unwrap()
         .success());
+    std::fs::create_dir(root.join(".sitecmd")).unwrap();
     let path = root.join(".git/hooks/pre-push");
     std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
 
@@ -122,6 +126,7 @@ fn check_install_uses_the_configured_hook_directory() {
             .unwrap()
             .success());
     }
+    std::fs::create_dir(root.join(".sitecmd")).unwrap();
     let subdirectory = root.join("subdirectory");
     std::fs::create_dir(&subdirectory).unwrap();
 
@@ -197,10 +202,11 @@ fn check_install_works_with_git_without_path_format_support() {
     let git = root.join("git");
     std::fs::write(
         &git,
-        "#!/bin/sh\n[ \"$*\" = 'rev-parse --git-path hooks' ] || exit 1\nprintf '%s\n' hooks\n",
+        "#!/bin/sh\ncase \"$*\" in\n  'rev-parse --git-path hooks') echo hooks ;;\n  'rev-parse --show-toplevel') pwd ;;\n  *) exit 1 ;;\nesac\n",
     )
     .unwrap();
     std::fs::set_permissions(git, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::create_dir(root.join(".sitecmd")).unwrap();
     let output = isolated_git(cli(root), &config)
         .env("PATH", root)
         .args(["check", "--install"])
@@ -209,6 +215,30 @@ fn check_install_works_with_git_without_path_format_support() {
 
     assert!(output.status.success(), "{output:?}");
     assert!(root.join("hooks/pre-push").is_file());
+}
+
+#[test]
+fn check_install_refuses_a_repository_whose_top_folder_has_no_sitecmd() {
+    // Bug: The install succeeds, and the hook then skips every push without checking.
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let config = isolated_git_config(root);
+    assert!(isolated_git(Command::new("git"), &config)
+        .args(["init", "-q"])
+        .current_dir(root)
+        .status()
+        .unwrap()
+        .success());
+    let site = root.join("site");
+    std::fs::create_dir_all(site.join(".sitecmd")).unwrap();
+    let output = isolated_git(cli(&site), &config)
+        .args(["check", "--install"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("only when its top folder has"));
+    assert!(!root.join(".git/hooks/pre-push").exists());
 }
 
 #[test]
@@ -321,7 +351,7 @@ fn local_diff_ignores_a_cache_for_another_page() {
                     .unwrap()
                     .remove("requestedUrlDigest")
                     .unwrap();
-                std::fs::write(path, cache.to_string()).unwrap();
+                saved_scan::save(directory, &config, &cache.to_string());
             }
             cli(directory)
                 .args(["scan", "--url", url, "--diff"])
@@ -361,7 +391,7 @@ fn local_diff_json_prints_json_and_keeps_the_baseline() {
             "severity": "low"
         }]);
         let baseline = cache.to_string();
-        std::fs::write(&path, &baseline).unwrap();
+        saved_scan::save(directory, &config, &baseline);
         for artifact in ["issues.json", "issues.md", "rules.md"] {
             std::fs::remove_file(config.join(artifact)).unwrap();
         }
@@ -414,7 +444,7 @@ fn standin_check_fail_on_high_exits_one_with_an_open_high_issue() {
             .find(|issue| is_actionable(issue))
             .unwrap();
         issue["severity"] = serde_json::json!("high");
-        std::fs::write(&path, artifact.to_string()).unwrap();
+        saved_scan::save(directory, &config, &artifact.to_string());
         std::fs::write(
             config.join("config.json"),
             serde_json::json!({"version": 1, "url": url, "name": "Local site", "fail_on": "high"})
@@ -484,6 +514,55 @@ fn strict_check_uses_and_preserves_a_hosted_artifact() {
     }
 }
 
+#[test]
+fn strict_check_names_new_issues_when_the_severity_gate_fails() {
+    // Bug: The severity gate hides the new issues, and the next check counts them as known.
+    let output = with_local_page(serve_finding_fixture, |url, directory| {
+        let config = directory.join(".sitecmd");
+        write_hosted_artifact(&config, "fixture.other");
+        std::fs::write(
+            config.join("config.json"),
+            format!(r#"{{"version":1,"url":"{url}","name":"Local site"}}"#),
+        )
+        .unwrap();
+        cli(directory)
+            .args(["check", "--strict", "--fail-on", "low"])
+            .output()
+            .unwrap()
+    });
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("at or above low"), "{stderr}");
+    assert!(stderr.contains("1 new issue"), "{stderr}");
+}
+
+#[test]
+fn check_ignores_a_scan_that_came_with_the_repository() {
+    // Bug: A committed last-scan.json with no issues makes the check pass without a scan.
+    let output = with_local_pages([serve_finding_fixture; 2], |url, directory| {
+        let config = directory.join(".sitecmd");
+        std::fs::create_dir(&config).unwrap();
+        std::fs::write(
+            config.join("config.json"),
+            format!(r#"{{"version":1,"url":"{url}","name":"Local site"}}"#),
+        )
+        .unwrap();
+        let scan = cli(directory).arg("scan").output().unwrap();
+        assert!(scan.status.success(), "{scan:?}");
+        let path = config.join("last-scan.json");
+        let mut planted: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        planted["issues"] = serde_json::json!([]);
+        std::fs::write(path, planted.to_string()).unwrap();
+        cli(directory)
+            .args(["check", "--fail-on", "low"])
+            .output()
+            .unwrap()
+    });
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("SiteCMD didn't save it"), "{stderr}");
+}
+
 fn is_actionable(issue: &Value) -> bool {
     matches!(issue["status"].as_str(), Some("fail" | "warn"))
 }
@@ -498,13 +577,13 @@ fn strict_check_starts_a_baseline_after_scanning_a_different_page() {
             .output()
             .unwrap();
         assert!(scan.status.success(), "{scan:?}");
-        std::fs::read(config.join("last-scan.json")).unwrap()
+        std::fs::read_to_string(config.join("last-scan.json")).unwrap()
     });
 
     let output = with_local_page(serve_finding_fixture, |url, directory| {
         let config = directory.join(".sitecmd");
         std::fs::create_dir(&config).unwrap();
-        std::fs::write(config.join("last-scan.json"), &previous).unwrap();
+        saved_scan::save(directory, &config, &previous);
         std::fs::write(
             config.join("config.json"),
             format!(r#"{{"version":1,"url":"{url}","name":"Local site"}}"#),

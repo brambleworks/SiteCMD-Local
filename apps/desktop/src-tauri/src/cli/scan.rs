@@ -134,7 +134,7 @@ fn load_diff_baseline(
     sitecmd_dir: &std::path::Path,
     requested_url: &url::Url,
 ) -> Result<Option<ScanResult>, String> {
-    let contents = super::read_last_scan(sitecmd_dir)?.ok_or_else(|| {
+    let contents = super::saved_scan::read(sitecmd_dir)?.ok_or_else(|| {
         format!(
             "No previous scan found at {}. Run `sitecmd scan` first.",
             sitecmd_dir.join("last-scan.json").display()

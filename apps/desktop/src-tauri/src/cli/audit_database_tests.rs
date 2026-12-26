@@ -144,9 +144,9 @@ fn standin_database_offer_findings_for_ignored_databases_are_relative_to_each_au
 
 #[test]
 fn an_audit_error_does_not_print_direction_controls_from_a_folder_name() {
-    // Bug: The MySQL refusal prints a folder name that reorders the rest of the terminal line.
+    // Bug: The MySQL refusal prints a folder name that reorders the line or starts a CI command.
     let project = TempDir::new().unwrap();
-    let folder = project.path().join("app\u{202e}s");
+    let folder = project.path().join("app\u{202e}s##[error]x");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(
         folder.join(".env.local"),
@@ -163,7 +163,7 @@ fn an_audit_error_does_not_print_direction_controls_from_a_folder_name() {
     })
     .unwrap_err();
     assert!(
-        error.contains("DATABASE_URL from apps/.env.local"),
+        error.contains("DATABASE_URL from apps## [error]x/.env.local"),
         "{error:?}"
     );
 }

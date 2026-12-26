@@ -36,9 +36,8 @@ impl Project {
         command
             .current_dir(self.dir.path())
             .env("PATH", std::env::join_paths(paths).unwrap())
-            .env("HOME", self.dir.path())
-            .env("XDG_DATA_HOME", self.dir.path())
             .env("LAUNCH_LOG", &self.launches);
+        super::saved_scan::use_home(&mut command, self.dir.path());
         command
     }
 

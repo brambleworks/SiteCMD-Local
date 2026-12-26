@@ -128,18 +128,19 @@ fn verdict(
     strict: bool,
     fail_on: Option<Severity>,
 ) -> io::Result<u8> {
+    let mut code = 0;
     if let Some(message) =
         severity_gate_failure(report.issues.iter().map(|issue| issue.severity), fail_on)
     {
         writeln!(output, "{message}")?;
-        return Ok(1);
+        code = 1;
     }
     if !strict {
-        return Ok(0);
+        return Ok(code);
     }
     let Some(baseline) = baseline else {
         writeln!(output, "{FIRST_BASELINE}")?;
-        return Ok(0);
+        return Ok(code);
     };
 
     let baseline_ids: HashSet<_> = baseline
@@ -153,7 +154,7 @@ fn verdict(
         .filter(|issue| !baseline_ids.contains(&issue.check_id))
         .collect();
     if new.is_empty() {
-        return Ok(0);
+        return Ok(code);
     }
 
     writeln!(output, "{}", regression_heading(new.len()))?;

@@ -20,11 +20,34 @@ public repository history.
   own config allows.
 - On macOS and Linux, the CLI ignores a `.sitecmd` folder that belongs to
   another user, and hosted scans don't save to it.
+- `sitecmd check`, `sitecmd fix`, and `sitecmd scan --diff` use a saved scan only
+  in the folder and on the computer where the CLI saved it. A `last-scan.json`
+  that came with a repository is ignored. Run `sitecmd scan` once to replace a
+  scan that an earlier version saved.
+- The CLI strips terminal controls from project files' text and SiteCMD's
+  answers, and breaks up GitHub Actions workflow commands in them. In Markdown
+  reports, a file name can't break out of its code formatting.
+- A `.gitignore` rule no longer hides a file that is in Git's index from Code
+  Scan.
+- Code Scan no longer follows a project's links to dependency files outside the
+  project.
+- `sitecmd connect` stops if the approval is for a different site than the one
+  you asked to connect.
+- `sitecmd gate`, `sitecmd connected --submit`, and `sitecmd deploy` stop if
+  `SITECMD_CONNECT_ORIGIN` names a service other than the one built into the CLI.
 
 ### Changed
 
 - After a Code Scan suppression expires, `--fail-on` counts its findings again,
   even if the `--baseline` report lists them.
+- `sitecmd check --strict` names every new issue, even when `--fail-on` already
+  fails the check.
+- `sitecmd audit` refuses an `--output` path that is also the `--baseline` file.
+- `sitecmd scan` and `sitecmd watch` refuse `--url` together with `--env`.
+- `sitecmd check --install` stops if the top folder of the repository has no
+  `.sitecmd` folder, because the hook would skip every push.
+- The gate Action stops with an error if its `strict` input is anything other
+  than `true` or `false`.
 
 ## [2.4.0] - 2026-12-13
 

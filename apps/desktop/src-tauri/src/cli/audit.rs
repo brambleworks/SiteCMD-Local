@@ -13,7 +13,6 @@ use crate::core::audit::{
     CodeIssueView, CodeScanReportFormat, CodeScanReportView,
 };
 use crate::core::scan_types::Severity;
-use crate::terminal_text::clean_lines;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -170,6 +169,13 @@ fn run_with_interrupt_at(
     now_ms: i64,
     interrupt: &super::engine::Interrupt,
 ) -> Result<AuditOutcome, String> {
+    if let (Some(baseline), Some(output)) = (&args.baseline, &args.output) {
+        if std::fs::canonicalize(baseline).is_ok_and(|baseline| {
+            std::fs::canonicalize(output).is_ok_and(|output| output == baseline)
+        }) {
+            return Err("--output cannot name the --baseline file. The next run would accept this run's new findings.".into());
+        }
+    }
     let mut baseline = match &args.baseline {
         Some(path) => read_baseline_fingerprints(path)?,
         None => std::collections::HashSet::new(),
@@ -182,7 +188,7 @@ fn run_with_interrupt_at(
         now_ms,
         interrupt,
     )
-    .map_err(|error| clean_lines(&format!("Code Scan audit failed: {error}")))?;
+    .map_err(|error| escape_terminal_text(&format!("Code Scan audit failed: {error}")))?;
     let project_root = std::fs::canonicalize(&args.project_path).map_err(|error| {
         format!(
             "Could not resolve Code Scan project path {}: {error}",

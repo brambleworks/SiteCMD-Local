@@ -27,6 +27,7 @@ mod local_redirects;
 pub mod login;
 mod output;
 pub mod rules;
+pub mod saved_scan;
 pub mod scan;
 pub mod watch;
 
@@ -310,14 +311,6 @@ fn configured_site(
         "--env must name an environment in .sitecmd/config.json. Available names: {}",
         names.join(", ")
     ))
-}
-
-fn read_last_scan(dir: &Path) -> Result<Option<String>, String> {
-    read_optional_cli_artifact(
-        dir,
-        &dir.join("last-scan.json"),
-        crate::constants::MAX_CLI_SCAN_BYTES,
-    )
 }
 
 fn read_optional_cli_artifact(

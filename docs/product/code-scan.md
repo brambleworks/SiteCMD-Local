@@ -18,7 +18,8 @@ a parent is a symbolic link. Use an absolute path to write outside the working
 directory. Report paths must name a regular file or a new file.
 
 `--baseline` accepts a previous JSON audit report up to 64 MiB. The CLI validates
-the baseline before scanning the checkout.
+the baseline before scanning the checkout. `--output` can't name the baseline
+file, because the next run would then accept this run's new findings.
 
 ## Incomplete coverage
 

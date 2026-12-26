@@ -144,6 +144,26 @@ fn invalid_audit_baseline_fails_before_scanning_the_checkout() {
     );
 }
 
+#[test]
+fn audit_refuses_to_write_the_report_over_its_baseline() {
+    // Bug: A failed audit saves its new findings as known, so the next run passes.
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("baseline.json");
+    std::fs::write(&path, "kept").unwrap();
+    let args = AuditArgs {
+        project_path: dir.path().to_path_buf(),
+        format: CodeScanReportFormat::Json,
+        fail_on: Some(Severity::High),
+        output: Some(dir.path().join(".").join("baseline.json")),
+        baseline: Some(path.clone()),
+        inspect_local_databases: false,
+    };
+
+    let error = run_audit(&args).unwrap_err();
+    assert!(error.contains("cannot name the --baseline file"), "{error}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "kept");
+}
+
 #[cfg(unix)]
 #[test]
 fn audit_baseline_refuses_a_linked_json_report() {

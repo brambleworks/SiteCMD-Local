@@ -209,7 +209,7 @@ fn filtered<'a, 'b>(
 }
 
 fn read_scan(sitecmd_dir: &std::path::Path) -> Result<FixScan, String> {
-    let contents = super::read_last_scan(sitecmd_dir)?
+    let contents = super::saved_scan::read(sitecmd_dir)?
         .ok_or_else(|| "No scan data. Run `sitecmd scan` first.".to_string())?;
 
     FixScan::parse(&contents)
