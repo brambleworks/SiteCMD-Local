@@ -214,12 +214,28 @@ pub fn find_config_dir() -> Option<PathBuf> {
             if metadata.is_symlink() {
                 return None;
             }
-            if metadata.is_dir() {
+            if metadata.is_dir() && trusted_owner(&metadata, &start) {
                 return Some(candidate);
             }
         }
         current = current.parent()?;
     }
+}
+
+/// Another user can plant `.sitecmd/` in a shared ancestor such as `/tmp`. Accept a folder
+/// that belongs to this user, or to the owner of the starting directory, as in a mounted
+/// CI checkout.
+#[cfg(unix)]
+fn trusted_owner(folder: &std::fs::Metadata, start: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions.
+    let user = unsafe { libc::geteuid() };
+    folder.uid() == user || std::fs::metadata(start).is_ok_and(|start| start.uid() == folder.uid())
+}
+
+#[cfg(not(unix))]
+fn trusted_owner(_: &std::fs::Metadata, _: &Path) -> bool {
+    true
 }
 
 /// Read and parse `config.json` from a `.sitecmd/` directory.
@@ -302,6 +318,21 @@ pub fn write_config(sitecmd_dir: &Path, config: &CliConfig) -> Result<(), String
 mod tests {
     use super::{read_config, CliConfig};
     use crate::connected_service::{ConnectedServiceError, ACCOUNT_INACTIVE_NOTICE};
+
+    #[cfg(unix)]
+    #[test]
+    fn config_folder_of_another_user_is_not_trusted() {
+        let filesystem_root = std::path::Path::new("/");
+        let home = tempfile::tempdir().unwrap();
+        let roots = std::fs::symlink_metadata(filesystem_root).unwrap();
+        let mine = std::fs::symlink_metadata(home.path()).unwrap();
+        assert!(super::trusted_owner(&mine, filesystem_root));
+        assert!(super::trusted_owner(&roots, filesystem_root));
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(!super::trusted_owner(&roots, home.path()));
+        }
+    }
 
     #[test]
     fn config_does_not_publish_a_second_scan_focus() {
