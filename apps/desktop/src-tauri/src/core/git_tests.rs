@@ -129,6 +129,8 @@ fn hardened_command_neutralizes_config_and_rebuilds_the_environment() {
         "diff.external=",
         "-c",
         "protocol.allow=never",
+        "-c",
+        "alias.remote-none=",
         "status",
         "--porcelain",
     ];
@@ -190,20 +192,42 @@ fn checkout_with_a_configured_filter_never_requests_status() {
 }
 
 #[test]
+fn a_repository_cannot_allow_a_transport() {
+    let repo = make_repo("transport");
+    let other = make_repo("other");
+    assert!(run_git(
+        &repo,
+        &["config", "--local", "protocol.file.allow", "always"]
+    )
+    .is_some());
+    let list = || hardened_git_command(&repo, &["ls-remote", other.to_str().unwrap()]);
+    let mut without_allow_list = list();
+    without_allow_list.env_remove("GIT_ALLOW_PROTOCOL");
+    assert!(bounded_git_stdout(without_allow_list).is_some());
+    assert!(bounded_git_stdout(list()).is_none());
+}
+
+#[test]
 fn a_clean_checkout_with_a_submodule_stays_clean() {
     let repo = make_repo("parent");
     let submodule = make_repo("submodule");
     let run = |args: &[&str]| {
         assert!(run_git(&repo, args).is_some(), "git {args:?}");
     };
-    run(&[
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "add",
-        submodule.to_str().unwrap(),
-        "theme",
-    ]);
+    // Adding the fixture submodule needs the file transport that every other command is denied.
+    let mut add = hardened_git_command(
+        &repo,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            submodule.to_str().unwrap(),
+            "theme",
+        ],
+    );
+    add.env_remove("GIT_ALLOW_PROTOCOL");
+    assert!(bounded_git_stdout(add).is_some(), "git submodule add");
     run(&["commit", "-m", "Add the theme"]);
 
     assert!(checkout_head_and_clean(&repo.to_string_lossy()).unwrap().1);

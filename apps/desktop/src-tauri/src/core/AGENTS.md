@@ -119,6 +119,9 @@ access, and the Web Scan vocabulary.
   reads a moved submodule commit as dirty. See `checkout_with_a_configured_filter_never_requests_status`,
   `untracked_source_is_dirty_when_status_hides_untracked`, and
   `a_clean_checkout_with_a_submodule_stays_clean` in `git_tests.rs`.
+- Hardened Git commands permit no transport, whatever the repository's own config allows. A partial
+  clone with a missing object reads as not clean, and its tracked files can read as unavailable.
+  See `a_repository_cannot_allow_a_transport` in `git_tests.rs`.
 
 ## Testing
 

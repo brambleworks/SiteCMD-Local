@@ -27,6 +27,9 @@ const GIT_HARDENING_ARGS: &[&str] = &[
     "diff.external=",
     "-c",
     "protocol.allow=never",
+    // `GIT_ALLOW_PROTOCOL` below permits a transport of this name, so it must not resolve.
+    "-c",
+    "alias.remote-none=",
 ];
 
 /// An empty config file for `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM`. Git
@@ -52,8 +55,13 @@ const GIT_INHERITED_ENV: &[&str] = &[
     "TMPDIR",
 ];
 
-/// Variables set explicitly on every git child.
+/// Variables set explicitly on every git child. `GIT_ALLOW_PROTOCOL` lists the only
+/// permitted transports and outranks a repository's own `protocol.<name>.allow`,
+/// which `protocol.allow=never` alone does not. `GIT_NO_LAZY_FETCH` stops a partial
+/// clone from fetching a missing object; Git before 2.45 may ignore it.
 const GIT_FIXED_ENV: &[(&str, &str)] = &[
+    ("GIT_ALLOW_PROTOCOL", "none"),
+    ("GIT_NO_LAZY_FETCH", "1"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_CONFIG_GLOBAL", GIT_NULL_CONFIG_FILE),
     ("GIT_CONFIG_SYSTEM", GIT_NULL_CONFIG_FILE),
