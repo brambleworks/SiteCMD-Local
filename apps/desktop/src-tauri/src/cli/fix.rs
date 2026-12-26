@@ -423,7 +423,7 @@ mod tests {
         let mut scan = serde_json::json!({
             "url": "http://localhost:8080/", "mode": "predeploy", "scanType": "health",
             "categories": [], "durationMs": 0, "timestamp": "2026-01-01T00:00:00Z",
-            "issues": [{"checkId": "standin.rule", "category": "reliability", "status": "fail",
+            "issues": [{"checkId": "fixture.rule", "category": "reliability", "status": "fail",
                 "severity": "low", "title": "Sample\u{1b}]52;c;x\u{7}\u{202e}", "description": ""}]
         });
         let parsed = super::FixScan::parse(&scan.to_string()).unwrap();
