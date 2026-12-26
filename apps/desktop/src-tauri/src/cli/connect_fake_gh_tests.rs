@@ -172,7 +172,7 @@ async fn quitting_at_gh_prompt_or_failing_second_secret_skips_provisioning() {
         let gh = FakeGh::new(0, 0, 0, 1);
         let (result, output) = gh.run(&harness, input).await;
         let error = result.unwrap_err();
-        assert!(error.contains("Run sitecmd connect https://example.com --rotate again."));
+        assert!(error.contains("Run sitecmd connect https://site-repo.example.com --rotate again."));
         if input.starts_with(b"y") {
             assert!(error.contains("wrote SITECMD_CI_TOKEN but couldn't add SITECMD_CONNECTION."));
         }

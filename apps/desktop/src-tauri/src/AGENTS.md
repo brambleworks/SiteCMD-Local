@@ -47,8 +47,9 @@ in this repository do not depend on the runtime.
 Commands that reach the connected service go through `connected_service.rs`, which uses
 `http_client::credentialed_transport_for_url`, caps responses, and turns refusals into
 `ConnectedServiceError`. `ConnectedServiceClient::configured` uses the endpoint baked in at build
-time from `SITECMD_CONNECTED_ENDPOINT` (see `../build_config.rs`); `for_origin` targets an origin
-that a command or Action input names.
+time from `SITECMD_CONNECTED_ENDPOINT` (see `../build_config.rs`) and stops when
+`SITECMD_CONNECT_ORIGIN` names another service; `for_origin` targets an origin that a command or
+Action input names.
 
 Connected-service and GitHub Actions OIDC requests use the system proxy matcher
 that reqwest uses, including `NO_PROXY`. When it selects a proxy, the proxy resolves the

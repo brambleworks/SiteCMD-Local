@@ -116,6 +116,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   checks the owner again when it saves. See `config_folder_of_another_user_is_not_trusted` in
   `mod.rs`, `a_hosted_scan_never_falls_back_to_a_folder_the_search_refused` in `hosted/tests.rs`,
   and `a_folder_that_another_user_created_during_the_scan_is_refused` in `hosted/report.rs`.
+- `connect` refuses an approval for another site than the one it asked for. See
+  `connect_approval_fields_cannot_inject_terminal_output_or_invalid_keys` in `connect_tests.rs`.
 - An expired suppression outranks the audit baseline, so `--fail-on` counts its findings again. See
   `standin_an_expired_suppression_fails_the_threshold_despite_the_baseline` in `audit_tests.rs`.
 - Local scans cap HTTP response bodies with and without a declared length. See

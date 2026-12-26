@@ -175,7 +175,7 @@ impl Harness {
         });
         Self {
             args: ConnectArgs {
-                url: "https://Example.com/path".into(),
+                url: "https://Site-Repo.example.com/path".into(),
                 repository: None,
                 branch: Some("main".into()),
                 workflow: Some(WORKFLOW.into()),
