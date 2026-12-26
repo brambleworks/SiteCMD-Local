@@ -203,8 +203,8 @@ fn a_repository_cannot_allow_a_transport() {
     let list = || hardened_git_command(&repo, &["ls-remote", other.to_str().unwrap()]);
     let mut without_allow_list = list();
     without_allow_list.env_remove("GIT_ALLOW_PROTOCOL");
-    assert!(bounded_git_stdout(without_allow_list).is_some());
-    assert!(bounded_git_stdout(list()).is_none());
+    assert!(bounded_git_stdout(without_allow_list, MAX_GIT_OUTPUT_BYTES).is_some());
+    assert!(bounded_git_stdout(list(), MAX_GIT_OUTPUT_BYTES).is_none());
 }
 
 #[test]
@@ -227,7 +227,10 @@ fn a_clean_checkout_with_a_submodule_stays_clean() {
         ],
     );
     add.env_remove("GIT_ALLOW_PROTOCOL");
-    assert!(bounded_git_stdout(add).is_some(), "git submodule add");
+    assert!(
+        bounded_git_stdout(add, MAX_GIT_OUTPUT_BYTES).is_some(),
+        "git submodule add"
+    );
     run(&["commit", "-m", "Add the theme"]);
 
     assert!(checkout_head_and_clean(&repo.to_string_lossy()).unwrap().1);

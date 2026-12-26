@@ -50,6 +50,7 @@ fn host_file_order_prefers_the_project_root_then_lexical_paths() {
             skipped_scopes: SkippedScopes::default(),
             entries: Vec::new(),
             omitted: HashSet::new(),
+            index: Default::default(),
         };
         walker.record(PendingEntry::Dir("a".into()));
         for index in 0..order.len() {
@@ -221,6 +222,7 @@ fn a_losing_directory_cannot_list_children_under_the_winning_file() {
         skipped_scopes: SkippedScopes::default(),
         omitted: HashSet::new(),
         entries: Vec::new(),
+        index: Default::default(),
     };
     for entry in entries {
         walker.record(entry);
@@ -403,6 +405,62 @@ fn listing_is_sorted_and_keeps_the_existing_scope() {
         .wire()
         .get(&RelPath::parse("ignored").unwrap())
         .is_none());
+}
+
+#[test]
+fn an_ignore_rule_does_not_hide_a_tracked_file() {
+    // Bug: A pull request adds an ignore rule, and the gate passes committed code unseen.
+    let root = tempdir().unwrap();
+    let path = root.path();
+    fs::write(
+        path.join(".gitignore"),
+        "out/\ngenerated/\nlegacy.ts\nlocal.ts\n",
+    )
+    .unwrap();
+    for dir in ["out/api", "out/cache", "generated"] {
+        fs::create_dir_all(path.join(dir)).unwrap();
+    }
+    let tracked = ["legacy.ts", "out/api/route.ts"];
+    let untracked = [
+        "local.ts",
+        "out/api/chunk.js",
+        "out/cache/a.js",
+        "out/b.js",
+        "generated/c.js",
+    ];
+    for file in tracked.iter().chain(&untracked) {
+        fs::write(path.join(file), "x").unwrap();
+    }
+    for args in [
+        &["init", "--quiet"][..],
+        &["add", "--force", tracked[0], tracked[1]],
+    ] {
+        let git = std::process::Command::new("git")
+            .current_dir(path)
+            .args(args)
+            .status();
+        assert!(git.unwrap().success());
+    }
+
+    let listing = list_project(path).unwrap();
+    let files: Vec<_> = listing
+        .wire()
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == EntryKind::File)
+        .map(|entry| (entry.path.as_str(), entry.ignored))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            (".gitignore", false),
+            ("legacy.ts", false),
+            ("local.ts", true),
+            ("out/api/route.ts", false)
+        ]
+    );
+    assert_eq!(listing.audit_skipped_scopes().gitignored_directories, 2);
+    assert!(listing.is_omitted(&listing.root().join("out/api/chunk.js")));
 }
 
 #[cfg(unix)]

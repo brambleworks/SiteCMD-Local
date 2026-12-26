@@ -195,9 +195,9 @@ impl<'a> FileOffers<'a> {
         let Ok(relative) = path.strip_prefix(listing.root()) else {
             return;
         };
-        if let Some(metadata) = metadata_target(listing.root(), relative)
+        if let Some(metadata) = metadata_target(listing, relative)
+            .and_then(|target| listing.directory().symlink_metadata(target))
             .ok()
-            .and_then(|target| listing.root().join(target).metadata().ok())
             .filter(|metadata| metadata.is_file())
         {
             self.add(
@@ -245,25 +245,24 @@ impl NativeOffer<'_> {
             Self::Metadata(path) => {
                 // An in-root link resolves to its target once; the target is then read
                 // without following any link, so a later swap fails instead of escaping.
-                let target = metadata_target(listing.root(), path)?;
+                let target = metadata_target(listing, path)?;
                 listing.read_relative_file(&target, limit)
             }
         }
     }
 }
 
-fn metadata_target(root: &Path, relative: &Path) -> io::Result<PathBuf> {
-    let target = root.join(relative).canonicalize()?;
-    let relative = target
-        .strip_prefix(root)
-        .map_err(|_| io::Error::from(io::ErrorKind::NotFound))?;
-    if relative
+/// Resolves a link through the opened project folder, so a target outside it, such as a
+/// network path, is refused before any lookup.
+fn metadata_target(listing: &ProjectListing, relative: &Path) -> io::Result<PathBuf> {
+    let target = listing.directory().canonicalize(relative)?;
+    if target
         .file_name()
         .is_some_and(|name| is_private_dotenv(&name.to_string_lossy()))
     {
         return Err(io::ErrorKind::NotFound.into());
     }
-    Ok(relative.to_owned())
+    Ok(target)
 }
 
 pub(super) fn offer_path(path: &Path) -> String {

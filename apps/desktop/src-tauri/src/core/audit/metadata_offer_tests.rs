@@ -54,6 +54,25 @@ fn a_metadata_offer_reads_from_the_open_root_after_rename() {
 }
 
 #[test]
+fn a_metadata_link_with_an_absolute_target_is_not_offered() {
+    // Bug: Following the link before the scope check reaches a network path on Windows.
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("guide.md"), b"# Instructions\n").unwrap();
+    let target = root.path().canonicalize().unwrap().join("guide.md");
+    symlink(target, root.path().join("AGENTS.md")).unwrap();
+    symlink("guide.md", root.path().join("CLAUDE.md")).unwrap();
+
+    let listing = list_project(root.path()).unwrap();
+    let inputs = project_inputs(&listing);
+    let offered = |name: &str| {
+        let mut offers = inputs.request.host.files.iter();
+        offers.any(|offer| offer.path.as_str() == name)
+    };
+    assert!(offered("CLAUDE.md"));
+    assert!(!offered("AGENTS.md"));
+}
+
+#[test]
 fn metadata_offers_do_not_read_past_the_byte_limit() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("guide.md"), b"123456789").unwrap();

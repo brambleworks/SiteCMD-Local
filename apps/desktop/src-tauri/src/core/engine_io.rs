@@ -3,7 +3,7 @@
 use crate::core::database_snapshot::{inspect_local_postgres_database, inspect_local_sqlite_file};
 use crate::core::database_targets::Target;
 use crate::core::engine_facts::{path_presence, OfferedDatabases, OfferedFile};
-use crate::core::git::{tracked_files, tracked_native_files};
+use crate::core::git::{index_path, tracked_files, tracked_native_files};
 use crate::core::project_listing::ProjectListing;
 use sitecmd_engine_host::wants::{HostIo, PathPresence};
 use sitecmd_protocol::engine_abi::{DatabaseTargetOffer, FileOfferId, RelPath, SchemaSnapshot};
@@ -80,11 +80,8 @@ impl HostIo for ProjectIo<'_> {
         Ok(files
             .into_iter()
             .filter_map(|(id, name)| {
-                #[cfg(windows)]
-                let name_bytes = name.to_string_lossy().replace('\\', "/").into_bytes();
-                #[cfg(not(windows))]
-                let name_bytes = name.as_encoded_bytes();
-                tracked.contains::<[u8]>(name_bytes.as_ref()).then_some(id)
+                let name = index_path(std::path::Path::new(name));
+                tracked.contains::<[u8]>(&name).then_some(id)
             })
             .collect())
     }

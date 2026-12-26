@@ -27,6 +27,9 @@ size limit or a Git index lookup that failed, the report says so. JSON output
 includes a `coverage` array with each affected project-relative path and the
 reason. The other formats show a warning with counts by reason.
 
+Code Scan follows Git on ignore rules: a `.gitignore` rule never hides a file that
+is in git's index.
+
 ## How secrets are graded
 
 Live provider-format secrets are graded Critical in code only when the file is

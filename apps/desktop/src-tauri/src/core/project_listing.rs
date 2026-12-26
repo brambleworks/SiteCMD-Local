@@ -1,5 +1,6 @@
 //! Bounded inventories of local project trees.
 
+use crate::core::git::{index_path, index_paths};
 use crate::core::safe_fs::{
     open_project_dir, open_project_subdir, project_path_is_symlink, project_path_type,
     read_project_path,
@@ -12,6 +13,7 @@ use sitecmd_protocol::engine_abi::{
     AuditFailure, AuditPathKind, EntryKind, Listing, ListingEntry, RelPath, SkippedScopes,
 };
 use sitecmd_protocol::project_paths::{ListedPaths, OmittedPaths, ProjectPaths};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -249,6 +251,7 @@ pub(super) fn list_project_with_limits(
         skipped_scopes: SkippedScopes::default(),
         entries: Vec::new(),
         omitted: HashSet::new(),
+        index: OnceCell::new(),
     };
     walker.visit(&dir, Path::new(""), &scope, 0)?;
 
@@ -302,6 +305,8 @@ struct Walker<'a> {
     skipped_scopes: SkippedScopes,
     entries: Vec<(RelPath, PendingEntry)>,
     omitted: HashSet<PathBuf>,
+    /// Git's index, read when the first ignore rule matches.
+    index: OnceCell<Vec<Vec<u8>>>,
 }
 
 impl Walker<'_> {
@@ -428,7 +433,7 @@ impl Walker<'_> {
                     self.omitted.insert(relative);
                     continue;
                 }
-                if scope.is_ignored(&relative, true) {
+                if scope.is_ignored(&relative, true) && !self.tracks(&relative, true) {
                     self.skipped_scopes
                         .record_gitignored_directory(native_path(&relative));
                     self.omitted.insert(relative);
@@ -453,9 +458,14 @@ impl Walker<'_> {
                 if !metadata.is_file() {
                     continue;
                 }
+                let ignored = scope.is_ignored(&relative, false) && !self.tracks(&relative, false);
+                if ignored && scope.in_ignored_directory() {
+                    self.omitted.insert(relative);
+                    continue;
+                }
                 let index = self.files.len();
                 self.files.push(NativeFile {
-                    ignored: scope.is_ignored(&relative, false),
+                    ignored,
                     relative,
                     size: metadata.len(),
                 });
@@ -463,6 +473,22 @@ impl Walker<'_> {
             }
         }
         Ok(())
+    }
+
+    /// True when Git's index holds the file, or a file below the directory. Git applies no
+    /// ignore rule to such a file, so a rule cannot hide committed code from the audit.
+    fn tracks(&self, relative: &Path, is_dir: bool) -> bool {
+        let index = self
+            .index
+            .get_or_init(|| index_paths(self.root).unwrap_or_default());
+        let mut path = index_path(relative).into_owned();
+        if is_dir {
+            path.push(b'/');
+        }
+        let next = index.partition_point(|indexed| *indexed < path);
+        index
+            .get(next)
+            .is_some_and(|indexed| *indexed == path || (is_dir && indexed.starts_with(&path)))
     }
 
     fn record(&mut self, entry: PendingEntry) {

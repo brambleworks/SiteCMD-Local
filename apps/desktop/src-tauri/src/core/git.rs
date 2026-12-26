@@ -1,4 +1,5 @@
 //! Hardened Git commands for project files and checkout provenance.
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant};
 // this module and has no constants.rs equivalent.
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_GIT_OUTPUT_BYTES: usize = 1024 * 1024;
+const MAX_GIT_INDEX_BYTES: usize = 64 * 1024 * 1024;
 
 /// Command-line overrides applied to every git spawn. A registered project
 /// tree may carry a hostile `.git/config`, so hooks, fsmonitor, and external
@@ -120,19 +122,41 @@ pub(super) fn tracked_native_files(
         .collect())
 }
 
+/// Every indexed path below the folder, in byte order.
+pub(super) fn index_paths(dir: &Path) -> Option<Vec<Vec<u8>>> {
+    let command = hardened_git_command(dir, &["ls-files", "--cached", "-z"]);
+    let output = bounded_git_stdout(command, MAX_GIT_INDEX_BYTES)?;
+    let paths = output.split(|byte| *byte == 0);
+    let mut paths: Vec<_> = paths
+        .filter(|p| !p.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect();
+    paths.sort_unstable();
+    Some(paths)
+}
+
+/// A relative path as Git's index spells it.
+pub(super) fn index_path(path: &Path) -> Cow<'_, [u8]> {
+    if cfg!(windows) {
+        Cow::Owned(path.to_string_lossy().replace('\\', "/").into_bytes())
+    } else {
+        Cow::Borrowed(path.as_os_str().as_encoded_bytes())
+    }
+}
+
 fn run_git(dir: &Path, args: &[&str]) -> Option<String> {
     String::from_utf8(run_git_bytes(dir, args)?).ok()
 }
 
 fn run_git_bytes(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Option<Vec<u8>> {
-    bounded_git_stdout(hardened_git_command(dir, args))
+    bounded_git_stdout(hardened_git_command(dir, args), MAX_GIT_OUTPUT_BYTES)
 }
 
 pub(crate) fn hooks_dir(dir: &Path) -> Result<std::path::PathBuf, String> {
     // rev-parse only resolves a path and needs the same configuration as git push.
     let mut command = git_command(dir);
     command.args(["rev-parse", "--git-path", "hooks"]);
-    let output = bounded_git_stdout(command)
+    let output = bounded_git_stdout(command, MAX_GIT_OUTPUT_BYTES)
         .ok_or("Not a git repository. Run `sitecmd check --install` from within a git repo.")?;
     let path = output.strip_suffix(b"\n").unwrap_or(&output);
     #[cfg(unix)]
@@ -151,7 +175,7 @@ pub(crate) fn hooks_dir(dir: &Path) -> Result<std::path::PathBuf, String> {
     Ok(dir.join(path))
 }
 
-fn bounded_git_stdout(mut command: Command) -> Option<Vec<u8>> {
+fn bounded_git_stdout(mut command: Command, limit: usize) -> Option<Vec<u8>> {
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -169,7 +193,7 @@ fn bounded_git_stdout(mut command: Command) -> Option<Vec<u8>> {
             match stdout.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    let remaining = MAX_GIT_OUTPUT_BYTES.saturating_sub(output.len());
+                    let remaining = limit.saturating_sub(output.len());
                     if n > remaining {
                         exceeded_limit = true;
                     }
