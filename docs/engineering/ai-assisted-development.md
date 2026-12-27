@@ -73,7 +73,8 @@ work:
 `lefthook.yml` defines three hook tiers. Pre-commit runs ESLint, Prettier,
 `cargo fmt`, and gitleaks over staged files. Commit-msg runs the
 message-format check and the budget ratchet. Pre-push validates outgoing
-history for public remotes.
+history for public remotes. `.lefthook/rc.sh` starts that check itself, because
+Lefthook skips a pre-push job when the checked-out branch has nothing to push.
 
 `tools/scripts/verify-push.mjs` builds the stand-in engine module, runs static
 checks and JavaScript tests, then runs the Rust checks. Tier 4 runs nextest,

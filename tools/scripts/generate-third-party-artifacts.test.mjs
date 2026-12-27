@@ -1,8 +1,18 @@
-import { readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
+import { candidateLicenseFiles } from "./lib/license-files.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const inventory = JSON.parse(
@@ -34,4 +44,32 @@ describe("third-party artifact coverage", () => {
     );
     expect(missing).toEqual([]);
   });
+});
+
+it("refuses a license file outside its package", () => {
+  // Bug: A package's `license-file` could name a file in the maintainer's home folder, whose text
+  // then went into the published license bundle.
+  const root = mkdtempSync(path.join(tmpdir(), "sitecmd-license-"));
+  const crate = path.join(root, "crate");
+  const secret = path.join(root, "secret");
+  const link = path.join(crate, "LICENSE-MIT");
+  try {
+    mkdirSync(path.join(crate, "docs"), { recursive: true });
+    writeFileSync(secret, "private");
+    writeFileSync(path.join(crate, "COPYING"), "terms");
+    writeFileSync(path.join(crate, "docs", "terms.txt"), "terms");
+    const found = (explicit) =>
+      candidateLicenseFiles(crate, explicit).map((file) => path.basename(file));
+    expect(found("docs/terms.txt")).toEqual(["terms.txt", "COPYING"]);
+    expect(found("missing")).toEqual(["COPYING"]);
+    expect(() => found("../secret")).toThrow("outside the package");
+    expect(() => found(secret)).toThrow("outside the package");
+    symlinkSync(secret, link);
+    expect(() => found(null)).toThrow("outside the package");
+    unlinkSync(link);
+    symlinkSync("COPYING", link);
+    expect(found(null)).toEqual(["COPYING", "LICENSE-MIT"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

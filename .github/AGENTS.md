@@ -47,6 +47,8 @@ the settings contracts that tooling checks against the live repository.
   job runs when dependencies change or on manual dispatch. The PR title and public tree jobs
   run only on pull requests. The CLI builds and smoke tests, guardrail tests, Rust tests and
   Clippy, doctests, and the 1.95 MSRV check run only in the merge queue and on manual dispatch.
+  Analyzing Rust runs dependencies' build scripts, so the CodeQL job has a read-only token and a
+  separate job uploads its results.
 - `workflows/module-pin.yml` runs on same-repository pull requests and pushes to `main` that
   change `/engine.lock`, the engine host, the macOS signing script, the entitlements plist,
   the entitlement checker, or the workflow itself. It is a non-required check.

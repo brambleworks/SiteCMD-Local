@@ -307,5 +307,13 @@
     "job": "codeql",
     "stages": ["pr", "queue"],
     "was": "codeql.yml"
+  },
+  {
+    "check": "codeql-upload",
+    "command": "github/codeql-action/upload-sarif",
+    "job": "codeql-upload",
+    "stages": ["pr", "queue"],
+    "was": "codeql.yml",
+    "note": "Holds the token that can write code scanning results, and runs no repository code."
   }
 ]

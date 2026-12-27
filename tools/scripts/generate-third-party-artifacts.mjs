@@ -2,9 +2,10 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { candidateLicenseFiles } from "./lib/license-files.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const WORKSPACE = "apps/desktop/src-tauri";
@@ -13,7 +14,6 @@ const INVENTORY_PATH = path.join(ROOT, "THIRD_PARTY_DEPENDENCIES.json");
 const LICENSES_PATH = path.join(ROOT, "THIRD_PARTY_LICENSES.txt");
 const ENGINE_LICENSES = "engine/local-engine.wasm.LICENSES.txt";
 const MAX_COMMAND_OUTPUT = 128 * 1024 * 1024;
-const LICENSE_FILE_STEMS = ["license", "licence", "copying", "notice"];
 
 function run(command, args) {
   const result = spawnSync(command, args, {
@@ -34,29 +34,6 @@ function normalizeText(value) {
       .replace(/[\t ]+$/gm, "")
       .trimEnd() + "\n"
   );
-}
-
-function isLicenseFileName(name) {
-  const lower = name.toLowerCase();
-  return LICENSE_FILE_STEMS.some((stem) => {
-    if (lower === stem) return true;
-    if (!lower.startsWith(stem)) return false;
-    return [".", "_", "-"].includes(lower.charAt(stem.length));
-  });
-}
-
-function candidateLicenseFiles(directory, explicitPath) {
-  const candidates = new Set();
-  if (explicitPath) {
-    const resolved = path.resolve(directory, explicitPath);
-    if (existsSync(resolved) && statSync(resolved).isFile()) candidates.add(resolved);
-  }
-  for (const name of readdirSync(directory).sort()) {
-    if (!isLicenseFileName(name)) continue;
-    const resolved = path.join(directory, name);
-    if (statSync(resolved).isFile()) candidates.add(resolved);
-  }
-  return [...candidates];
 }
 
 function collectRustPackages(manifestRelativePath, scope, packageRecords) {

@@ -227,6 +227,14 @@ function checkCiJobs(jobs, steps, source, read, failures, exported) {
       )
         failures.push(`Public CI must run CodeQL ${action}.`);
     }
+    // Any other step in a job with this token could change code scanning results.
+    for (const [id, job] of jobs) {
+      const access = job.get("permissions");
+      if (scalar(access) !== "write-all" && !children(access).has("security-events")) continue;
+      const uses = steps.get(id).map((step) => scalar(step.get("uses"))?.split("@")[0]);
+      if (uses.join() !== "actions/download-artifact,github/codeql-action/upload-sarif")
+        failures.push(`ci.yml job ${id} must only upload CodeQL results with security-events.`);
+    }
   }
 }
 

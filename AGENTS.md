@@ -86,8 +86,8 @@ verification.
 
 Hooks are load-bearing. Pre-commit runs fast lint, format, Rust format,
 and secret checks. Commit-msg enforces the plain-English message contract and
-budget ratchet. Pre-push checks history sent to public remotes. Never bypass a
-hook or guardrail without explicit permission.
+budget ratchet. Pre-push checks history sent to public remotes, from `.lefthook/rc.sh` before
+Lefthook starts, so Lefthook can't skip it. Never bypass a hook or guardrail without explicit permission.
 
 ## Architecture boundaries
 

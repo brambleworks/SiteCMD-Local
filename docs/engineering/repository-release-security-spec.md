@@ -56,10 +56,15 @@ Configure these controls before making the repository public:
   to the job that needs them.
 
 `.github/repository-protection.json` is the contract for the first three
-bullets and the two rulesets; `pnpm protection:check` proves every required
+bullets and the three rulesets; `pnpm protection:check` proves every required
 check comes from a workflow that runs on every pull request, and
 `pnpm protection:check:live` reads the repository through `gh api` and fails
 on any drift. Run the live check after every settings change and quarterly.
+
+GitHub runs a release tag with the workflow file from the tagged commit, so that
+file can't decide who may release. `restrict-release-tag-creation` lets only
+organization owners create a `v*` tag. It's a separate ruleset because a bypass
+applies to a whole ruleset, and nobody may move or delete a release tag.
 
 There is no routine bypass. A break-glass action is limited to an active security
 or release incident, must be recorded, and must restore the normal controls

@@ -142,6 +142,9 @@ export function readLiveRepositoryProtection(contract, gh) {
 
 const settingValues = (values) => [...values].sort().join(", ");
 
+const bypassActor = ({ actor_type: type = "unreadable", actor_id: id, bypass_mode: mode }) =>
+  [type, type === "OrganizationAdmin" ? null : id, mode].filter(Boolean).join(":");
+
 function checkRuleParameters(ruleset, type, expected, failures) {
   const parameters = ruleset.rules?.find((rule) => rule.type === type)?.parameters;
   for (const [key, wanted] of Object.entries(expected)) {
@@ -186,7 +189,11 @@ export function liveRepositoryProtectionFailures(contract, live) {
       failures.push(`Squash commit ${part} is ${actual ?? "missing"}; expected ${expected}.`);
     }
   }
-  for (const expected of [contract.branchRuleset, contract.tagRuleset].filter(Boolean)) {
+  for (const expected of [
+    contract.branchRuleset,
+    contract.tagRuleset,
+    contract.tagCreationRuleset,
+  ].filter(Boolean)) {
     const ruleset = live.rulesets.find((candidate) => candidate.name === expected.name);
     if (!ruleset) {
       failures.push(`ruleset "${expected.name}" does not exist.`);
@@ -195,9 +202,12 @@ export function liveRepositoryProtectionFailures(contract, live) {
     if (ruleset.enforcement !== "active") {
       failures.push(`ruleset "${expected.name}" is ${ruleset.enforcement}, not active.`);
     }
-    if ((ruleset.bypass_actors ?? []).length > 0) {
+    // GitHub leaves the list out for a token that can't read it.
+    const bypass = settingValues((ruleset.bypass_actors ?? [{}]).map(bypassActor));
+    const allowed = settingValues(expected.bypassActors ?? []);
+    if (bypass !== allowed) {
       failures.push(
-        `ruleset "${expected.name}" grants bypass actors; administrators must be included.`,
+        `ruleset "${expected.name}" lets [${bypass}] bypass it; the contract says [${allowed}].`,
       );
     }
     if (ruleset.target !== expected.target) {

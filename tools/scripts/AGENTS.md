@@ -33,7 +33,8 @@ vitest suites. Maintainers and CI run them; nothing here ships in the CLI.
   `lib/wasm-build-settings.mjs`: fetch and pin the engine module, verify a binary's embedded pin,
   and build the stand-in module with a small item count per report page for test coverage.
 - `verify-push.mjs` and `verify-push-lib.mjs`: optional local verification in tiers.
-- `sitecmd.mjs`: the checkout wrapper behind `pnpm sitecmd`. `cli-smoke.mjs`: the CLI smoke test.
+- `sitecmd.mjs`: the checkout wrapper behind `pnpm sitecmd`. It builds the CLI from the workspace
+  folder and runs it in the caller's, because Cargo obeys the config of the folder it starts in. `cli-smoke.mjs`: the CLI smoke test.
 - `release.mjs`, `tag-release.mjs`, `check-release-bump.mjs`, `check-changelog-notes.mjs`,
   `lib/version-files.mjs`: release preparation, signed tags, and changelog notes.
 - `check-commit-message.mjs`, `check-budget-ratchet.mjs`, `pr-title.mjs`: commit message, budget
@@ -41,7 +42,7 @@ vitest suites. Maintainers and CI run them; nothing here ships in the CLI.
   commit-message and override reader for Git checks, including consumers of this repository as a submodule.
 - `check-workflows.mjs`, `check-repository-labels.mjs`, `check-repository-protection.mjs`: workflow
   syntax and the repository settings contracts in `/.github/`, including live release environment checks.
-- `generate-third-party-artifacts.mjs`, `audit-regex.mjs`, `audit-rust-deps.mjs`,
+- `generate-third-party-artifacts.mjs` with `lib/license-files.mjs`, `audit-regex.mjs`, `audit-rust-deps.mjs`,
   `check-knip-export-budget.mjs`: legal artifacts, regex safety, Rust advisories, and the knip
   export budget.
 - `testdata/`: fixtures, including the `testdata/deny-wasi/` crates the WASI ban must reject.
@@ -52,7 +53,8 @@ The root `/package.json` scripts: `guardrails:repo`, `guardrails:repo:test`,
 `guardrails:publication`, `guardrails:publication:history`, `engine:fetch`, `verify:push`,
 `release`, `release:tag`, `sitecmd`, `legal:check`, `audit:regex`, `audit:deps`, `workflows:check`,
 `labels:check`, `protection:check`, and `publication:prepare`. Lefthook (`/lefthook.yml`) runs
-`check-commit-message.mjs`, `check-budget-ratchet.mjs`, and, before a push, the history check.
+`check-commit-message.mjs` and `check-budget-ratchet.mjs`. Before a push, `/.lefthook/rc.sh` runs the
+history check, before Lefthook starts, so that Lefthook can't skip it.
 
 ## How it works
 

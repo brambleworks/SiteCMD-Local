@@ -21,14 +21,15 @@ and accepted decisions only.
 - `engineering/connected-service/maintained-surfaces.md`: the maintained-surface matrix, one row
   per surface that asserts what is free, paid, or transmitted.
 - `engineering/guardrails.md`: how guardrails are structured, added, and ratcheted.
-- `engineering/ai-assisted-development.md`: how coding agents are directed here.
+- `engineering/ai-assisted-development.md`: how coding agents are directed here, and what each Git
+  hook checks.
 - `engineering/repository-release-security-spec.md`, `engineering/release-tag-signing.md`,
   `engineering/release-signing-key-rotation.md`, `engineering/macos-code-signing.md`,
   `engineering/windows-code-signing.md`: release trust, platform signing, and credential rotation.
 - `engineering/entitlement-threat-model.md`, `engineering/security-review-cadence.md`,
   `engineering/naming-conventions.md`: threat model, review cadence, and naming.
 - `operations/releasing.md` and `operations/launch-smoke.md`: release environment setup,
-  approval stops and artifact deadlines, isolated signing, static Linux verification,
+  who may create a release tag, approval stops and artifact deadlines, isolated signing, static Linux verification,
   publication retries, and smoke runbooks.
   `operations/publication-checklist.md` is the historical record of the public cutover.
 - `product/code-scan.md`: the Code Scan reference: audit examples, incomplete coverage, how

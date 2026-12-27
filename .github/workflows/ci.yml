@@ -677,9 +677,9 @@ jobs:
     name: Analyze ${{ matrix.language }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    # Analyzing Rust runs dependencies' build scripts, so this job can't write anything to GitHub.
     permissions:
       contents: read
-      security-events: write
     strategy:
       fail-fast: false
       matrix:
@@ -697,6 +697,36 @@ jobs:
               - "**/fixtures/**"
       - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
+          category: /language:${{ matrix.language }}
+          output: codeql-results
+          upload: never
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-${{ matrix.language }}
+          path: codeql-results
+          if-no-files-found: error
+          retention-days: 1
+
+  codeql-upload:
+    name: Upload ${{ matrix.language }} analysis
+    needs: codeql
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, rust]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: codeql-${{ matrix.language }}
+          path: codeql-results
+      - uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: codeql-results
           category: /language:${{ matrix.language }}
 
   CI:
@@ -719,6 +749,7 @@ jobs:
       - doctest
       - msrv
       - codeql
+      - codeql-upload
     steps:
       - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:

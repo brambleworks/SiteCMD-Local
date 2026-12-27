@@ -664,6 +664,36 @@ it("the pre-push hook forwards public updates to the history check", () => {
   expectRefusal(result, commit, privatePath);
 });
 
+it("the installed hook checks a branch other than the checked-out one", () => {
+  // Lefthook skipped the check when the checked-out branch had nothing to push.
+  const root = repository();
+  installCheck(root);
+  for (const file of ["lefthook.yml", ".lefthook/rc.sh", ".lefthook/pre-push/public-tree.sh"]) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    copyFileSync(new URL(`../../${file}`, import.meta.url), join(root, file));
+  }
+  const clean = commitFile(root, "README.md", "# Public\n");
+  seedBare(join(root, ".git", "public.git"), root, clean);
+  git(root, "remote", "add", "origin", publicUrl);
+  git(root, "update-ref", "refs/remotes/origin/main", clean);
+  git(root, "branch", "--set-upstream-to=origin/main");
+  git(root, "checkout", "--quiet", "-b", "other");
+  const commit = commitFile(root, privatePath, "private\n");
+  git(root, "checkout", "--quiet", "main");
+  const env = { ...localSshEnv(root), LEFTHOOK: "1" };
+  const lefthook = fileURLToPath(
+    new URL("../../node_modules/lefthook/bin/index.js", import.meta.url),
+  );
+  execFileSync(process.execPath, [lefthook, "install"], { cwd: root, env, stdio: "ignore" });
+  const result = spawnSync("git", ["push", "origin", "other"], {
+    cwd: root,
+    encoding: "utf8",
+    env,
+  });
+  expectRefusal(result, commit, privatePath);
+  expect(git(root, "ls-remote", join(root, ".git", "public.git"))).not.toContain(commit);
+});
+
 it("refuses_an_engine_path_when_only_another_remote_has_the_commit", () => {
   // Engine code reaching the public repository. A private tracking ref hid the outgoing commit.
   const root = repository();

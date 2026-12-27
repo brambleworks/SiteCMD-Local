@@ -38,7 +38,10 @@ signer list out of that commit's own checkout. Anyone able to land a commit on
 `main` could append a key, sign a tag with it, and pass verification, which
 made the gate prove only that a tag agreed with itself. A variable scoped to a
 deployment environment is not editable by a commit, and a workflow edited to
-drop the `environment:` line loses the value and fails closed.
+drop the `environment:` line loses the value and fails closed. A workflow edited
+to drop the whole check does not, because GitHub runs the file from the tagged
+commit. The `restrict-release-tag-creation` ruleset covers that case: only an
+organization owner can create a `v*` tag.
 
 One-time setup, and again after any key rotation:
 
@@ -241,6 +244,9 @@ The command requires local SSH signing configuration that matches
 review workflow, and `pnpm release:tag` stops before pushing if signed-tag
 creation fails. Inspect `git status` and the tag list, then verify the tag with
 `git tag --verify vX.Y.Z` before the explicit tag push.
+
+Before the first approval of a release run, check that it runs the tag you
+pushed. Its commit must be the one that `git rev-parse 'vX.Y.Z^{commit}'` prints.
 
 ## Bump the pinned engine
 

@@ -157,7 +157,6 @@ jobs:
           persist-credentials: false
       - uses: brambleworks/SiteCMD-Local/.github/actions/setup-sitecmd@02710ea860eb85a232ea2c11432e4bbd7a152283 # v2.3.0
         id: install
-        if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
         with:
           version: "2.4.0"
       - name: Check the baseline
@@ -166,6 +165,9 @@ jobs:
           SITECMD_CI_TOKEN: ${{ secrets.SITECMD_CI_TOKEN }}
           SITECMD_CONNECTION: ${{ secrets.SITECMD_CONNECTION }}
         run: sitecmd gate
+      - name: Audit a fork
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: sitecmd audit . --format github --fail-on high
       - name: Submit findings
         if: ${{ !cancelled() && github.event_name == 'push' && steps.install.outcome == 'success' }}
         env:
@@ -173,6 +175,10 @@ jobs:
           SITECMD_CONNECTION: ${{ secrets.SITECMD_CONNECTION }}
         run: sitecmd connected --submit --deployment-id "github-${GITHUB_RUN_ID}" --commit "$GITHUB_SHA"
 ```
+
+GitHub doesn't give a pull request from a fork your secrets, so the gate can't
+compare it with your baseline. The workflow audits it instead, and fails on every
+finding of high severity or above, including the ones your project already had.
 
 ## Where your data lives
 
