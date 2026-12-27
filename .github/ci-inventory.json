@@ -86,7 +86,7 @@
   },
   {
     "check": "gitleaks",
-    "command": "gitleaks git --redact --no-banner --config=.gitleaks.toml --log-opts=\"${range}\"",
+    "command": "gitleaks git --redact --no-banner --config=.gitleaks.toml --log-opts=\"-m ${range}\"",
     "job": "static",
     "stages": ["pr", "queue"],
     "was": "gate"

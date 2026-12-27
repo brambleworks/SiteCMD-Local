@@ -374,7 +374,10 @@ function runLegalGenerator(root) {
   const generator = "generate-third-party-artifacts.mjs";
   mkdirSync(path.join(root, "tools", "scripts"), { recursive: true });
   mkdirSync(path.join(root, "apps", "desktop", "src-tauri"), { recursive: true });
-  copyFileSync(path.join(scripts, generator), path.join(root, "tools", "scripts", generator));
+  mkdirSync(path.join(root, "tools", "scripts", "lib"), { recursive: true });
+  for (const file of [generator, "lib/license-files.mjs"]) {
+    copyFileSync(path.join(scripts, file), path.join(root, "tools", "scripts", file));
+  }
   vi.stubEnv("PATH", `${root}${path.delimiter}${process.env.PATH}`);
   fakeCommand(
     root,

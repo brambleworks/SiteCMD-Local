@@ -24,26 +24,22 @@ function lineNumberFor(source, index) {
   return source.slice(0, index).split("\n").length;
 }
 
-export function tracingInstrumentAttributes(source) {
-  const attributes = [];
-  let index = 0;
-  const marker = "#[tracing::instrument";
-
-  while (index < source.length) {
-    const start = source.indexOf(marker, index);
-    if (start === -1) break;
-
-    const end = source.indexOf("]", start);
-    if (end === -1) break;
-
-    attributes.push({
-      text: source.slice(start, end + 1),
-      line: lineNumberFor(source, start),
-    });
-    index = end + 1;
-  }
-
-  return attributes;
+/** Each `instrument` attribute in Rust code without strings, with the function's parameters. */
+export function tracingInstrumentAttributes(code) {
+  return [...code.matchAll(/#\[\s*(?:tracing\s*::\s*)?instrument\b/g)].map(({ index }) => {
+    let end = index + 1;
+    for (let depth = 0; end < code.length; end += 1) {
+      if (code[end] === "[") depth += 1;
+      if (code[end] === "]") depth -= 1;
+      if (depth === 0) break;
+    }
+    const signature = /\bfn\s+\w+[^(]*\(([^{;]*)/.exec(code.slice(end))?.[1] ?? "";
+    return {
+      text: code.slice(index, end + 1),
+      parameters: [...signature.matchAll(/(\w+)\s*:(?!:)/g)].map(([, name]) => name),
+      line: lineNumberFor(code, index),
+    };
+  });
 }
 
 /** Removes JavaScript comments without treating comment markers in strings as comments. */

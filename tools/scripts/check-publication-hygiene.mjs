@@ -21,21 +21,15 @@ function snapshotPaths() {
     },
   );
 
-  return [...new Set(output.split("\0").filter(Boolean))]
-    .filter((relativePath) => {
-      const absolutePath = path.join(ROOT, relativePath);
-      return fs.existsSync(absolutePath) && fs.lstatSync(absolutePath).isFile();
-    })
-    .sort();
+  return [...new Set(output.split("\0").filter(Boolean))].sort();
 }
 
-const paths = snapshotPaths();
-const files = paths.map((relativePath) => ({
-  path: relativePath,
-  size: fs.statSync(path.join(ROOT, relativePath)).size,
-}));
+const files = snapshotPaths().flatMap((relativePath) => {
+  const entry = fs.lstatSync(path.join(ROOT, relativePath), { throwIfNoEntry: false });
+  return entry ? [{ path: relativePath, size: entry.size, irregular: !entry.isFile() }] : [];
+});
 const read = (relativePath) => fs.readFileSync(path.join(ROOT, relativePath), "utf8");
-const additionalRootFiles = paths.includes(".github/ci-job-visibility.json")
+const additionalRootFiles = files.some(({ path }) => path === ".github/ci-job-visibility.json")
   ? await toolingEntries(ROOT, "publicationRootFiles")
   : [];
 const failures = publicationHygieneFailures(files, read, { additionalRootFiles });

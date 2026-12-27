@@ -40,6 +40,12 @@ it.each([
     "ci.yml job cli-build-smoke must set SITECMD_CLI_BINARY to the x86_64-unknown-linux-musl binary on the smoke step.",
   ],
   [
+    "a condition on the smoke step",
+    "      - name: Run stand-in smoke tests\n",
+    "      - name: Run stand-in smoke tests\n        if: false\n",
+    "ci.yml job cli-build-smoke must set SITECMD_CLI_BINARY to the x86_64-unknown-linux-musl binary on the smoke step.",
+  ],
+  [
     "a non-musl arm64 version check",
     "target/aarch64-unknown-linux-musl/debug/sitecmd_cli --version",
     "target/aarch64-unknown-linux-gnu/debug/sitecmd_cli --version",

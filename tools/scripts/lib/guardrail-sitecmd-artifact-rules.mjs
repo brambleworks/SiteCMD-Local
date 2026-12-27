@@ -21,9 +21,10 @@ function moduleEnd(code, start) {
 }
 
 // A cfg attribute, an optional path attribute, then the module item, matched in steps.
-function testModules(text) {
+function testModules(text, code) {
   const modules = [];
   for (const cfg of text.matchAll(TEST_CFG)) {
+    if (!code.startsWith(cfg[0], cfg.index)) continue;
     const afterCfg = cfg.index + cfg[0].length;
     PATH_ATTRIBUTE.lastIndex = afterCfg;
     const pathAttribute = PATH_ATTRIBUTE.exec(text);
@@ -45,7 +46,7 @@ function testModules(text) {
 
 function productionSource(source, file, testFiles) {
   const code = stripNonCode(source, file);
-  const modules = testModules(stripComments(source, file)).reverse();
+  const modules = testModules(stripComments(source, file), code).reverse();
   for (const { index, end, condition, fileName, name, delimiter } of modules) {
     if (
       condition !== "test" &&

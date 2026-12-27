@@ -120,6 +120,9 @@ the local pack.
   `--version`: `/tools/scripts/lib/guardrail-engine-pin-workflow-rules.mjs`.
 - Every CI check in `ci-inventory.json` names a real job, once:
   `/tools/scripts/lib/ci-inventory-rules.mjs`.
+- Workflows and Actions use plain YAML, never `continue-on-error`, and only listed jobs may hold write
+  access: `/tools/scripts/lib/guardrail-workflow-layout-rules.mjs`.
+- The secret scan reads what a merge commit adds: the Gitleaks step in `workflows/ci.yml` passes `-m`.
 - Workflow permissions, triggers, and step rules: `/tools/scripts/lib/guardrail-workflow-rules.mjs`
   and `/tools/scripts/lib/guardrail-ci-workflow-rules.mjs`; syntax: `pnpm workflows:check`;
   security audit: the zizmor step in the workflow lint job.

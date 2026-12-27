@@ -245,6 +245,36 @@ describe("publicationHygieneFailures", () => {
     );
   });
 
+  it("rejects an unexpected directory at the repository root", () => {
+    // Bug: only files directly in the root were checked, so any new folder passed.
+    const { files, read } = fixture({ "notes/plan.txt": "private notes\n" });
+    expect(publicationHygieneFailures(files, read)).toEqual([
+      "unexpected directory at repository root: notes/plan.txt",
+    ]);
+  });
+
+  it("rejects a link or a submodule", () => {
+    // Bug: the snapshot left these out, so a link to a private folder was never reported.
+    const { files, read } = fixture();
+    files.push({ path: "docs/private", size: 9, irregular: true });
+    expect(publicationHygieneFailures(files, read)).toEqual([
+      "links and submodules are forbidden in the public snapshot: docs/private",
+    ]);
+  });
+
+  it.each([
+    ["a JSON file", "tools/data.json", `"/Users/${"jsmith"}/app"`],
+    ["a nested guide", "packaging/npm/NOTES.md", `Run /home/${"jsmith"}/app`],
+    ["an escaped Windows path", "tools/a.mts", `"C:\\\\Users\\\\${"jsmith"}\\\\app"`],
+    ["a file URL", "tools/a.ps1", `file:///Users/${"jsmith"}/app`],
+  ])("finds a real home directory in %s", (_name, path, text) => {
+    // Bug: a short list of file endings and path spellings let the others through.
+    const { files, read } = fixture({ [path]: `${text}\n` });
+    expect(publicationHygieneFailures(files, read).join("\n")).toContain(
+      `real home directory appears in source: ${path} (jsmith)`,
+    );
+  });
+
   it("rejects machine-specific paths in public documentation", () => {
     const { files, read } = fixture({
       "docs/operations/local.md": "Run /Users/example/Projects/tool/script.sh\n",

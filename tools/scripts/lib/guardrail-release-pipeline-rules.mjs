@@ -155,9 +155,8 @@ export function releasePipelineSafetyFailures(read) {
   const fetchStep = workflowStepIndex(buildJob, "run: node tools/scripts/fetch-engine.mjs");
   check(
     !/^ {4}environment:/m.test(buildJob) &&
-      !/\bsecrets\b/.test(buildJob) &&
+      !/\b(?:secrets|pnpm|npm|npx|yarn|corepack)\b/.test(buildJob + buildCliScript) &&
       buildJob.includes("Bind build to the release candidate") &&
-      !/\b(?:pnpm|npm|npx|yarn|corepack)\b/.test(buildJob + buildCliScript) &&
       fetchStep >= 0 &&
       fetchStep < workflowStepIndex(buildJob, "run: bash .github/scripts/release/build-cli.sh") &&
       /^unset SITECMD_ENGINE_UNPINNED$/m.test(buildCliScript.split("\nbuild_cli()", 1)[0]) &&

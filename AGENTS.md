@@ -83,6 +83,8 @@ stand-in module; `apps/desktop/src-tauri/AGENTS.md` has the commands.
 GitHub CI is required for merge. Run `pnpm verify:push` for optional local
 verification.
 `pnpm verify:push:all` reports every failing tier in one run.
+`pnpm audit:deps:js` and `pnpm audit:deps:rust` check the lockfiles for advisories, development
+dependencies included.
 
 Hooks are load-bearing. Pre-commit runs fast lint, format, Rust format,
 and secret checks. Commit-msg enforces the plain-English message contract and

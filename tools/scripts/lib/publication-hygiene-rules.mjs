@@ -35,7 +35,15 @@ const REQUIRED_FILES = [
   "tools/scripts/lib/publication-root-files.mjs",
 ];
 
-const ALLOWED_ROOT_DIRECTORIES = new Set([".github", "apps", "docs", "tools"]);
+const ALLOWED_ROOT_DIRECTORIES = new Set([
+  ".github",
+  ".lefthook",
+  "apps",
+  "docs",
+  "engine",
+  "packaging",
+  "tools",
+]);
 
 // Session directories are forbidden at any repository depth.
 const FORBIDDEN_TOOL_DIRECTORIES = new Set([
@@ -109,32 +117,15 @@ const FORBIDDEN_EXACT_FILES = new Set([
 const OS_METADATA_NAMES = new Set([".ds_store", "desktop.ini", "thumbs.db"]);
 const MAX_PATH_LENGTH = 180;
 const MAX_TRACKED_FILE_BYTES = 5 * 1024 * 1024;
-const MACHINE_PATH_RE = /(?:\/Users\/[^/\s]+\/|\/home\/[^/\s]+\/|[A-Za-z]:\\Users\\[^\\\s]+\\)/;
+const MACHINE_PATH_RE =
+  /(?:\/Users\/[^/\s]+\/|\/home\/[^/\s]+\/|[A-Za-z]:\\{1,2}Users\\{1,2}[^\\\s]+\\)/;
 
-// Match anchored machine homes without flagging ordinary `pages/home` paths.
-const SOURCE_TEXT_EXTENSIONS = new Set([
-  ".astro",
-  ".css",
-  ".js",
-  ".jsonc",
-  ".mjs",
-  ".py",
-  ".rs",
-  ".sh",
-  ".sql",
-  ".swift",
-  ".toml",
-  ".ts",
-  ".tsx",
-  ".yaml",
-  ".yml",
-]);
 // Case-sensitive on purpose. macOS spells its home root `/Users/` and Windows
 // `C:\Users\`, both capitalized; a lowercase `/users/` is a URL path segment,
 // and matching it folded reported `api.patch("/users/profile")` as the home
 // directory of an account named "profile".
 const HOME_DIRECTORY_RE =
-  /(?:^|[\s"'`(=:,[])(?:\/Users\/|\/home\/|%2FUsers%2F|[A-Za-z]:\\Users\\)([A-Za-z0-9._-]+)/g;
+  /(?:^|file:\/\/|[\s"'`(=:,[<>])(?:\/Users\/|\/home\/|%2FUsers%2F|[A-Za-z]:\\{1,2}Users\\{1,2})([A-Za-z0-9._-]+)/g;
 const PLACEHOLDER_HOME_NAMES = new Set([
   // Fixed guest service accounts are not personal login names.
   "benchadmin",
@@ -149,11 +140,6 @@ const PLACEHOLDER_HOME_NAMES = new Set([
   "user",
   "you",
 ]);
-
-function isSourceText(path) {
-  const dot = path.lastIndexOf(".");
-  return dot === -1 ? false : SOURCE_TEXT_EXTENSIONS.has(path.slice(dot).toLowerCase());
-}
 
 /** Home directories in `source` that name a real account rather than a fixture. */
 function realHomeDirectoryNames(source) {
@@ -238,8 +224,14 @@ export function publicationHygieneFailures(files, read, { additionalRootFiles = 
     }
 
     const root = rootEntry(path);
-    if (!path.includes("/") && !allowedRootFiles.has(path) && !ALLOWED_ROOT_DIRECTORIES.has(root)) {
-      failures.push(`unexpected file at repository root: ${path}`);
+    if (root === path ? !allowedRootFiles.has(path) : !ALLOWED_ROOT_DIRECTORIES.has(root)) {
+      failures.push(
+        `unexpected ${root === path ? "file" : "directory"} at repository root: ${path}`,
+      );
+    }
+    if (file?.irregular) {
+      failures.push(`links and submodules are forbidden in the public snapshot: ${path}`);
+      continue;
     }
 
     if (isPublicText(path)) {
@@ -252,7 +244,7 @@ export function publicationHygieneFailures(files, read, { additionalRootFiles = 
       if (MACHINE_PATH_RE.test(source)) {
         failures.push(`machine-specific absolute path appears in public text: ${path}`);
       }
-    } else if (isSourceText(path)) {
+    } else {
       let source = "";
       try {
         source = read(path);

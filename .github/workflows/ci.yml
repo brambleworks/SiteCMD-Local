@@ -127,7 +127,7 @@ jobs:
           else
             range="${HEAD_SHA}"
           fi
-          gitleaks git --redact --no-banner --config=.gitleaks.toml --log-opts="${range}"
+          gitleaks git --redact --no-banner --config=.gitleaks.toml --log-opts="-m ${range}"
       - name: Check AGENTS.md
         run: node tools/scripts/audit/check-agents-md.mjs
       - name: Audit regex safety

@@ -1,28 +1,13 @@
 import { publicRustSources } from "./guardrail-protocol-contents-rules.mjs";
-import { connectedRequestFailures } from "./guardrail-connected-request-rules.mjs";
+import {
+  BANNED_WIRE_MEMBERS,
+  connectedRequestFailures,
+} from "./guardrail-connected-request-rules.mjs";
 import { stripComments } from "./guardrail-source-text.mjs";
 
 const SYNC_DIR = "apps/desktop/src-tauri/crates/protocol/src/sync";
 const FINGERPRINT = `${SYNC_DIR}/fingerprint.rs`;
 const MODULE = `${SYNC_DIR}/mod.rs`;
-
-// Protocol-level field ban for finding content and local source geography.
-const BANNED_WIRE_MEMBERS = [
-  "raw_data",
-  "detail_json",
-  "fix_prompt",
-  "manual_fix",
-  "why_it_matters",
-  "confidence_reason",
-  "description",
-  "title",
-  "evidence",
-  "excerpt",
-  "snippet",
-  "file_path",
-  "absolute_path",
-  "line_number",
-];
 
 // Read the contiguous Rust attribute block without unsafe nested regex quantifiers.
 function attributeBlockAbove(source, marker) {
@@ -63,11 +48,11 @@ export function syncPayloadFailures(read, exists, listFiles) {
   const keyAttributes = attributeBlockAbove(fingerprint, "pub struct ProjectFingerprintKey");
   check(
     !/#\[derive\([^)]*Serialize[^)]*\)\]/.test(keyAttributes) &&
-      !/impl\s+Serialize\s+for\s+ProjectFingerprintKey/.test(fingerprint),
+      !/impl\s+(?:\w+\s*::\s*)*Serialize\s+for\s+ProjectFingerprintKey/.test(fingerprint),
     `${FINGERPRINT} must never make ProjectFingerprintKey serializable: a key that can be serialized can be added to a payload by an edit that meant no harm, and the compiler refusing is stronger than a review catching it.`,
   );
   check(
-    !/impl\s+std::fmt::Display\s+for\s+ProjectFingerprintKey/.test(fingerprint),
+    !/impl\s+(?:\w+\s*::\s*)*Display\s+for\s+ProjectFingerprintKey/.test(fingerprint),
     `${FINGERPRINT} must never give ProjectFingerprintKey a Display impl; the only ways out of the type are its two one-way digests.`,
   );
   check(
@@ -134,7 +119,10 @@ export function syncPayloadFailures(read, exists, listFiles) {
     const code = source(file);
     for (const member of BANNED_WIRE_MEMBERS) {
       check(
-        !new RegExp(`^\\s*(?:pub )?${member}\\s*:`, "m").test(code),
+        !new RegExp(
+          `^\\s*(?:pub(?:\\([^)]*\\))?\\s+)?(?:r#)?${member}\\s*:|\\brename\\s*=\\s*"${member}"`,
+          "m",
+        ).test(code),
         `${file} declares a \`${member}\` field. Source code, file contents, raw paths, line numbers, code-scan evidence, issue descriptions, and fix prompts never sync; the payload types are where that is enforced, so adding one here is adding it to the wire.`,
       );
     }

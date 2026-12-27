@@ -64,7 +64,7 @@ export function resolveBackupPath(repositoryRoot, requestedPath) {
   if (isWithin(root, backup)) {
     throw new Error("the backup bundle must be outside the repository checkout");
   }
-  if (fs.existsSync(backup)) {
+  if (fs.lstatSync(backup, { throwIfNoEntry: false })) {
     throw new Error(`the backup bundle already exists: ${backup}`);
   }
   return backup;
@@ -267,7 +267,13 @@ export function preparePublicHistory({
   printPlan(details, backup, options.apply, write);
   if (!options.apply) return { ...details, backup, applied: false };
 
-  git(runCommand, root, ["bundle", "create", backup, "--all", "HEAD"]);
+  // The bundle holds the private history, so no other account may read it.
+  const umask = process.umask(0o077);
+  try {
+    git(runCommand, root, ["bundle", "create", backup, "--all", "HEAD"]);
+  } finally {
+    process.umask(umask);
+  }
   git(runCommand, root, ["bundle", "verify", backup], { capture: true });
   assertBundleCoversRefs(root, runCommand, backup, details.refs);
 

@@ -30,7 +30,7 @@
     "knip": "knip",
     "knip:files": "knip --include files,dependencies,devDependencies,binaries,duplicates,unlisted",
     "knip:exports-budget": "node ./tools/scripts/check-knip-export-budget.mjs",
-    "audit:deps:js": "pnpm audit --prod",
+    "audit:deps:js": "pnpm audit",
     "audit:deps:signer": "npm --prefix .github/updater-signer audit --package-lock-only --audit-level=low",
     "audit:deps:rust": "node ./tools/scripts/audit-rust-deps.mjs",
     "audit:deps:rust-policy": "node tools/scripts/audit/check-rust-dependency-policy.mjs",

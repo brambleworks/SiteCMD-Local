@@ -11,7 +11,9 @@ vitest suites. Maintainers and CI run them; nothing here ships in the CLI.
 - `lib/guardrail-*.mjs`: the rule modules, one family each. `lib/guardrail-script-budgets.mjs`
   holds line budgets for these scripts. `lib/guardrail-sitecmd-artifact-rules.mjs` pins CLI artifact
   I/O to the shared helpers. `lib/guardrail-text-utils.mjs` and
-  `lib/guardrail-workflow-yaml.mjs` hold shared parsers.
+  `lib/guardrail-workflow-yaml.mjs` hold shared parsers. They read workflows by their text, so
+  `lib/guardrail-workflow-layout-rules.mjs` keeps every workflow to plain YAML and lists the jobs
+  that may hold write access.
 - `*.test.mjs`: vitest suites. `repo-guardrail-*.test.mjs` plant regressions to prove each rule
   fails; `guardrail-test-support.mjs` holds their shared fixture helpers.
 - `release-workflow-*.test.mjs` and `cli-release-*.test.mjs`: release workflow wiring, engine
@@ -20,12 +22,13 @@ vitest suites. Maintainers and CI run them; nothing here ships in the CLI.
   `audit/forbid-adhoc-rust-patterns.sh`, `audit/check-rust-toolchain.mjs`, and
   `audit/check-rust-dependency-policy.mjs`.
 - `check-publication-hygiene.mjs` with `lib/publication-hygiene-rules.mjs` and
-  `lib/publication-root-files.mjs`: what the public snapshot may contain.
+  `lib/publication-root-files.mjs`: what the public snapshot may contain. Every file is searched for a
+  person's home folder, and links, submodules, and unlisted root folders are refused.
 - `check-publication-history.mjs` with `lib/publication-history-rules.mjs`: before a push to a
   public remote (`--pre-push`) and on pull requests (`--pull-request`), refuses engine paths and
   engine crate names in the outgoing commits. In its other modes (`--all`, the default;
   `--candidate-main`; or one ref), it checks the paths in history and scans the reachable commits
-  with Gitleaks. `run-public-tree-check.mjs`
+  with Gitleaks, merge commits included. `run-public-tree-check.mjs`
   runs the base commit's copy of it in CI. `published-engine-moves.json` lists files approved to
   match a blob that once lived in the engine.
 - `prepare-public-history.mjs`: the backup-first helper for the public history rewrite.
@@ -43,8 +46,8 @@ vitest suites. Maintainers and CI run them; nothing here ships in the CLI.
 - `check-workflows.mjs`, `check-repository-labels.mjs`, `check-repository-protection.mjs`: workflow
   syntax and the repository settings contracts in `/.github/`, including live release environment checks.
 - `generate-third-party-artifacts.mjs` with `lib/license-files.mjs`, `audit-regex.mjs`, `audit-rust-deps.mjs`,
-  `check-knip-export-budget.mjs`: legal artifacts, regex safety, Rust advisories, and the knip
-  export budget.
+  `check-knip-export-budget.mjs`: legal artifacts, regex safety, Rust advisories for every lockfile,
+  and the knip export budget. An accepted advisory goes in `audit-rust-deps.mjs`, never in an audit.toml.
 - `testdata/`: fixtures, including the `testdata/deny-wasi/` crates the WASI ban must reject.
 
 ## Entry points

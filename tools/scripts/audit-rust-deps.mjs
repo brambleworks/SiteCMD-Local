@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { formatAuditFinding } from "./format-rust-audit-finding.mjs";
+
+const LOCKFILES = ["apps/desktop/src-tauri/Cargo.lock", ".github/updater-verifier/Cargo.lock"];
 
 // Accepted advisories require a reason and a recent manual review date.
 const REVIEW_WARN_DAYS = 120;
@@ -42,39 +45,50 @@ if (/^chrono v/m.test(tree.stdout)) {
   process.exit(1);
 }
 
-const result = spawnSync(
-  "cargo",
-  [
-    "audit",
-    "--file",
-    "apps/desktop/src-tauri/Cargo.lock",
-    "--format",
-    "json",
-    ...(process.env.SITECMD_RUST_AUDIT_FETCH === "1" ? [] : ["--no-fetch", "--stale"]),
-  ],
-  {
-    cwd: new URL("../..", import.meta.url),
-    encoding: "utf8",
-    maxBuffer: 1024 * 1024 * 20,
-  },
-);
-
-let report;
-try {
-  report = result.stdout ? JSON.parse(result.stdout) : null;
-} catch {
-  report = null;
+if (existsSync(new URL("../../.cargo/audit.toml", import.meta.url))) {
+  console.error(
+    "Remove .cargo/audit.toml, which can hide advisories. Accept one in tools/scripts/audit-rust-deps.mjs.",
+  );
+  process.exit(1);
 }
 
-if (!report) {
-  process.stderr.write(result.stderr);
-  process.stderr.write(result.stdout);
-  process.stderr.write("Unable to parse cargo audit JSON output.\n");
-  process.exit(result.status || 1);
-}
+const vulnerabilities = [];
+const warnings = [];
+for (const lockfile of LOCKFILES) {
+  const result = spawnSync(
+    "cargo",
+    [
+      "audit",
+      "--file",
+      lockfile,
+      "--format",
+      "json",
+      ...(process.env.SITECMD_RUST_AUDIT_FETCH === "1" ? [] : ["--no-fetch", "--stale"]),
+    ],
+    {
+      cwd: new URL("../..", import.meta.url),
+      encoding: "utf8",
+      maxBuffer: 1024 * 1024 * 20,
+    },
+  );
 
-const vulnerabilities = report.vulnerabilities?.list ?? [];
-const warnings = Object.values(report.warnings ?? {}).flat();
+  let report;
+  try {
+    report = result.stdout ? JSON.parse(result.stdout) : null;
+  } catch {
+    report = null;
+  }
+
+  if (!report) {
+    process.stderr.write(result.stderr);
+    process.stderr.write(result.stdout);
+    process.stderr.write(`Unable to parse cargo audit JSON output for ${lockfile}.\n`);
+    process.exit(result.status || 1);
+  }
+
+  vulnerabilities.push(...(report.vulnerabilities?.list ?? []));
+  warnings.push(...Object.values(report.warnings ?? {}).flat());
+}
 const observedAllowedWarningIds = new Set();
 const unexpectedWarnings = [];
 

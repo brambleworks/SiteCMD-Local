@@ -102,6 +102,13 @@ describe("resolveBackupPath", () => {
       "outside the repository",
     );
   });
+
+  it("refuses a link that leads to no file yet", () => {
+    // Bug: existsSync follows the link, so Git would have written the bundle where it points.
+    const { backup, root } = repositoryFixture();
+    fs.symlinkSync(`${backup}.elsewhere`, backup);
+    expect(() => resolveBackupPath(root, backup)).toThrow("already exists");
+  });
 });
 
 describe("preparePublicHistory", { timeout: PUBLIC_HISTORY_TEST_TIMEOUT_MS }, () => {
@@ -205,6 +212,8 @@ describe("preparePublicHistory", { timeout: PUBLIC_HISTORY_TEST_TIMEOUT_MS }, ()
 
     expect(result.applied).toBe(true);
     expect(fs.existsSync(backup)).toBe(true);
+    // Bug: other local accounts could read the private history in the bundle.
+    expect(fs.statSync(backup).mode & 0o077).toBe(0);
     expect(git(root, "bundle", "list-heads", backup)).toContain(oldHead);
     expect(git(root, "bundle", "list-heads", backup)).toContain("refs/tags/private-history-tag");
     expect(git(root, "rev-list", "--count", "main")).toBe("1");

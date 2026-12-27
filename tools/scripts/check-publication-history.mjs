@@ -236,7 +236,9 @@ function privateBlobIds(runGit) {
   };
   const blobs = new Set();
   let foundEnginePath = false;
-  for (const tree of new Set(nonempty(privateGit(["log", "--format=%T", "--branches"])))) {
+  for (const tree of new Set(
+    nonempty(privateGit(["log", "--format=%T", "--branches", "--remotes"])),
+  )) {
     const entries = treeEntries(privateGit, tree);
     const denied = new Set(enginePathFailures(entries.map(({ file }) => file)));
     if (denied.size > 0) foundEnginePath = true;
@@ -514,7 +516,8 @@ const gitleaks = spawnSync(
     "--redact",
     "--no-banner",
     "--config=.gitleaks.toml",
-    `--log-opts=${scanAllRefs ? "--all HEAD" : commit}`,
+    // Without -m, Git shows no patch for a merge commit.
+    `--log-opts=-m ${scanAllRefs ? "--all HEAD" : commit}`,
   ],
   {
     cwd: ROOT,

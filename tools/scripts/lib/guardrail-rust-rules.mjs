@@ -4,20 +4,21 @@ export function walkProdLines(source, onLine) {
   let pendingTestMod = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    let rest = line;
     if (/^\s*#\[cfg\(test\)\]/.test(line)) {
       pendingTestMod = true;
       continue;
     }
     if (pendingTestMod) {
-      if (/\bmod\b.*\{/.test(line)) {
+      const opened = /\bmod\b[^{]*\{/.exec(line);
+      if (opened) {
         inTestMod = 1;
         pendingTestMod = false;
-        continue;
-      }
-      if (/[a-zA-Z]/.test(line.trim())) pendingTestMod = false;
+        rest = line.slice(opened.index + opened[0].length);
+      } else if (/[a-zA-Z]/.test(line.trim())) pendingTestMod = false;
     }
     if (inTestMod > 0) {
-      for (const ch of line) {
+      for (const ch of rest) {
         if (ch === "{") inTestMod++;
         else if (ch === "}") inTestMod--;
         if (inTestMod === 0) break;

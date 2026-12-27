@@ -1545,3 +1545,14 @@ it("preserves destination parsing and redaction across Git URL forms", () => {
     ).toEqual({ prefixLength: prefix.length, destination, skips, redacted });
   }
 });
+
+it.each([
+  ".github/workflows/ci.yml",
+  "tools/scripts/verify-push.mjs",
+  "tools/scripts/check-publication-history.mjs",
+])("%s scans merge commits for secrets", (file) => {
+  // Bug: Git shows no patch for a merge commit, so Gitleaks never saw a token added by one.
+  const source = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const options = [...source.matchAll(/--log-opts="?(.{3})/g)].map(([, start]) => start);
+  expect(options).toEqual(["-m "]);
+});

@@ -138,7 +138,7 @@ function runsRust([executable, ...args], scripts, seen = new Set()) {
   return commandWords(scripts[task]).some((words) => runsRust(words, scripts, seen));
 }
 
-function requiredStep(step) {
+export function requiredStep(step) {
   return !step.has("if") && !step.has("continue-on-error");
 }
 

@@ -85,7 +85,8 @@ export function releaseArtifactSafetyFailures(
     workflowFiles
       .flatMap((file) =>
         workflowJobEnvironments(read(file))
-          .filter(({ block }) => block.includes(name) || block.includes("${{"))
+          // GitHub ignores case in an environment name.
+          .filter(({ block }) => block.toLowerCase().includes(name) || block.includes("${{"))
           .map(({ job }) => `${file}#${job}`),
       )
       .sort();
