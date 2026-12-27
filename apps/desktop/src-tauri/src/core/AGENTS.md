@@ -32,7 +32,8 @@ access, and the Web Scan vocabulary.
 - `git.rs`: hardened Git commands for tracked-file checks and checkout provenance, and the hook and
   top folders that `check --install` uses.
 - `git_reach.rs`: whether a checkout's own Git files would send Git to a network path. Git doesn't run in
-  such a checkout.
+  such a checkout, or in one whose Git files can't be read. Git's own parser reads each config file, with
+  includes off, so this can't read a file differently than Git does.
 - `code_provenance.rs`: checkout identity at the audit boundary.
 - `scan_types.rs`: Web Scan results; it re-exports the protocol vocabulary.
 - `normalized_scan/code.rs`: builds the Code Scan coverage manifest from the rule inventory and the audit's coverage gaps.

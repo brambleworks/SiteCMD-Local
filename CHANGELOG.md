@@ -23,8 +23,8 @@ public repository history.
 - On macOS and Linux, the CLI ignores a `.sitecmd` folder that belongs to
   another user, and hosted scans don't save to it. On Windows, the CLI looks for
   `.sitecmd` no higher than the repository's top folder.
-- The CLI doesn't run Git in a checkout whose own Git files name a network path.
-  Windows would send your credentials to that server.
+- The CLI doesn't run Git in a checkout whose own Git files name a network path or
+  can't be read. Windows would send your credentials to that server.
 - `sitecmd audit --inspect-local-databases` passes only the host, port, user,
   password, database and TLS mode of a project's PostgreSQL URL to the server, and
   accepts only `localhost`, `127.0.0.1`, `::1` or a real local socket. It runs no
@@ -52,7 +52,9 @@ public repository history.
 - A Code Scan suppression accepts the least severe findings that it matches, so a
   new and worse finding no longer takes the place of the one you reviewed.
 - Code Scan stops if `.sitecmd/config.json` has suppressions and Git holds another
-  spelling of that file, such as `.SITECMD/config.json`.
+  spelling of that file, such as `.SITECMD/config.json`, or of a folder above it.
+  They also stop if Git can't list the repository's files on a disk that ignores
+  letter case, as on most Macs and Windows computers.
 - `sitecmd check --strict` stops if the scan it compares against was replaced or
   removed, or is of another site or page. It also stops if it can't save the new
   scan. Before, each of these could pass as a first run.

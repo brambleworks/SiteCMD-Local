@@ -1,6 +1,7 @@
 //! Hardened Git commands for project files and checkout provenance.
-use crate::core::git_reach::leads_to_network;
+use crate::core::git_reach::{leads_to_network, nested_repository_leads_to_network};
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -86,7 +87,21 @@ fn git_command(dir: &Path) -> Option<Command> {
 }
 
 fn hardened_git_command(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Option<Command> {
-    let mut command = git_command(dir)?;
+    Some(harden(git_command(dir)?, args))
+}
+
+/// Reads one config file with Git's own parser and follows none of its includes. The repository
+/// around the file isn't checked yet, so Git is told of one that can't exist.
+pub(super) fn config_entries(file: &Path) -> Option<Vec<u8>> {
+    let mut command = Command::new("git");
+    command.current_dir(file.parent()?);
+    let args = ["config", "--null", "--no-includes", "--list", "--file"];
+    let mut command = harden(command, &args);
+    command.arg(file).env("GIT_DIR", file.join("none"));
+    bounded_git_stdout(command, MAX_GIT_OUTPUT_BYTES)
+}
+
+fn harden(mut command: Command, args: &[impl AsRef<std::ffi::OsStr>]) -> Command {
     command.env_clear();
     for key in GIT_INHERITED_ENV {
         if let Some(value) = std::env::var_os(key) {
@@ -97,18 +112,38 @@ fn hardened_git_command(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Opt
         command.env(key, value);
     }
     command.args(GIT_HARDENING_ARGS).args(args);
-    Some(command)
+    command
 }
 
-/// True when Git's index holds a path that a case-insensitive disk opens in place of this one.
-pub(crate) fn has_other_spelling(dir: &Path, path: &str) -> bool {
-    let output = index_command(dir).and_then(|git| bounded_git_stdout(git, MAX_GIT_INDEX_BYTES));
-    let wanted = folded_path(path.as_bytes());
-    output.is_some_and(|output| {
-        output
-            .split(|byte| *byte == 0)
-            .any(|indexed| indexed != path.as_bytes() && folded_path(indexed) == wanted)
-    })
+/// True when Git's index holds a path that a case-insensitive disk opens in place of this file in
+/// the folder: another spelling of the file, or of a folder above it that also holds the project's
+/// files, or a submodule or link in place of such a folder. `None` when Git can't read the index.
+pub(crate) fn has_other_spelling(dir: &Path, path: &str) -> Option<bool> {
+    let real = dir.canonicalize().ok()?;
+    let Some(top) = checkout_top(&real) else {
+        return Some(false);
+    };
+    let file = real.strip_prefix(top).ok()?.join(path);
+    let depth = file.components().count() - Path::new(path).components().count();
+    let wanted = folded_path(&index_path(&file));
+    let folder = &wanted[..wanted.len() - folded_path(path.as_bytes()).len()];
+    let mut git = index_command(dir)?;
+    git.args(["--full-name", ":/"]);
+    let index = bounded_git_stdout(git, MAX_GIT_INDEX_BYTES)?;
+    let (mut held, mut misplaced, mut folders) = (false, false, HashSet::<Vec<&[u8]>>::new());
+    for indexed in index.split(|byte| *byte == 0).filter(|p| !p.is_empty()) {
+        let folded = folded_path(indexed);
+        let rest = wanted.strip_prefix(&folded);
+        if rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) {
+            held = true;
+            misplaced |= !indexed.ends_with(path.as_bytes());
+        }
+        if folded.starts_with(folder) {
+            let parts = indexed.splitn(depth + 1, |byte| *byte == b'/');
+            folders.insert(parts.take(depth).collect());
+        }
+    }
+    Some(misplaced || (held && folders.len() > 1))
 }
 
 /// Every indexed path below the folder, folded and sorted.
@@ -294,7 +329,8 @@ pub(crate) fn run_git_command(
     args: &[&str],
     timeout: Duration,
 ) -> Result<GitRun, String> {
-    let mut command = hardened_git_command(dir, args).ok_or("the checkout names a network path")?;
+    let mut command = hardened_git_command(dir, args)
+        .ok_or("the checkout's Git files name a network path or can't be read")?;
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -393,7 +429,10 @@ pub(crate) fn resolve_commit_prefix(dir: &Path, prefix: &str) -> Option<String> 
 pub fn checkout_head_and_clean(project_path: &str) -> Option<(String, bool)> {
     let dir = Path::new(project_path);
     let head = checkout_head(dir)?;
-    Some((head, worktree_is_clean(dir, run_git)))
+    // Only Windows signs in to a server that a path names.
+    let safe =
+        !cfg!(windows) || top_dir(dir).is_ok_and(|top| !nested_repository_leads_to_network(&top));
+    Some((head, safe && worktree_is_clean(dir, run_git)))
 }
 
 fn worktree_is_clean(dir: &Path, run: impl Fn(&Path, &[&str]) -> Option<String>) -> bool {

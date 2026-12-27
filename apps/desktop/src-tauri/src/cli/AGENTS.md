@@ -134,9 +134,11 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   because a fingerprint counts findings and a new one can take an accepted one's place. See
   `a_baseline_does_not_accept_a_more_severe_finding` in `publication_regressions.rs` and
   `a_suppression_with_a_severity_does_not_accept_a_worse_finding` in `audit_suppressions.rs`.
-- Suppressions stop the audit when Git's index holds another spelling of .sitecmd/config.json, which a
-  disk that ignores case would open instead. See
-  `suppressions_stop_when_git_holds_another_spelling_of_their_file` in `audit_suppressions.rs`.
+- Suppressions stop the audit when Git's index holds another spelling of .sitecmd/config.json or of a
+  folder above it, which a disk that ignores case would open instead, or a submodule in its place. On such
+  a disk, they also stop it when Git can't read the index. See
+  `suppressions_stop_when_git_holds_another_spelling_of_their_file` and
+  `suppressions_stop_when_git_holds_another_spelling_of_their_folder` in `audit_suppressions.rs`.
 - `autofix` refuses a `--path` that goes through a link inside a checkout. See
   `a_link_in_the_checkout_does_not_choose_the_folder` in `autofix/mod.rs`.
 - `init` follows no link in the folder, a dangling one included. See

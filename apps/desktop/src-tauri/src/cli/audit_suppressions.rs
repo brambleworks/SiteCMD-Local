@@ -219,10 +219,8 @@ fn prepare_project_suppressions(
     let Some(config) = crate::cli::read_optional_config(&project_root.join(".sitecmd"))? else {
         return Ok(Vec::new());
     };
-    if !config.code_scan.suppressions.is_empty() && has_other_spelling(project_root, CONFIG_PATH) {
-        return Err(format!(
-            "Git holds another spelling of {CONFIG_PATH}, so its suppressions can't be trusted. Remove that file from Git."
-        ));
+    if !config.code_scan.suppressions.is_empty() {
+        check_config_spelling(project_root)?;
     }
     config
         .code_scan
@@ -231,6 +229,20 @@ fn prepare_project_suppressions(
         .enumerate()
         .map(|(index, suppression)| prepare_suppression(project_root, index, suppression, today))
         .collect()
+}
+
+fn check_config_spelling(project_root: &Path) -> Result<(), String> {
+    match has_other_spelling(project_root, CONFIG_PATH) {
+        Some(false) => Ok(()),
+        Some(true) => Err(format!(
+            "Git holds another spelling of {CONFIG_PATH} or its folders, or a submodule in place of one, so its suppressions can't be trusted. Remove that path from Git."
+        )),
+        // Without Git, only a disk that ignores letter case can open another spelling.
+        None if project_root.join(CONFIG_PATH.to_uppercase()).exists() => Err(format!(
+            "Git couldn't list this repository's files, so the suppressions in {CONFIG_PATH} can't be checked. Make sure that `git ls-files` works here."
+        )),
+        None => Ok(()),
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -554,6 +566,58 @@ mod tests {
         assert!(apply().unwrap_err().contains("another spelling"));
         write_config(project.path(), "[]");
         assert!(apply().is_ok());
+    }
+
+    #[test]
+    fn suppressions_stop_when_git_holds_another_spelling_of_their_folder() {
+        // Bug: Git was asked only about the project's folder, so in a larger repository a pull
+        // request's `APP/.sitecmd/config.json` still replaced the reviewed one.
+        const FILE: &str = "100644,e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+        const SUBMODULE: &str = "160000,e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+        let cases = [
+            (
+                vec![(FILE, "app/.sitecmd/config.json"), (FILE, "other/a.ts")],
+                true,
+            ),
+            (vec![(FILE, "app/src.ts"), (FILE, "APP/src.ts")], true),
+            (vec![(FILE, "other/.SITECMD/config.json")], true),
+            (
+                vec![(FILE, "app/src.ts"), (FILE, "APP/.sitecmd/config.json")],
+                false,
+            ),
+            (vec![(FILE, "app/.sitecmd/CONFIG.json")], false),
+            (vec![(SUBMODULE, "app/.sitecmd")], false),
+        ];
+        let mut wrong = Vec::new();
+        for (entries, trusted) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let project = root.path().join("app");
+            std::fs::create_dir(&project).unwrap();
+            let suppressions = r#"[{"match":{"path":"src/**"},"reason":"Reviewed"}]"#;
+            write_config(&project, suppressions);
+            let git = |args: &[&str]| {
+                let mut command = std::process::Command::new("git");
+                let output = command.current_dir(root.path()).args(args).output();
+                assert!(output.unwrap().status.success());
+            };
+            git(&["-c", "init.defaultBranch=main", "init", "--quiet"]);
+            git(&["config", "core.ignoreCase", "false"]);
+            for (kind, path) in &entries {
+                let entry = format!("{kind},{path}");
+                git(&["update-index", "--add", "--cacheinfo", &entry]);
+            }
+            if check_config_spelling(&project).is_ok() != trusted {
+                wrong.push(entries);
+            }
+
+            // Bug: The check passed when Git couldn't read its index.
+            std::fs::write(root.path().join(".git/index"), "damaged").unwrap();
+            let ignores_case = project.join(".SITECMD").exists();
+            if check_config_spelling(&project).is_err() != ignores_case {
+                wrong.push(vec![(FILE, "a damaged index")]);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

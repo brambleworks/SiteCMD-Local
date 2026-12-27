@@ -1,3 +1,4 @@
+use super::super::git_reach::{crosses_link, holds_link};
 use super::*;
 use std::fs;
 use std::path::PathBuf;
@@ -430,7 +431,15 @@ fn a_checkout_that_names_a_network_path_starts_no_git() {
             "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = //server/share/a.git\n",
         ),
         ("config", "[include]\n\tpath = ../../shared.cfg\n"),
-        ("objects/info/alternates", "../../other/objects\n"),
+        (
+            "config",
+            "[url \"https://a.example/\"]\n\tinsteadOf = //fs/a\n",
+        ),
+        ("config", "[include]\n\tpath = ~/no-such-file.cfg\n"),
+        (
+            "objects/info/alternates",
+            "# //server\n../../other/objects\n",
+        ),
     ];
     let network = [
         ("config", "[include]\n\tpath = //server/share/x\n"),
@@ -444,7 +453,34 @@ fn a_checkout_that_names_a_network_path_starts_no_git() {
         ("config.worktree", "[core]\n\tworktree = //server/share\n"),
         ("commondir", "//server/share\n"),
         ("objects/info/alternates", "\\\\server\\share\n"),
+        // Git decodes the quoted line to //server/share.
+        ("objects/info/alternates", "\"\\057\\057server/share\"\n"),
+        // The key isn't a URL, whatever stands before the first equals sign.
+        (
+            "config",
+            "[includeIf \"gitdir:url=x\"] path = //server/share/x\n",
+        ),
+        // A comment doesn't continue on the next line, and neither does an escaped backslash.
+        ("config", "; url = \\\n[include] path = //server/share/x\n"),
+        ("config", "[include]\n\tx = a\\\\\n\tpath = ../nested.cfg\n"),
+        // Forms that Git resolves to a network path, or to a place that only Git knows.
+        ("config", "[include]\n\tpath = %(prefix)///server/share\n"),
+        ("config", "[include]\n\tpath = %(prefix)/x.cfg\n"),
+        ("config", "[include]\n\tpath = ~someone/x.cfg\n"),
+        ("config", "[core]\n\texcludesFile = :(optional)//server/x\n"),
+        (
+            "config",
+            "[extensions]\n\trefStorage = files:////server/x\n",
+        ),
+        (
+            "config",
+            "[core]\n\tworktree = \"\\\\??\\\\UNC\\\\server\"\n",
+        ),
+        ("config", "[core\n"),
+        ("config", "[include]\n\tpath = .\n"),
+        ("config", "[include]\n\tpath = config\n"),
     ];
+    let mut wrong = Vec::new();
     for (cases, expected) in [(&safe[..], false), (&network[..], true)] {
         for (file, text) in cases {
             let root = tempfile::tempdir().unwrap();
@@ -458,8 +494,31 @@ fn a_checkout_that_names_a_network_path_starts_no_git() {
             .unwrap();
             fs::write(path, text).unwrap();
             let start = root.path().join("app");
-            assert_eq!(git_command(&start).is_none(), expected, "{file}: {text}");
+            if git_command(&start).is_none() != expected {
+                wrong.push((file, text));
+            }
         }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn an_included_file_in_the_home_folder_is_checked() {
+    // Bug: `~` was read as a folder name, so a file there could name a network path.
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let folder = crate::test_home::tempdir();
+    let included = folder.path().join("x.cfg");
+    let path = included.strip_prefix(home.canonicalize().unwrap()).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join(".git")).unwrap();
+    let config = format!("[include]\n\tpath = \"~/{}\"\n", path.display());
+    fs::write(root.path().join(".git/config"), config).unwrap();
+    for (text, expected) in [
+        ("[a]\n", false),
+        ("[core]\n\tworktree = //server/x\n", true),
+    ] {
+        fs::write(&included, text).unwrap();
+        assert_eq!(git_command(root.path()).is_none(), expected, "{text}");
     }
 }
 
@@ -469,20 +528,54 @@ fn a_git_file_that_names_a_network_path_starts_no_git() {
         ("gitdir: //server/share/x\n", true),
         ("gitdir: \\\\server\\share\\x\n", true),
         ("gitdir: ../real\n", false),
+        // Too long to read whole.
+        (&format!("gitdir: ../real\n{}", "\n".repeat(1 << 20)), true),
     ] {
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join(".git"), text).unwrap();
-        assert_eq!(git_command(root.path()).is_none(), expected, "{text}");
+        let refused = git_command(root.path()).is_none();
+        assert_eq!(refused, expected, "{}", text.trim());
     }
 }
 
 #[cfg(unix)]
 #[test]
 fn a_link_inside_the_git_folder_is_found() {
+    // Bug: The search stopped at the fourth level, but a branch name can go deeper.
     let root = tempfile::tempdir().unwrap();
-    let heads = root.path().join("refs/heads");
-    fs::create_dir_all(&heads).unwrap();
-    assert!(!super::super::git_reach::holds_link(root.path(), 4));
-    std::os::unix::fs::symlink("//server/share", heads.join("main")).unwrap();
-    assert!(super::super::git_reach::holds_link(root.path(), 4));
+    for folder in ["lfs/objects", "refs/heads/lfs/a/b/c"] {
+        assert!(!holds_link(root.path()));
+        let folder = root.path().join(folder);
+        fs::create_dir_all(&folder).unwrap();
+        std::os::unix::fs::symlink("//server/share", folder.join("main")).unwrap();
+    }
+    assert!(holds_link(root.path()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_on_the_way_to_a_file_is_found() {
+    // Bug: Only the last part of an included path was checked, so a linked folder led to a server.
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("linked/project");
+    fs::create_dir_all(root.path().join("real/project/folder")).unwrap();
+    std::os::unix::fs::symlink("real", root.path().join("linked")).unwrap();
+    std::os::unix::fs::symlink("folder", project.join("away")).unwrap();
+    assert!(crosses_link(&project, &project.join("../project/away/x")));
+    assert!(!crosses_link(&project, &project.join("folder/x")));
+}
+
+#[test]
+fn a_nested_repository_that_names_a_network_path_is_found() {
+    // Bug: git status opens each repository below the checkout, and only the top one was checked.
+    let root = tempfile::tempdir().unwrap();
+    let nested = root.path().join("vendor/lfs/x");
+    fs::create_dir_all(root.path().join(".git")).unwrap();
+    fs::create_dir_all(&nested).unwrap();
+    // The checkout's own entry is checked before every command.
+    fs::write(root.path().join(".git/commondir"), "//server/share\n").unwrap();
+    for (text, expected) in [("gitdir: ../real\n", false), ("gitdir: //server/x\n", true)] {
+        fs::write(nested.join(".git"), text).unwrap();
+        assert_eq!(nested_repository_leads_to_network(root.path()), expected);
+    }
 }
