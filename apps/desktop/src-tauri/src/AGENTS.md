@@ -30,7 +30,8 @@ and outbound URL policy, credentials, and the client for the connected service. 
 - `network_policy.rs`: SSRF validation for scan targets, redirects, sitemaps, and callbacks.
 - `dns_resolver.rs`: the policy-checking resolver for direct HTTP connections.
 - `audit_log.rs`: inline best-effort JSONL appends for sensitive operations.
-- `app_identity.rs`: the per-user storage directory and owner-only file writes.
+- `app_identity.rs`: the per-user storage directory and owner-only file writes. It ignores an empty or
+  relative `HOME`, `XDG_DATA_HOME`, `LOCALAPPDATA` or `APPDATA`, which would name a folder in the project.
 - `constants.rs`: timeouts, limits, and tuning values.
 - `terminal_text.rs`: shared cleaning of file and service text for terminal and CI log output, and
   the JSON printer that escapes what a terminal or a CI runner would obey.

@@ -8,30 +8,27 @@ pub(crate) const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
 #[cfg(windows)]
 pub(crate) const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
+/// A relative or empty value would put credentials inside the project that the CLI runs in.
+fn absolute_dir(variable: &str) -> Option<PathBuf> {
+    let directory = PathBuf::from(std::env::var_os(variable)?);
+    directory.is_absolute().then_some(directory)
+}
+
 fn default_app_data_root() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|home| home.join("Library").join("Application Support"))
+        absolute_dir("HOME").map(|home| home.join("Library").join("Application Support"))
     }
 
     #[cfg(target_os = "windows")]
     {
-        std::env::var_os("LOCALAPPDATA")
-            .or_else(|| std::env::var_os("APPDATA"))
-            .map(PathBuf::from)
+        absolute_dir("LOCALAPPDATA").or_else(|| absolute_dir("APPDATA"))
     }
 
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .map(|home| home.join(".local").join("share"))
-            })
+        absolute_dir("XDG_DATA_HOME")
+            .or_else(|| absolute_dir("HOME").map(|home| home.join(".local").join("share")))
     }
 }
 

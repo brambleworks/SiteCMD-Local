@@ -65,6 +65,9 @@ the timer's supported range.
 - `wasmtime-wasi` and `wasi-common` stay banned in `deny.toml`; the fixture in
   `/tools/scripts/testdata/deny-wasi/` proves the ban rejects them
   (`/tools/scripts/audit/check-rust-dependency-policy.mjs`).
+- The Linux keyring crate keeps zbus's own runtime. Its `rt-tokio` feature would start a nested one.
+  `native_constructor_inside_tokio_neither_panics_nor_stalls_the_runtime` in
+  `src/cli/credential_store/tests.rs` checks this on Linux only.
 - `pnpm audit:deps:rust` fails on a yanked crate in `Cargo.lock` as well as on an unexpected
   advisory, and names the crate either way (`/tools/scripts/format-rust-audit-finding.mjs`).
 - No engine source path or engine crate name enters the tree:

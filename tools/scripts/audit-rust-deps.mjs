@@ -4,16 +4,7 @@ import { formatAuditFinding } from "./format-rust-audit-finding.mjs";
 
 // Accepted advisories require a reason and a recent manual review date.
 const REVIEW_WARN_DAYS = 120;
-const ALLOWED_WARNING_ADVISORIES = new Map([
-  ...["RUSTSEC-2026-0370", "RUSTSEC-2026-0371", "RUSTSEC-2026-0372"].map((id) => [
-    id,
-    {
-      reason:
-        "zbus 5's zvariant, zbus_names and zvariant_derive are pulled transitively through tauri-plugin-notification (notify-rust) and tauri-plugin-single-instance for Linux D-Bus; they merged into zbus 6.0, and no release of those plugins uses it yet.",
-      reviewedAt: "2026-10-18",
-    },
-  ]),
-]);
+const ALLOWED_WARNING_ADVISORIES = new Map();
 
 // Vulnerability exceptions require no reachable fix and no untrusted-input path.
 const ALLOWED_VULNERABILITY_ADVISORIES = new Map();
