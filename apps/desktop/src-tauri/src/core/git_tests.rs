@@ -1,4 +1,4 @@
-use super::super::git_reach::{crosses_link, holds_link};
+use super::super::git_reach::{crosses_link, holds_link, WINDOWS_RULES};
 use super::*;
 use std::fs;
 use std::path::PathBuf;
@@ -478,6 +478,8 @@ fn a_checkout_that_names_a_network_path_starts_no_git() {
         ),
         ("config", "[core\n"),
         ("config", "[include]\n\tpath = .\n"),
+        // Not UTF-8 once written, so only Git knows the name.
+        ("config", "[include]\n\tpath = \u{fffd}/x.cfg\n"),
         ("config", "[include]\n\tpath = config\n"),
     ];
     let mut wrong = Vec::new();
@@ -563,6 +565,71 @@ fn a_link_on_the_way_to_a_file_is_found() {
     std::os::unix::fs::symlink("folder", project.join("away")).unwrap();
     assert!(crosses_link(&project, &project.join("../project/away/x")));
     assert!(!crosses_link(&project, &project.join("folder/x")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_git_would_follow_starts_no_git_on_windows() {
+    // Bug: A setting was looked up from its own file's folder, but Git reads most of them from the
+    // checkout's top folder. A folder of shared objects wasn't searched for links.
+    let link = std::os::unix::fs::symlink::<&str, PathBuf>;
+    let mut wrong = Vec::new();
+    for (name, file, text) in [
+        ("top folder", "config", "[core]\n\texcludesFile = away/x\n"),
+        ("git folder", "config", "[core]\n\tworktree = ../away\n"),
+        ("include", "config", "[include]\n\tpath = ../away/x\n"),
+        ("common folder", "commondir", "../away\n"),
+        (
+            "shared objects",
+            "objects/info/alternates",
+            "../../shared\n",
+        ),
+        ("no link", "config", "[core]\n\texcludesFile = shared/x\n"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let top = root.path().join("top");
+        for folder in ["top/.git/objects/info", "top/shared/pack", "elsewhere"] {
+            fs::create_dir_all(root.path().join(folder)).unwrap();
+        }
+        link("../elsewhere", top.join("away")).unwrap();
+        link("../../elsewhere", top.join("shared/pack/x")).unwrap();
+        fs::write(top.join(".git").join(file), text).unwrap();
+        for windows in [false, true] {
+            WINDOWS_RULES.set(windows);
+            if git_command(&top).is_none() != (windows && name != "no link") {
+                wrong.push((name, windows));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn a_folder_name_is_read_as_git_reads_it() {
+    // Bug: Spaces were cut from the name, so another folder than the one Git opens was checked.
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join(" x");
+    fs::create_dir(&folder).unwrap();
+    for (pointer, common, expected) in [
+        (&b"gitdir:  x\n"[..], "", false),
+        (b"gitdir:  x\n", "//server/share\n", true),
+        (b"gitdir: \xff\n", "", true),
+        (b"gitdir:\tx\n", "", true),
+    ] {
+        fs::write(root.path().join(".git"), pointer).unwrap();
+        fs::write(folder.join("commondir"), common).unwrap();
+        let refused = git_command(root.path()).is_none();
+        assert_eq!(refused, expected, "{}", pointer.escape_ascii());
+    }
+    fs::remove_file(root.path().join(".git")).unwrap();
+    fs::create_dir_all(root.path().join(".git/ shared")).unwrap();
+    fs::write(root.path().join(".git/commondir"), " shared\n").unwrap();
+    fs::write(
+        root.path().join(".git/ shared/config"),
+        "[include]\npath = //server/x\n",
+    )
+    .unwrap();
+    assert!(git_command(root.path()).is_none());
 }
 
 #[test]

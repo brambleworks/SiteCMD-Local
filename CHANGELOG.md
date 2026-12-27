@@ -52,7 +52,8 @@ public repository history.
 - A Code Scan suppression accepts the least severe findings that it matches, so a
   new and worse finding no longer takes the place of the one you reviewed.
 - Code Scan stops if `.sitecmd/config.json` has suppressions and Git holds another
-  spelling of that file, such as `.SITECMD/config.json`, or of a folder above it.
+  spelling of that file, such as `.SITECMD/config.json` or the Windows short name
+  `SITECM~1/config.json`, or of a folder above it.
   They also stop if Git can't list the repository's files on a disk that ignores
   letter case, as on most Macs and Windows computers.
 - `sitecmd check --strict` stops if the scan it compares against was replaced or

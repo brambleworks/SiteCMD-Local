@@ -135,8 +135,9 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `a_baseline_does_not_accept_a_more_severe_finding` in `publication_regressions.rs` and
   `a_suppression_with_a_severity_does_not_accept_a_worse_finding` in `audit_suppressions.rs`.
 - Suppressions stop the audit when Git's index holds another spelling of .sitecmd/config.json or of a
-  folder above it, which a disk that ignores case would open instead, or a submodule in its place. On such
-  a disk, they also stop it when Git can't read the index. See
+  folder above it, which a disk that ignores case would open instead, or a submodule in its place. A
+  Windows short name such as `SITECM~1` counts as another spelling. On a disk that ignores case, they also
+  stop it when Git can't read the index. See
   `suppressions_stop_when_git_holds_another_spelling_of_their_file` and
   `suppressions_stop_when_git_holds_another_spelling_of_their_folder` in `audit_suppressions.rs`.
 - `autofix` refuses a `--path` that goes through a link inside a checkout. See

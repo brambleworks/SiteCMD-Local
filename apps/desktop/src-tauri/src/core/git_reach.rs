@@ -15,6 +15,20 @@ const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 /// Git follows includes to a depth of 10 and alternates to a depth of 5.
 const MAX_NESTING: usize = 10;
 
+/// Windows follows a link to a server. A test can ask for its rules on any system.
+fn links_lead_away() -> bool {
+    #[cfg(test)]
+    if WINDOWS_RULES.get() {
+        return true;
+    }
+    cfg!(windows)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static WINDOWS_RULES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// True when a `.git` entry that Git would find from the folder leads to a network path.
 pub(super) fn leads_to_network(dir: &Path) -> bool {
     std::path::absolute(dir).map_or(true, |dir| {
@@ -77,33 +91,35 @@ fn git_entry_stays_local(top: &Path) -> Option<()> {
     let Ok(metadata) = entry.symlink_metadata() else {
         return Some(());
     };
-    if cfg!(windows) && metadata.is_symlink() {
+    if links_lead_away() && metadata.is_symlink() {
         return None;
     }
     if entry.is_dir() {
-        return git_dir_stays_local(&entry);
+        return git_dir_stays_local(&entry, top);
     }
     let pointer = settings(&entry)?;
-    let target = pointer.trim().strip_prefix("gitdir:").unwrap_or_default();
-    git_dir_stays_local(&local_target(top, target.trim())?)
+    let target = one_line(&pointer).strip_prefix("gitdir: ")?;
+    git_dir_stays_local(&local_target(top, target)?, top)
 }
 
-fn git_dir_stays_local(git_dir: &Path) -> Option<()> {
+fn git_dir_stays_local(git_dir: &Path, top: &Path) -> Option<()> {
     let common = settings(&git_dir.join("commondir"))?;
-    let common = local_target(git_dir, common.trim())?;
-    if cfg!(windows)
+    let common = local_target(git_dir, one_line(&common))?;
+    if links_lead_away()
         && (holds_link(&common) || (!git_dir.starts_with(&common) && holds_link(git_dir)))
     {
         return None;
     }
-    config_stays_local(&common.join("config"), MAX_NESTING)?;
-    config_stays_local(&git_dir.join("config.worktree"), MAX_NESTING)?;
+    // Git reads `core.worktree` from the first folder and any other relative path from the second.
+    let folders = [git_dir, top];
+    config_stays_local(&common.join("config"), folders, MAX_NESTING)?;
+    config_stays_local(&git_dir.join("config.worktree"), folders, MAX_NESTING)?;
     objects_stay_local(&common.join("objects"), MAX_NESTING)
 }
 
 /// Follows every include, so one that Git would skip counts too. A remote on a file server is fine,
 /// because no command here contacts one.
-fn config_stays_local(config: &Path, nesting: usize) -> Option<()> {
+fn config_stays_local(config: &Path, folders: [&Path; 2], nesting: usize) -> Option<()> {
     match config.metadata() {
         Ok(metadata) if metadata.is_file() => {}
         Err(error) if is_missing(&error) => return Some(()),
@@ -116,19 +132,23 @@ fn config_stays_local(config: &Path, nesting: usize) -> Option<()> {
         if matches!(name, "url" | "pushurl" | "insteadof" | "pushinsteadof") {
             continue;
         }
-        let folder = config.parent()?;
-        local_target(folder, value)?;
+        for folder in folders {
+            local_target(folder, value)?;
+        }
         if name == "path" && (key.starts_with("include.") || key.starts_with("includeif.")) {
-            let included = local_target(folder, &expanded(value)?)?;
-            config_stays_local(&included, nesting.checked_sub(1)?)?;
+            let included = local_target(config.parent()?, &expanded(value)?)?;
+            config_stays_local(&included, folders, nesting.checked_sub(1)?)?;
         }
     }
     Some(())
 }
 
-/// Git puts HOME in place of a leading `~`. `~user`, `%(prefix)` and `:(optional)` are its own to
-/// resolve.
+/// Git puts HOME in place of a leading `~`. `~user`, `%(prefix)`, `:(optional)` and a name that isn't
+/// UTF-8 are its own to resolve.
 fn expanded(value: &str) -> Option<String> {
+    if value.contains(char::REPLACEMENT_CHARACTER) {
+        return None;
+    }
     if value.starts_with("~/") {
         return Some(std::env::var("HOME").ok()? + &value[1..]);
     }
@@ -142,7 +162,11 @@ fn objects_stay_local(objects: &Path, nesting: usize) -> Option<()> {
             return None;
         }
         if !line.is_empty() {
-            objects_stay_local(&local_target(objects, line)?, nesting.checked_sub(1)?)?;
+            let shared = local_target(objects, line)?;
+            if links_lead_away() && holds_link(&shared) {
+                return None;
+            }
+            objects_stay_local(&shared, nesting.checked_sub(1)?)?;
         }
     }
     Some(())
@@ -151,7 +175,7 @@ fn objects_stay_local(objects: &Path, nesting: usize) -> Option<()> {
 /// The path that a value names, seen from the folder. `None` when it leads to a server.
 fn local_target(folder: &Path, value: &str) -> Option<PathBuf> {
     let target = folder.join(value);
-    let away = is_network_path(value) || (cfg!(windows) && crosses_link(folder, &target));
+    let away = is_network_path(value) || (links_lead_away() && crosses_link(folder, &target));
     (!away).then_some(target)
 }
 
@@ -180,7 +204,12 @@ fn is_network_path(value: &str) -> bool {
         })
 }
 
-/// A missing file has no settings. `None` when the file can't be read whole.
+/// Git drops only the line breaks at the end. A space can start or end a folder's name.
+fn one_line(text: &str) -> &str {
+    text.trim_end_matches(['\n', '\r'])
+}
+
+/// A missing file has no settings. `None` when the file can't be read whole or isn't UTF-8.
 fn settings(path: &Path) -> Option<String> {
     if path
         .symlink_metadata()
@@ -188,8 +217,7 @@ fn settings(path: &Path) -> Option<String> {
     {
         return Some(String::new());
     }
-    let bytes = read_bounded_file(path, MAX_SETTINGS_BYTES)?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    String::from_utf8(read_bounded_file(path, MAX_SETTINGS_BYTES)?).ok()
 }
 
 fn is_missing(error: &std::io::Error) -> bool {

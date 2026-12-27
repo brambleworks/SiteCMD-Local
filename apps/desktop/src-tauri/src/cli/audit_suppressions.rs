@@ -587,6 +587,21 @@ mod tests {
             ),
             (vec![(FILE, "app/.sitecmd/CONFIG.json")], false),
             (vec![(SUBMODULE, "app/.sitecmd")], false),
+            // Bug: Windows opens these names as the reviewed file too.
+            (vec![(FILE, "app/SITECM~1/config.json")], false),
+            (vec![(FILE, "app/.sitecmd/CONFIG~1.JSO")], false),
+            (vec![(FILE, "app/.sitecmd./config.json")], false),
+            (vec![(FILE, "app/.sitecmd/config.json ")], false),
+            (vec![(FILE, "app./.sitecmd/config.json")], false),
+            (vec![(SUBMODULE, "app/SI1A2B~1")], false),
+            (
+                vec![
+                    (FILE, "app/notes~1/config.json"),
+                    (FILE, "app/~2"),
+                    (FILE, "app/.sitecmd/config.json~"),
+                ],
+                true,
+            ),
         ];
         let mut wrong = Vec::new();
         for (entries, trusted) in cases {

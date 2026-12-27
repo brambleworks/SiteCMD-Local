@@ -33,7 +33,9 @@ access, and the Web Scan vocabulary.
   top folders that `check --install` uses.
 - `git_reach.rs`: whether a checkout's own Git files would send Git to a network path. Git doesn't run in
   such a checkout, or in one whose Git files can't be read. Git's own parser reads each config file, with
-  includes off, so this can't read a file differently than Git does.
+  includes off, so this can't read a file differently than Git does. A relative path in a setting counts
+  from the Git folder and from the checkout's top folder, because Git uses both. On Windows, a link counts
+  as a network path.
 - `code_provenance.rs`: checkout identity at the audit boundary.
 - `scan_types.rs`: Web Scan results; it re-exports the protocol vocabulary.
 - `normalized_scan/code.rs`: builds the Code Scan coverage manifest from the rule inventory and the audit's coverage gaps.

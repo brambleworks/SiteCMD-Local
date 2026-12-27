@@ -127,16 +127,18 @@ pub(crate) fn has_other_spelling(dir: &Path, path: &str) -> Option<bool> {
     let depth = file.components().count() - Path::new(path).components().count();
     let wanted = folded_path(&index_path(&file));
     let folder = &wanted[..wanted.len() - folded_path(path.as_bytes()).len()];
+    let wanted: Vec<_> = wanted.split('/').collect();
     let mut git = index_command(dir)?;
     git.args(["--full-name", ":/"]);
     let index = bounded_git_stdout(git, MAX_GIT_INDEX_BYTES)?;
     let (mut held, mut misplaced, mut folders) = (false, false, HashSet::<Vec<&[u8]>>::new());
     for indexed in index.split(|byte| *byte == 0).filter(|p| !p.is_empty()) {
         let folded = folded_path(indexed);
-        let rest = wanted.strip_prefix(&folded);
-        if rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) {
+        let names: Vec<_> = folded.split('/').collect();
+        let above = wanted.iter().take(names.len());
+        if names.len() <= wanted.len() && names.iter().zip(above).all(|(a, b)| opens(a, b)) {
             held = true;
-            misplaced |= !indexed.ends_with(path.as_bytes());
+            misplaced |= !indexed.ends_with(path.as_bytes()) || !wanted.starts_with(&names);
         }
         if folded.starts_with(folder) {
             let parts = indexed.splitn(depth + 1, |byte| *byte == b'/');
@@ -144,6 +146,22 @@ pub(crate) fn has_other_spelling(dir: &Path, path: &str) -> Option<bool> {
         }
     }
     Some(misplaced || (held && folders.len() > 1))
+}
+
+/// Whether a folded name can open the wanted one. Windows ignores dots and spaces at the end of a
+/// name, and also opens `.sitecmd` as `SITECM~1`, which keeps the first two letters.
+fn opens(name: &str, wanted: &str) -> bool {
+    if name == wanted || name.trim_end_matches(['.', ' ']) == wanted {
+        return true;
+    }
+    let Some((start, end)) = name.rsplit_once('~') else {
+        return false;
+    };
+    let letters = wanted.chars().filter(|letter| !matches!(letter, '.' | ' '));
+    let mut pairs = start.chars().zip(letters).take(2);
+    !start.is_empty()
+        && end.starts_with(|first: char| first.is_ascii_digit())
+        && pairs.all(|(a, b)| a == b || !b.is_ascii_alphanumeric())
 }
 
 /// Every indexed path below the folder, folded and sorted.
