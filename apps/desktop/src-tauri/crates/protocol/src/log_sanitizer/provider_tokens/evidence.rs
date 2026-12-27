@@ -24,8 +24,8 @@ pub(super) static PATTERNS: [SecretPattern; 9] = [
         "${prefix}***"
     ),
     secret_pattern!(
-        &["xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-"],
-        r"(?-u:\b)(?P<prefix>xox[baprs]-)[A-Za-z0-9-]{10,}",
+        &["xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-", "xoxe", "xapp-"],
+        r"(?-u:\b)(?P<prefix>xox[baprs]-|xoxe[.-]|xapp-)[A-Za-z0-9.-]{10,}",
         "${prefix}***"
     ),
     secret_pattern!(

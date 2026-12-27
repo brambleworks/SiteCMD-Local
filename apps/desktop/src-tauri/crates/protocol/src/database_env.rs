@@ -89,7 +89,7 @@ pub fn is_local_dev_env_file(relative_path: &str) -> bool {
 pub fn is_private_dotenv(name: &str) -> bool {
     name.get(..4)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(".env"))
-        && is_local_dev_env_file(name)
+        && (is_local_dev_env_file(name) || name.to_ascii_lowercase().ends_with(".local"))
 }
 
 pub fn looks_like_database_url_key(key: &str) -> bool {
@@ -121,4 +121,27 @@ pub fn looks_like_literal_database_url(value: &str) -> bool {
                 .get(..prefix.len())
                 .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_local_dotenv_is_private() {
+        // Bug: An audit handed .env.production.local to the engine module, though SiteCMD says that
+        // it doesn't read local dotenv values.
+        for name in [
+            ".env",
+            ".env.local",
+            ".env.test",
+            ".env.production.local",
+            ".ENV.Staging.Local",
+        ] {
+            assert!(is_private_dotenv(name), "{name}");
+        }
+        for name in [".env.example", ".env.production", "settings.local"] {
+            assert!(!is_private_dotenv(name), "{name}");
+        }
+    }
 }
