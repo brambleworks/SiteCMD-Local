@@ -2,6 +2,7 @@
 use crate::core::git_reach::{leads_to_network, nested_repository_leads_to_network};
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -30,6 +31,11 @@ const GIT_HARDENING_ARGS: &[&str] = &[
     "diff.external=",
     "-c",
     "protocol.allow=never",
+    // A fetch that Git starts on its own reads this address before it opens a transport.
+    "-c",
+    "fetch.bundleURI=",
+    "-c",
+    "credential.helper=",
     // A folder that holds the files of a bare repository isn't a repository. Git 2.38 and later.
     "-c",
     "safe.bareRepository=explicit",
@@ -48,9 +54,8 @@ const GIT_NULL_CONFIG_FILE: &str = "/dev/null";
 
 /// The only variables a git child may inherit. Everything else, including
 /// every `GIT_*`, `SSH_*`, `LD_PRELOAD`, and shell hook variable, is dropped.
-/// PATH is required to locate git; the rest keep git's own startup working.
+/// These keep git's own startup working. PATH is set apart, by `program_path`.
 const GIT_INHERITED_ENV: &[&str] = &[
-    "PATH",
     "HOME",
     "USERPROFILE",
     "HOMEDRIVE",
@@ -76,17 +81,33 @@ const GIT_FIXED_ENV: &[(&str, &str)] = &[
     ("LC_ALL", "C"),
 ];
 
+/// PATH for a program that starts in a checkout.
+pub(crate) fn program_path() -> OsString {
+    absolute_folders(&std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// An empty or relative folder in PATH would find the checkout's own program. PATH can't end up
+/// empty either, because that means the working directory.
+fn absolute_folders(path: &OsStr) -> OsString {
+    let folders = std::env::split_paths(path).filter(|folder| folder.is_absolute());
+    let path = std::env::join_paths(folders).unwrap_or_default();
+    if path.is_empty() {
+        return "/usr/bin:/bin".into();
+    }
+    path
+}
+
 /// Every Git command starts here. `None` when the checkout would send Git to a network path.
 fn git_command(dir: &Path) -> Option<Command> {
     if leads_to_network(dir) {
         return None;
     }
     let mut command = Command::new("git");
-    command.current_dir(dir);
+    command.current_dir(dir).env("PATH", program_path());
     Some(command)
 }
 
-fn hardened_git_command(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Option<Command> {
+fn hardened_git_command(dir: &Path, args: &[impl AsRef<OsStr>]) -> Option<Command> {
     Some(harden(git_command(dir)?, args))
 }
 
@@ -101,8 +122,8 @@ pub(super) fn config_entries(file: &Path) -> Option<Vec<u8>> {
     bounded_git_stdout(command, MAX_GIT_OUTPUT_BYTES)
 }
 
-fn harden(mut command: Command, args: &[impl AsRef<std::ffi::OsStr>]) -> Command {
-    command.env_clear();
+fn harden(mut command: Command, args: &[impl AsRef<OsStr>]) -> Command {
+    command.env_clear().env("PATH", program_path());
     for key in GIT_INHERITED_ENV {
         if let Some(value) = std::env::var_os(key) {
             command.env(key, value);
@@ -204,7 +225,7 @@ fn run_git(dir: &Path, args: &[&str]) -> Option<String> {
     String::from_utf8(run_git_bytes(dir, args)?).ok()
 }
 
-fn run_git_bytes(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Option<Vec<u8>> {
+fn run_git_bytes(dir: &Path, args: &[impl AsRef<OsStr>]) -> Option<Vec<u8>> {
     bounded_git_stdout(hardened_git_command(dir, args)?, MAX_GIT_OUTPUT_BYTES)
 }
 
@@ -251,7 +272,7 @@ fn rev_parse_path(dir: &Path, args: &[&str]) -> Result<Option<std::path::PathBuf
     #[cfg(unix)]
     let path = {
         use std::os::unix::ffi::OsStrExt;
-        Path::new(std::ffi::OsStr::from_bytes(path))
+        Path::new(OsStr::from_bytes(path))
     };
     #[cfg(not(unix))]
     let path = Path::new(

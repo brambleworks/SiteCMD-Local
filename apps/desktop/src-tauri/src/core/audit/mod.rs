@@ -17,6 +17,7 @@ pub(crate) mod fingerprints;
 mod publication;
 mod report_format;
 mod report_views;
+mod unread_sources;
 
 pub(crate) use publication::{published_issue, published_report};
 pub use report_format::format_report;

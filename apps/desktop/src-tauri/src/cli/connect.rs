@@ -118,7 +118,7 @@ async fn connect_with(
     notice(
         stderr,
         &format!(
-            "Using workflow {} on default branch {}.",
+            "Using workflow {} on default branch {}. SiteCMD receives both, and the repository's name.",
             pins.workflow,
             escape_terminal_text(pins.default_branch.as_str()),
         ),

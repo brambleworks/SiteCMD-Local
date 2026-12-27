@@ -71,7 +71,8 @@ pub(in crate::cli) fn write_report_file(
     replace_file(&dir, name, contents, options, permissions, |_| Ok(()))
 }
 
-/// Split an absolute path at the checkout's top folder, however the path spells it.
+/// Split an absolute path where it enters the checkout, however the path spells it. A link from
+/// outside can lead to the top folder or to any folder below it.
 fn below_checkout<'a>(parent: &'a Path, project: Option<&Path>) -> Option<(&'a Path, &'a Path)> {
     let mut bases = Vec::new();
     for base in [Some(Path::new(".")), project].into_iter().flatten() {
@@ -82,11 +83,11 @@ fn below_checkout<'a>(parent: &'a Path, project: Option<&Path>) -> Option<(&'a P
         bases.push(base);
     }
     let ancestors: Vec<_> = parent.ancestors().collect();
-    // Outermost first, because a link inside the checkout can point back to its top folder.
+    // Outermost first, because a link inside the checkout can point back into it.
     let base = ancestors.into_iter().rev().find(|ancestor| {
         ancestor
             .canonicalize()
-            .is_ok_and(|path| bases.contains(&path))
+            .is_ok_and(|path| bases.iter().any(|base| path.starts_with(base)))
     })?;
     Some((base, parent.strip_prefix(base).ok()?))
 }

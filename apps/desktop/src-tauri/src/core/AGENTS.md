@@ -102,7 +102,12 @@ access, and the Web Scan vocabulary.
   refused: the tests in `database_targets.rs` and `engine_io_tests.rs`. A host is compared exactly as
   the driver gets it, `localhost` never reaches the resolver, and a socket can't be a link. Only the
   host, port, user, password, database and TLS mode of a project's URL reach the server, without
-  control characters. See `a_connection_keeps_only_the_settings_it_needs`.
+  control characters. See `a_connection_keeps_only_the_settings_it_needs`. The password goes only to
+  the first address that answers: `a_password_goes_only_to_the_first_server_that_answers` in
+  `database_snapshot/postgres.rs`.
+- Migration tables are read through `TABLESAMPLE`, which PostgreSQL refuses for a view, so no function
+  of another role runs: `postgres_live_runs_no_view_named_like_the_migration_table` in
+  `engine_io_tests.rs`.
 - Row security is off for PostgreSQL inspection, so a table with another role's policy ends the
   inspection instead of running it: `postgres_live_runs_no_policy_of_another_role` in
   `engine_io_tests.rs`.
@@ -145,7 +150,13 @@ access, and the Web Scan vocabulary.
   See `committed_paths_that_the_walk_skips_are_named` in `project_listing_tests.rs` and
   `each_report_format_names_the_committed_paths_it_skipped` in `audit/report_format.rs`.
 - Once the module has asked for as many files as its limit allows, every other file but media is a
-  coverage gap. See `files_past_the_source_limit_are_named` in `audit/audit_session.rs`.
+  coverage gap. So is a source file that the module left out for its size. See
+  `files_past_the_source_limit_are_named` in `audit/unread_sources.rs`.
+- A source file that no rule analyzed, because it looks like a library or because of its name, is listed
+  in `skippedScopes` and leaves coverage complete. `audit/unread_sources.rs` repeats the module's lists
+  of source types and skipped names, so change both together. See
+  `every_source_file_that_the_module_leaves_out_is_in_the_report` in `audit/report_tests.rs`, which runs
+  with the stand-in and the pinned module.
 - A Git LFS pointer and a dotenv file that can't be read as text are coverage gaps. See
   `a_git_lfs_pointer_is_not_the_file` and `a_dotenv_file_that_no_check_reads_is_a_coverage_gap` in
   `engine_io_tests.rs`.
@@ -168,9 +179,12 @@ access, and the Web Scan vocabulary.
   reads a moved submodule commit as dirty. See `checkout_with_a_configured_filter_never_requests_status`,
   `untracked_source_is_dirty_when_status_hides_untracked`, and
   `a_clean_checkout_with_a_submodule_stays_clean` in `git_tests.rs`.
-- Hardened Git commands permit no transport, whatever the repository's own config allows. A partial
+- Hardened Git commands permit no transport, bundle address or credential helper, whatever the
+  repository's own config allows. A partial
   clone with a missing object reads as not clean, and its tracked files can read as unavailable.
   See `a_repository_cannot_allow_a_transport` in `git_tests.rs`.
+- `git` and `gh` are looked up only in the absolute folders of PATH, because they start in the checkout.
+  See `a_program_is_never_looked_up_in_the_checkout` in `git_tests.rs`.
 - Git uses a bare repository only where a command names it, so files planted in an ordinary folder
   can't stand in for a repository. See `a_planted_bare_repository_is_not_used` in `git_tests.rs`.
   Git before 2.38 doesn't have this setting.

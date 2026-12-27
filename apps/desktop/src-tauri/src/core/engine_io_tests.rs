@@ -715,6 +715,27 @@ fn postgres_live_runs_no_policy_of_another_role() {
     .unwrap();
 }
 
+#[test]
+#[ignore = "requires SITECMD_POSTGRES_TEST_URL pointing at a localhost Postgres maintenance database"]
+fn postgres_live_runs_no_view_named_like_the_migration_table() {
+    // Bug: A table in capitals counted as Prisma's, but the query read the lower-case name, so it
+    // ran the functions of another role's view.
+    crate::core::postgres_test_support::with_live_postgres_test_db(
+        "migration_view",
+        |temp, _, client| {
+            client
+                .batch_execute(
+                    r#"CREATE TABLE "_PRISMA_MIGRATIONS" (migration_name TEXT);
+             CREATE VIEW _prisma_migrations AS SELECT 'from a view'::text AS migration_name;"#,
+                )
+                .unwrap();
+            let names = requested_database_snapshot(temp.path(), false).migration_names;
+            assert_eq!(names.prisma, None);
+        },
+    )
+    .unwrap();
+}
+
 fn requested_database_snapshot(
     root: &std::path::Path,
     index_facts: bool,

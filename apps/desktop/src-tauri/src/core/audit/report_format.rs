@@ -39,7 +39,7 @@ pub fn format_report(
         CodeScanReportFormat::Markdown | CodeScanReportFormat::Review
     ) {
         notes.rule_note = rule_note(report, |sample| format!("- {}", code_span(sample)));
-        notes.committed_note = committed_note(report, code_span);
+        notes.skipped_note = skipped_note(report, code_span);
     }
     let gaps = notes
         .file_note()
@@ -49,7 +49,7 @@ pub fn format_report(
         .join("\n");
     let notes: Vec<_> = [
         ("warning", Some(gaps).filter(|note| !note.is_empty())),
-        ("note", notes.committed_note),
+        ("note", notes.skipped_note),
     ]
     .into_iter()
     .filter_map(|(level, note)| Some((level, note?)))
@@ -93,7 +93,7 @@ pub(crate) struct CoverageNotes {
     pub(crate) file_count: usize,
     pub(crate) file_reasons: String,
     pub(crate) rule_note: Option<String>,
-    pub(crate) committed_note: Option<String>,
+    pub(crate) skipped_note: Option<String>,
 }
 
 impl CoverageNotes {
@@ -133,13 +133,24 @@ pub(crate) fn coverage_notes(report: &CodeScanReport) -> CoverageNotes {
             .collect::<Vec<_>>()
             .join(", "),
         rule_note: rule_note(report, escape_terminal_text),
-        committed_note: committed_note(report, escape_terminal_text),
+        skipped_note: skipped_note(report, escape_terminal_text),
     }
 }
 
-/// Name the committed paths that no rule saw, which leaves the scan complete but smaller.
-fn committed_note(report: &CodeScanReport, show: fn(&str) -> String) -> Option<String> {
-    let paths = &report.skipped_scopes.committed_paths;
+/// Name the paths that no rule saw, which leaves the scan complete but smaller.
+fn skipped_note(report: &CodeScanReport, show: fn(&str) -> String) -> Option<String> {
+    let scopes = &report.skipped_scopes;
+    let committed = named_paths(&scopes.committed_paths, show).map(|paths| {
+        format!("Code Scan doesn't read dependency, build and editor folders, nested repositories or links. Committed paths it skipped {paths}.")
+    });
+    let libraries = named_paths(&scopes.library_files, show).map(|paths| {
+        format!("Code Scan doesn't analyze a file that looks like a bundled library or minified code. Files it skipped {paths}.")
+    });
+    let notes: Vec<_> = committed.into_iter().chain(libraries).collect();
+    (!notes.is_empty()).then(|| notes.join("\n"))
+}
+
+fn named_paths(paths: &[String], show: fn(&str) -> String) -> Option<String> {
     let count = paths.len();
     if count == 0 {
         return None;
@@ -153,10 +164,7 @@ fn committed_note(report: &CodeScanReport, show: fn(&str) -> String) -> Option<S
         0 => String::new(),
         more => format!(", and {more} more that the JSON report lists"),
     };
-    Some(format!(
-        "Code Scan doesn't read dependency, build and editor folders, nested repositories or links. Committed paths it skipped ({count}): {}{more}.",
-        names.join(", ")
-    ))
+    Some(format!("({count}): {}{more}", names.join(", ")))
 }
 
 fn rule_note(report: &CodeScanReport, sample_line: fn(&str) -> String) -> Option<String> {
@@ -733,6 +741,17 @@ mod tests {
             );
         }
         assert!(!render(Summary, None).contains("Code Scan doesn't read"));
+    }
+
+    #[test]
+    fn each_report_format_names_the_files_that_look_like_a_library() {
+        // Bug: One long line made the module drop a source file, and no report said so.
+        for &(format, name) in CodeScanReportFormat::ALL {
+            let mut report = report(None);
+            report.skipped_scopes.library_files = vec!["src/padded.ts".into()];
+            let text = format_report(&report, &rules(), Path::new("project"), format).unwrap();
+            assert!(text.contains("src/padded.ts"), "{name}: {text}");
+        }
     }
 
     #[test]

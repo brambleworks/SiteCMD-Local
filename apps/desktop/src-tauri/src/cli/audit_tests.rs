@@ -69,6 +69,15 @@ fn an_absolute_audit_output_inside_the_project_refuses_a_linked_parent() {
         write_report(&safe, "report", &checkout).unwrap();
         assert_eq!(std::fs::read_to_string(&safe).unwrap(), "report");
     }
+    // Bug: A link to a folder below the top one went unrecognized, so the next link was followed.
+    let alias = project.path().join("app-alias");
+    std::os::unix::fs::symlink(checkout.join("app"), &alias).unwrap();
+    std::os::unix::fs::symlink(outside.path(), checkout.join("app/reports")).unwrap();
+    let output = alias.join("reports/nested/results.json");
+    let error = write_report(&output, "report", &checkout).unwrap_err();
+    assert!(error.contains("symbolic link"), "{error}");
+    write_report(&alias.join("safe/results.json"), "report", &checkout).unwrap();
+    assert!(checkout.join("app/safe/results.json").exists());
     assert!(!outside.path().join("nested").exists());
 }
 
@@ -452,6 +461,37 @@ fn standin_baseline_from_a_previous_json_report_keeps_old_findings_from_failing(
     );
     assert_eq!(report["baselineCount"], 1);
     assert_eq!(report["issues"][0]["inBaseline"], true);
+}
+
+#[test]
+fn a_suppression_without_a_severity_is_pointed_out() {
+    // Bug: Nothing said that such an entry also accepts a worse finding later.
+    let project = TempDir::new().unwrap();
+    std::fs::write(project.path().join("package.json"), "{}").unwrap();
+    std::fs::create_dir(project.path().join(".sitecmd")).unwrap();
+    let summary = |matcher: &str| {
+        let config = format!(
+            r#"{{"version":1,"url":"https://example.com","name":"fixture","code_scan":{{"suppressions":[{{"match":{matcher},"reason":"Reviewed."}}]}}}}"#
+        );
+        std::fs::write(project.path().join(".sitecmd/config.json"), config).unwrap();
+        run_audit(&AuditArgs {
+            project_path: project.path().to_path_buf(),
+            format: CodeScanReportFormat::Summary,
+            fail_on: None,
+            output: None,
+            inspect_local_databases: false,
+            baseline: None,
+        })
+        .unwrap()
+        .rendered
+    };
+    let open = summary(r#"{"path":"old/**"}"#);
+    assert!(
+        open.contains("Suppressions without `severity`: 1."),
+        "{open}"
+    );
+    let bound = summary(r#"{"path":"old/**","severity":"low"}"#);
+    assert!(!bound.contains("without `severity`"), "{bound}");
 }
 
 #[test]

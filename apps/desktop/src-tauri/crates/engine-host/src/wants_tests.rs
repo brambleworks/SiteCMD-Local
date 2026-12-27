@@ -674,6 +674,17 @@ fn binary_bytes_answer_not_text() {
 }
 
 #[test]
+fn a_nul_byte_answers_not_text() {
+    // Bug: The module dropped a source file with one NUL byte, and nothing said so.
+    let io = RecordingIo {
+        bytes: Some(b"let a = 1;\0".to_vec()),
+        ..RecordingIo::default()
+    };
+    let mut budget = ReadBudget::new(50, 50);
+    refuse(read(&io, &mut budget, 11), Refusal::NotText);
+}
+
+#[test]
 fn a_file_deleted_after_listing_answers_unavailable() {
     // The module reading outside the project.
     let io = RecordingIo::default();

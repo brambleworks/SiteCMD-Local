@@ -131,6 +131,10 @@ fn hardened_command_neutralizes_config_and_rebuilds_the_environment() {
         "-c",
         "protocol.allow=never",
         "-c",
+        "fetch.bundleURI=",
+        "-c",
+        "credential.helper=",
+        "-c",
         "safe.bareRepository=explicit",
         "-c",
         "alias.remote-none=",
@@ -162,6 +166,7 @@ fn hardened_command_neutralizes_config_and_rebuilds_the_environment() {
         .iter()
         .copied()
         .chain(GIT_FIXED_ENV.iter().map(|(key, _)| *key))
+        .chain(["PATH"])
         .collect();
     for key in env.keys() {
         assert!(
@@ -169,6 +174,21 @@ fn hardened_command_neutralizes_config_and_rebuilds_the_environment() {
             "{key} leaked into the git environment"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_is_never_looked_up_in_the_checkout() {
+    // Bug: An empty or relative folder in PATH started the `git` that the checkout held.
+    for (path, expected) in [
+        (":.:bin:/opt/bin::/usr/bin:", "/opt/bin:/usr/bin"),
+        ("", "/usr/bin:/bin"),
+        (".:bin", "/usr/bin:/bin"),
+    ] {
+        assert_eq!(absolute_folders(path.as_ref()), expected, "{path}");
+    }
+    let git = git_command(&std::env::temp_dir()).unwrap();
+    assert!(git.get_envs().any(|(key, _)| key == "PATH"));
 }
 
 #[test]

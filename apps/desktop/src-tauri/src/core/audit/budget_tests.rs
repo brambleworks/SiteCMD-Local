@@ -14,10 +14,8 @@ fn standin_production_audit_refuses_a_file_beyond_the_configured_text_budget() {
     let mut remaining = CODE_SCAN_MAX_TEXT_BYTES;
     for index in 0..remaining.div_ceil(AUDIT_MAX_FILE_BYTES) {
         let length = remaining.min(AUDIT_MAX_FILE_BYTES);
-        fs::File::create(root.path().join(format!("input-{index:03}.rs")))
-            .unwrap()
-            .set_len(length)
-            .unwrap();
+        let file = root.path().join(format!("input-{index:03}.rs"));
+        fs::write(file, vec![b'\n'; length as usize]).unwrap();
         remaining -= length;
     }
     fs::write(root.path().join("z-over-budget.rs"), "x").unwrap();
@@ -42,6 +40,7 @@ fn standin_production_audit_refuses_a_file_beyond_the_configured_text_budget() {
 #[test]
 fn an_unreadable_index_makes_the_audit_incomplete() {
     let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("package.json"), "{}").unwrap();
     fs::write(root.path().join(".git"), "gitdir: missing\n").unwrap();
     fs::write(root.path().join(".gitignore"), "ignored.rs\n").unwrap();
     fs::write(root.path().join("ignored.rs"), "x").unwrap();

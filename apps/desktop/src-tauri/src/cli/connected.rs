@@ -53,12 +53,12 @@ impl CheckoutSuppressions {
 
 impl CheckoutAudit {
     pub(super) fn notice(&self) -> Option<String> {
-        let committed = self.coverage_notes.committed_note.as_deref();
+        let skipped = self.coverage_notes.skipped_note.as_deref();
         let notes: Vec<_> = self
             .suppressions
             .notice()
             .into_iter()
-            .chain(committed.map(clean_gate_text))
+            .chain(skipped.map(clean_gate_text))
             .collect();
         (!notes.is_empty()).then(|| notes.join("\n"))
     }
@@ -536,7 +536,7 @@ mod tests {
         let (_repo, root, _head) = clean_checkout();
         let mut audit = audit_checkout(&root).unwrap();
         assert_eq!(audit.notice(), None);
-        audit.coverage_notes.committed_note = Some("skipped: app/```build".into());
+        audit.coverage_notes.skipped_note = Some("skipped: app/```build".into());
         assert_eq!(audit.notice().as_deref(), Some("skipped: app/`build"));
     }
 

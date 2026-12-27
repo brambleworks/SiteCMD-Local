@@ -45,7 +45,7 @@ fn report_with_issue() -> (tempfile::TempDir, ProjectListing, SessionReport) {
             skipped_scopes: Default::default(),
             coverage: vec![],
         },
-        unread: Vec::new(),
+        left_out: Default::default(),
         files: vec![],
     };
     (root, listing, report)
@@ -147,4 +147,39 @@ fn standin_a_project_past_the_source_limit_has_a_coverage_gap() {
     };
     assert_eq!(gap.relative_path, ".sitecmd/config.json");
     assert_eq!(gap.reason, Refusal::BudgetSpent);
+}
+
+#[test]
+fn every_source_file_that_the_module_leaves_out_is_in_the_report() {
+    // Bug: One NUL byte, one long line, some padding or the word `min` in its name kept a source
+    // file from every rule, and the report called the scan complete. Runs with the pinned module.
+    use sitecmd_protocol::engine_abi::{Refusal, AUDIT_MAX_FILE_BYTES};
+    const CODE: &str = "export const answer = 42;\n";
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: String| std::fs::write(root.path().join(name), text).unwrap();
+    write("package.json", "{\"name\":\"fixture\"}".into());
+    write(
+        "big.js",
+        CODE.repeat(AUDIT_MAX_FILE_BYTES as usize / CODE.len() + 1),
+    );
+    write("lib.min.js", CODE.into());
+    write("nul.js", format!("{CODE}//\0\n"));
+    write("padded.js", format!("{CODE}// {}\n", "x".repeat(2_000)));
+    write("read.js", CODE.into());
+    let report = super::audit_project(root.path(), Default::default()).unwrap();
+    let mut gaps: Vec<_> = report
+        .coverage
+        .iter()
+        .map(|entry| (entry.relative_path.as_str(), entry.reason))
+        .collect();
+    gaps.sort_unstable_by_key(|gap| gap.0);
+    assert_eq!(
+        gaps,
+        [("big.js", Refusal::TooLarge), ("nul.js", Refusal::NotText)]
+    );
+    assert_eq!(report.skipped_scopes.library_files, ["padded.js"]);
+    assert_eq!(
+        report.skipped_scopes.sources_skipped_by_name,
+        ["lib.min.js"]
+    );
 }

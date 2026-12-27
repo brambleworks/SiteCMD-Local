@@ -79,13 +79,14 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   requesting a GitHub Actions witness. An authority mismatch points to the chosen workflow.
   The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot. Both name the
-  committed paths that Code Scan skipped, the gate in its summary.
+  committed paths and the library-like files that Code Scan skipped, the gate in its summary.
 - **Login.** A device code is approved in the dashboard and the token is stored for that origin.
   Interrupted saves remove only the bearer that the interrupted login revoked.
 - **Logout.** Revoke the tokens from every readable store and remove each matching local copy
   under the credential lock when a storage directory is configured. Report signed-out copies,
   concurrent replacements, and stores that still need attention.
-- **Connection setup.** `connect` confirms the workflow and shows it with the default branch before
+- **Connection setup.** `connect` confirms the workflow, shows it with the default branch, and says that
+  SiteCMD receives both and the repository's name before
   requesting a code. On incomplete coverage, it warns with reasons and up to 20 skipped file paths. The approved
   `rotation` decision sets the coverage outcome and the success message. It reports withheld routes
   from the baseline receipt. Both secret values go through the person's GitHub CLI on stdin after
@@ -149,6 +150,10 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - The repository root that `connect`, `gate`, and `connected --submit` use must contain the folder
   they started from and be its nearest folder with a `.git` entry. `check --install` applies the same
   rule. See `a_repository_cannot_name_another_folder_as_its_root` in `connect_repo.rs`.
+- The text report counts the suppressions without `match.severity`. See
+  `a_suppression_without_a_severity_is_pointed_out` in `audit_tests.rs`.
+- A report path that enters the checkout through a link from outside gets the same checks as any other.
+  See `an_absolute_audit_output_inside_the_project_refuses_a_linked_parent` in `audit_tests.rs`.
 - An expired suppression outranks the audit baseline, so `--fail-on` counts its findings again. See
   `standin_an_expired_suppression_fails_the_threshold_despite_the_baseline` in `audit_tests.rs`.
 - Local scans cap HTTP response bodies with and without a declared length. See

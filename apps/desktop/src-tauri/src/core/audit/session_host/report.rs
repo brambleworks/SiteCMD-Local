@@ -22,13 +22,13 @@ pub(in crate::core) fn native_report(
     let SessionReport {
         report,
         files,
-        unread,
+        left_out,
     } = result;
     let index = listing.index_unavailable().then(|| CodeScanCoverageEntry {
         relative_path: ".git/index".into(),
         reason: Refusal::Unavailable,
     });
-    let host_refusals = unread.into_iter().chain(index).map(Ok);
+    let host_refusals = left_out.gaps.into_iter().chain(index).map(Ok);
     let root = listing.root();
     let relative_path = |location: &FileLocation| {
         Ok(match location {
@@ -46,6 +46,8 @@ pub(in crate::core) fn native_report(
     let mut skipped_scopes =
         CodeScanSkippedScopes::from_module(report.skipped_scopes, relative_path)?;
     skipped_scopes.committed_paths = listing.unread_committed().to_vec();
+    skipped_scopes.library_files = left_out.libraries;
+    skipped_scopes.sources_skipped_by_name = left_out.by_name;
     Ok(CodeScanReport {
         checked_at: UtcTimestamp::from_timestamp_millis(now_ms)
             .ok_or(AuditFailure::InvalidInput)?

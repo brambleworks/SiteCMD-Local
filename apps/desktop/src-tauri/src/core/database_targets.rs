@@ -153,9 +153,9 @@ pub fn validated_local_postgres_config(raw: &str) -> Result<PostgresConfig, Stri
     Ok(config)
 }
 
-/// The connection that a project's URL may ask for. Its other settings stay out, because server
-/// options can load a library into the server.
-pub(super) fn local_postgres_connection(raw: &str) -> Result<PostgresConfig, String> {
+/// The connections that a project's URL may ask for, one for each address. Its other settings stay
+/// out, because server options can load a library into the server.
+pub(super) fn local_postgres_connections(raw: &str) -> Result<Vec<PostgresConfig>, String> {
     let url = validated_local_postgres_config(raw)?;
     let mut config = PostgresConfig::new();
     config.ssl_mode(url.get_ssl_mode());
@@ -176,21 +176,24 @@ pub(super) fn local_postgres_connection(raw: &str) -> Result<PostgresConfig, Str
             .copied()
             .ok_or("The PostgreSQL URL names a host without a port."),
     };
+    let at = |address: &str, port| config.clone().host(address).port(port).clone();
+    let mut connections = Vec::new();
     for (index, address) in url.get_hostaddrs().iter().enumerate() {
-        config.host(address.to_string()).port(port(index)?);
+        connections.push(at(&address.to_string(), port(index)?));
     }
-    if !url.get_hostaddrs().is_empty() {
-        return Ok(config);
+    if !connections.is_empty() {
+        return Ok(connections);
     }
     for (index, host) in url.get_hosts().iter().enumerate() {
         let port = port(index)?;
         match host {
-            // No name reaches the resolver, which could answer with another machine.
+            // No name reaches the resolver, which could answer with another machine. A server
+            // often listens on the IPv4 address alone, and any program can take the other.
             PostgresHost::Tcp(name) if name.eq_ignore_ascii_case("localhost") => {
-                config.host("::1").port(port).host("127.0.0.1").port(port);
+                connections.extend([at("127.0.0.1", port), at("::1", port)]);
             }
             PostgresHost::Tcp(address) => {
-                config.host(address).port(port);
+                connections.push(at(address, port));
             }
             #[cfg(unix)]
             PostgresHost::Unix(directory) => {
@@ -203,11 +206,11 @@ pub(super) fn local_postgres_connection(raw: &str) -> Result<PostgresConfig, Str
                 {
                     return Err("The PostgreSQL URL names a folder without a socket.".into());
                 }
-                config.host_path(directory).port(port);
+                connections.push(config.clone().host_path(directory).port(port).clone());
             }
         }
     }
-    Ok(config)
+    Ok(connections)
 }
 
 fn postgres_host_display(host: &PostgresHost) -> String {
@@ -353,7 +356,7 @@ mod tests {
     use std::path::Path;
 
     use crate::core::database_targets::{
-        bound_local_sqlite_path, local_postgres_connection, resolve_local_sqlite_path,
+        bound_local_sqlite_path, local_postgres_connections, resolve_local_sqlite_path,
         validate_local_database_target, validated_local_postgres_config, LocalDatabaseKind,
     };
     use tempfile::tempdir;
@@ -472,7 +475,7 @@ mod tests {
     #[test]
     fn a_connection_keeps_only_the_settings_it_needs() {
         // Bug: `options` in a checkout's URL told a local server which library to load.
-        let config = local_postgres_connection(
+        let connections = local_postgres_connections(
             "postgres://user:pw@localhost:5433,127.0.0.1:5434/app?options=-c%20a%3Db&application_name=x&sslmode=disable&load_balance_hosts=random",
         )
         .unwrap();
@@ -481,18 +484,20 @@ mod tests {
             .user("user")
             .password("pw")
             .dbname("app")
-            .ssl_mode(SslMode::Disable)
-            .host("::1")
-            .port(5433)
-            .host("127.0.0.1")
-            .port(5433)
-            .host("127.0.0.1")
-            .port(5434);
-        assert_eq!(config, expected);
-
-        let address = local_postgres_connection("postgres://localhost/app?hostaddr=127.0.0.2");
+            .ssl_mode(SslMode::Disable);
+        let at = |address: &str, port| expected.clone().host(address).port(port).clone();
         assert_eq!(
-            address.unwrap().get_hosts(),
+            connections,
+            [
+                at("127.0.0.1", 5433),
+                at("::1", 5433),
+                at("127.0.0.1", 5434)
+            ]
+        );
+
+        let address = local_postgres_connections("postgres://localhost/app?hostaddr=127.0.0.2");
+        assert_eq!(
+            address.unwrap()[0].get_hosts(),
             [PostgresHost::Tcp("127.0.0.2".into())]
         );
     }
@@ -522,11 +527,11 @@ mod tests {
         let other = directory.path().join("other");
         let _other = UnixListener::bind(&other).unwrap();
         std::os::unix::fs::symlink(&other, &socket).unwrap();
-        assert!(local_postgres_connection(&url).is_err());
+        assert!(local_postgres_connections(&url).is_err());
 
         std::fs::remove_file(&socket).unwrap();
         let _socket = UnixListener::bind(&socket).unwrap();
-        assert!(local_postgres_connection(&url).is_ok());
+        assert!(local_postgres_connections(&url).is_ok());
     }
 
     #[test]

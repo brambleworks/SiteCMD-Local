@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use super::connect::{notice, read_answer};
 use crate::connected_export::CONNECTION_SECRET;
 use crate::constants::{GITHUB_CLI_POLL_INTERVAL, GITHUB_CLI_TIMEOUT};
+use crate::core::git::program_path;
 
 const CI_SECRET: &str = "SITECMD_CI_TOKEN";
 const GH_PROMPT: &str = "Add both secrets with the GitHub CLI? [y/N]";
@@ -120,9 +121,10 @@ impl GitHubCli<'_> {
 
     fn run(self, args: &[&str], input: Option<&[u8]>) -> Outcome {
         let mut command = Command::new("gh");
-        if let Some(path) = self.path {
-            command.env("PATH", path);
-        }
+        match self.path {
+            Some(path) => command.env("PATH", path),
+            None => command.env("PATH", program_path()),
+        };
         command
             .args(args)
             .env("GH_HOST", "github.com")

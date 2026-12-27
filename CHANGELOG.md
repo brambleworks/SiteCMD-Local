@@ -18,8 +18,11 @@ public repository history.
   module could crash its host or corrupt host memory.
 - Updated zbus, which reaches the Linux keyring, to 6.9.0. With earlier versions,
   another local program could cut the CLI off from the keyring.
-- Git commands that the CLI runs no longer use a transport that a repository's
-  own config allows.
+- Git commands that the CLI runs no longer use a transport, a bundle address or a
+  credential helper from a repository's own config. The CLI looks for `git` and `gh`
+  only in the absolute folders of `PATH`, never in the project.
+- The installer refuses an unpinned answer that names a release older than the
+  newest one it knows of, and doesn't print a malformed answer.
 - On macOS and Linux, the CLI ignores a `.sitecmd` folder that belongs to
   another user, and hosted scans don't save to it. On Windows, the CLI looks for
   `.sitecmd` no higher than the repository's top folder.
@@ -28,7 +31,8 @@ public repository history.
 - `sitecmd audit --inspect-local-databases` passes only the host, port, user,
   password, database and TLS mode of a project's PostgreSQL URL to the server, and
   accepts only `localhost`, `127.0.0.1`, `::1` or a real local socket. It runs no
-  row security policy.
+  row security policy and reads no view in place of a migration table. The password
+  goes only to the first server that answers.
 - Inspection of a local database stops after 30 seconds or at the audit's
   deadline. SQLite inspection has a memory limit and reads no view or virtual
   table.
@@ -47,6 +51,10 @@ public repository history.
 - Code Scan reports incomplete coverage when a project has more than 5,000 source
   files, when Git can't read its index, when the checkout has a Git LFS pointer in
   place of a file, or when it can't read a dotenv file as text.
+- Code Scan reports incomplete coverage for a source file with a NUL byte and for
+  one over 1,000,000 bytes. Every report and the gate summary name the files that
+  Code Scan skips because they look like a bundled library or minified code. Before,
+  one long line could hide a file without a word.
 - A Code Scan baseline no longer accepts a finding that is more severe than the
   one it lists.
 - A Code Scan suppression accepts the least severe findings that it matches, so a
@@ -61,7 +69,7 @@ public repository history.
   scan. Before, each of these could pass as a first run.
 - `sitecmd audit --output`, `sitecmd gate --outputs`, and
   `sitecmd engine info --save` don't write through a symbolic link in the
-  checkout.
+  checkout, even if the path reaches the checkout through a link from outside.
 - `sitecmd autofix` refuses a `--path` that goes through a symbolic link in a
   checkout, and `sitecmd init` and `sitecmd connect` follow no link in the project.
 - The CLI ignores an empty or relative `HOME`, `XDG_DATA_HOME`, `LOCALAPPDATA` or
@@ -91,9 +99,14 @@ public repository history.
 
 - A Code Scan suppression can set `match.severity`, so it doesn't accept a finding
   that is more severe than the one you reviewed.
+- JSON reports list the source files that no rule analyzed, in
+  `skippedScopes.libraryFiles` and `skippedScopes.sourcesSkippedByName`.
+- The text report counts the suppressions that don't set `match.severity`.
 
 ### Changed
 
+- `sitecmd connect` tells you that SiteCMD receives the workflow's path, the default
+  branch and the repository's name.
 - Code Scan fingerprints count a rule's findings in a file from the least severe
   to the worst. If a `--baseline` report has findings of different severities for
   one rule in one file, save that report again.

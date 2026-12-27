@@ -25,14 +25,33 @@ file, because the next run would then accept this run's new findings.
 ## Incomplete coverage
 
 When Code Scan can't read part of the project, for example a file over its
-size limit, files past the first 5,000 or a Git index lookup that failed, the
-report says so. A Git LFS pointer counts too, because the checkout doesn't have
+size limit, a source file with a NUL byte, files past the first 5,000 or a Git index
+lookup that failed, the report says so. A Git LFS pointer counts too, because the checkout doesn't have
 the real file. In GitHub Actions, set `lfs: true` on `actions/checkout`. JSON output
 includes a `coverage` array with each affected project-relative path and the
 reason. The other formats show a warning with counts by reason.
 
 Code Scan follows Git on ignore rules: a `.gitignore` rule never hides a file that
 is in git's index.
+
+## Files that no rule analyzes
+
+Code Scan analyzes `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.py`, `.php`, `.rb`,
+`.go` and `.rs` files up to 1,000,000 bytes, and reads project files such as
+`package.json`. It doesn't analyze other source types, such as `.vue`, `.svelte`,
+`.astro`, `.mts` or `.java`.
+
+It also leaves out two groups of source files, and still counts the scan as complete:
+
+- Files that look like a bundled library or minified code: lines over 2,000
+  characters make up at least half of the file, or it has 1,500 lines or more and
+  starts with a library's license comment. JSON output lists them in
+  `skippedScopes.libraryFiles`. The other formats and the gate summary name the
+  first 12. Review one that a pull request adds, because anyone can make a file look
+  like this.
+- Files whose names mark them as tests, examples, fixtures, type declarations or
+  minified code, such as `tests/`, `examples/`, `*.test.ts`, `*.d.ts` and `*.min.js`.
+  JSON output lists them in `skippedScopes.sourcesSkippedByName`.
 
 ## Folders Code Scan doesn't read
 
@@ -57,10 +76,10 @@ code that a pull request adds there yourself.
 
 Live provider-format secrets are graded Critical in code only when the file is
 in git's index. Untracked and ignored files retain their existing grade. When
-tracking cannot be established, including missing git, a timeout, or a
-foreign-owned checkout rejected by git, the audit keeps the existing grade
-without reporting a tracking error. The hardened runner ignores global and
-system git configuration, including their `safe.directory` entries.
+tracking can't be established, for example because Git is missing or takes too
+long, the audit keeps the existing grade without reporting a tracking error. The
+hardened runner ignores global and system Git configuration. It reads the index of
+a checkout that another user owns, as in a container, and runs nothing from it.
 
 ## Listing Code Scan rules
 
@@ -123,7 +142,9 @@ an exact canonical rule, a gitignore-style project-relative path, an occurrence
 fingerprint from JSON output, or a combination of those fields. Add `severity` to
 `match` to accept findings only up to that severity. An entry can't match on
 `severity` alone. Without `severity`, an entry accepts the least severe findings
-that it matches. Published
+that it matches. Set `severity` on every entry: no entry holds the finding itself,
+so if you fix the reviewed one and the same rule finds something else in that file,
+the entry accepts it. The text report counts the entries without `severity`. Published
 fingerprints use rule, normalized path, and the finding's ordinal within that
 rule and file, ordered from the least severe and then by line. They use the `sitecmd/v3:sha256:` prefix and the
 SARIF key `sitecmd/v3`; earlier baselines and suppressions must be regenerated.

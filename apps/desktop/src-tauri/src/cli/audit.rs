@@ -367,6 +367,16 @@ fn format_audit_report(
                     audit.ignored_findings.len(),
                     audit.stale_suppression_count()
                 );
+                let open = audit.suppressions.iter();
+                let open = open
+                    .filter(|entry| entry.matcher.severity.is_none())
+                    .count();
+                if open > 0 {
+                    let _ = writeln!(
+                        rendered,
+                        "Suppressions without `severity`: {open}. A worse finding can take the place of the one you reviewed."
+                    );
+                }
                 append_text_suppression_details(&mut rendered, audit);
             }
             if !baseline.is_empty() {
