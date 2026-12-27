@@ -231,6 +231,7 @@ describe("CLI installers", { timeout: 15_000 }, () => {
     ["9.2.1-rc.99999999999999999999", "9.2.1-rc.100000000000000000000", false],
     ["9.2.1-rc.1", "9.2.1-rc", true],
     ["9.2.1-rc.1", "9.2.1-rc.1", false],
+    ["9.3.0+unpinned", "9.2.1", true],
   ])(
     "prerelease_versions_compare_by_semver (%s installed, %s latest)",
     (installed, latest, older) => {

@@ -209,7 +209,7 @@ Options:\n  \
   --fail-on <LEVEL>       Fail on new findings at or above this severity:\n                          critical, high (default), medium, low\n  \
   --strict                Also fail on findings the service cannot rule out\n                          as a detector or corpus change\n  \
   --path <PATH>           Git repository root (default: current checkout's root)\n  \
-  --outputs <FILE>        Write verdict=pass, fail or inactive and new=<N>\n                          for a workflow to read\n  \
+  --outputs <FILE>        Write verdict=pass, fail or inactive, new=<N> and\n                          coverage=complete or incomplete for a workflow\n                          to read\n  \
   --help, -h              Show this help\n\n\
 Audits the checkout, then asks the service which findings are new against the\n\
 baseline. Exit code 1 means the merge is blocked, 2 means the gate could not\n\

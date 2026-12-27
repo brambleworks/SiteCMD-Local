@@ -76,7 +76,13 @@ Two conditions warn instead of failing, and both are deliberate:
   `true` or `false`.
 - **`coverage_incomplete`** - the candidate scan did not finish everything it
   claimed. The repository decides whether that is acceptable to merge on; the
-  service does not decide it for you.
+  service does not decide it for you. To fail on it, give the gate step an `id`,
+  here `gate`, and add a step after it:
+
+  ```yaml
+  - if: steps.gate.outputs.coverage == 'incomplete'
+    run: exit 1
+  ```
 
 ## Exit codes
 
@@ -88,7 +94,7 @@ evidence that a branch is clean.
 When SiteCMD answers `account_inactive`, the account is inactive and
 the gate grades nothing. It exits `0`, so pull requests are not blocked, but it
 is not reported as a pass either: the `verdict` output is `inactive`, `new` is
-`0`, and the step summary says the gate graded nothing.
+`0`, `coverage` is empty, and the step summary says the gate graded nothing.
 
-The action reads `verdict` and `new` from a file the CLI writes
+The action reads `verdict`, `new` and `coverage` from a file the CLI writes
 (`sitecmd gate --outputs <FILE>`), never from the summary it prints.

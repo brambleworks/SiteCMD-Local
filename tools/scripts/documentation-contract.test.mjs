@@ -107,6 +107,10 @@ describe("maintained CLI documentation", () => {
     expect(runCommand(submit)).toContain('--commit "$GITHUB_SHA"');
     for (const step of [gate, fork]) expect(step.has("continue-on-error")).toBe(false);
     expect(job.has("continue-on-error")).toBe(false);
+    // Bug: A slower run for an older commit could finish last and replace the newer findings.
+    expect(example).toMatch(
+      /\nconcurrency:\n {2}group: sitecmd-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: true\n/,
+    );
     for (const step of [gate, submit]) {
       const secrets = children(step.get("env"));
       for (const name of ["SITECMD_CI_TOKEN", "SITECMD_CONNECTION"]) {

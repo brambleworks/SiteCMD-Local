@@ -54,7 +54,7 @@ done
 case "$STUB_OUTCOME" in
   pass)
     echo "PASS: 0 new finding(s), 0 at or above high, 0 warned"
-    printf 'verdict=pass\\nnew=0\\n' > "$outputs"
+    printf 'verdict=pass\\nnew=0\\ncoverage=incomplete\\n' > "$outputs"
     exit 0 ;;
   fail)
     echo "FAIL: 2 new finding(s), 2 at or above high, 0 warned"
@@ -141,7 +141,7 @@ describe("sitecmd-gate action verdict", () => {
   it("reads a pass and a block from the CLI's verdict file", () => {
     const pass = runGateStep("pass");
     expect(pass.status).toBe(0);
-    expect(pass.outputs).toBe("verdict=pass\nnew=0\n");
+    expect(pass.outputs).toBe("verdict=pass\nnew=0\ncoverage=incomplete\n");
     expect(pass.summary).toContain("### SiteCMD gate: pass");
     expect(pass.summary).toContain("PASS: 0 new finding(s)");
 

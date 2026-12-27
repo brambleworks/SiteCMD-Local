@@ -47,6 +47,11 @@ outputs:
       How many findings were new against the baseline, 0 when the verdict is
       inactive.
     value: ${{ steps.gate.outputs.new }}
+  coverage:
+    description: >-
+      complete, or incomplete when Code Scan couldn't read every file that it analyzes. Empty
+      when the verdict is inactive.
+    value: ${{ steps.gate.outputs.coverage }}
 
 runs:
   using: composite

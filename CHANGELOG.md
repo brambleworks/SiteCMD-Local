@@ -82,6 +82,8 @@ public repository history.
   listing files.
 - Code Scan no longer reads `.local` dotenv files such as `.env.production.local`,
   or Git's own files through a link.
+- Reports and error messages mask a password in a URL that has no user name or has an
+  `@` in the password.
 - Error messages mask SiteCMD's own tokens and AWS temporary access keys. They
   and `sitecmd scan` leave out the query of a local URL.
 - The README and the npm page now say `npx @sitecmd/cli`. The npm package named
@@ -102,6 +104,10 @@ public repository history.
 - JSON reports list the source files that no rule analyzed, in
   `skippedScopes.libraryFiles` and `skippedScopes.sourcesSkippedByName`.
 - The text report counts the suppressions that don't set `match.severity`.
+- `sitecmd gate --outputs` and the gate Action have a `coverage` output, `complete`
+  or `incomplete`, so a workflow can fail when Code Scan couldn't read every file.
+- `sitecmd audit` prints a notice when it skips files that a `.gitignore` rule
+  matches in a folder outside a Git repository.
 
 ### Changed
 

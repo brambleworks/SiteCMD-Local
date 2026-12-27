@@ -117,12 +117,20 @@ pub(super) async fn run_gate_with(
         // The workflow reads the verdict here rather than from the summary
         // printed for people, and a gate that could not run names none.
         let signal = match &outcome {
-            Ok(graded) => Some((if graded.failed { "fail" } else { "pass" }, graded.new)),
-            Err(ConnectStop::AccountInactive { .. }) => Some(("inactive", 0)),
+            Ok(graded) => Some((
+                if graded.failed { "fail" } else { "pass" },
+                graded.new,
+                if graded.complete {
+                    "complete"
+                } else {
+                    "incomplete"
+                },
+            )),
+            Err(ConnectStop::AccountInactive { .. }) => Some(("inactive", 0, "")),
             Err(ConnectStop::Failed(_)) => None,
         };
-        if let Some((verdict, new)) = signal {
-            let contents = format!("verdict={verdict}\nnew={new}\n");
+        if let Some((verdict, new, coverage)) = signal {
+            let contents = format!("verdict={verdict}\nnew={new}\ncoverage={coverage}\n");
             super::export::write_report_file(outputs, contents, project.as_deref())
                 .map_err(|error| format!("Could not write the file named by --outputs: {error}"))?;
         }
@@ -137,6 +145,7 @@ pub(super) async fn run_gate_with(
 struct Graded {
     failed: bool,
     new: u32,
+    complete: bool,
     summary: String,
 }
 
@@ -152,6 +161,7 @@ async fn gate(
     let snapshot = build_candidate_snapshot(&connection, &audit, None)?;
     let client = connect(token.trim())?;
     audit.write_coverage_notice(&snapshot.coverage, stderr)?;
+    let complete = snapshot.coverage.complete;
     let verdict = client
         .gate(
             &connection.site_id,
@@ -176,6 +186,7 @@ async fn gate(
     Ok(Graded {
         failed: verdict.failed(),
         new: verdict.counts.new,
+        complete,
         summary,
     })
 }
@@ -469,9 +480,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_graded_gate_writes_its_verdict_and_new_count_for_the_workflow() {
+    async fn a_graded_gate_writes_its_result_and_coverage_for_the_workflow() {
+        // Bug: No output told a workflow that the gate passed without reading every file.
         let (_repo, root, _head) = clean_checkout();
-        for (verdict, new, code) in [("fail", 2, 1), ("pass", 0, 0)] {
+        for (verdict, new, code, coverage) in
+            [("fail", 2, 1, "complete"), ("pass", 0, 0, "incomplete")]
+        {
+            if coverage == "incomplete" {
+                std::fs::write(root.join("unread.ts"), "let a = 1;\0").unwrap();
+            }
             let workspace = tempfile::tempdir().expect("workspace");
             let args = gate_args(
                 workspace.path(),
@@ -488,7 +505,7 @@ mod tests {
             assert_eq!(exit, code, "{verdict}");
             assert_eq!(
                 written_outputs(workspace.path()).as_deref(),
-                Some(format!("verdict={verdict}\nnew={new}\n").as_str())
+                Some(format!("verdict={verdict}\nnew={new}\ncoverage={coverage}\n").as_str())
             );
         }
     }
@@ -732,7 +749,7 @@ mod tests {
         // as a pass; nothing was graded, so nothing was new.
         assert_eq!(
             written_outputs(workspace.path()).as_deref(),
-            Some("verdict=inactive\nnew=0\n")
+            Some("verdict=inactive\nnew=0\ncoverage=\n")
         );
         let requests = captured.await.expect("capture");
         assert_eq!(requests.len(), 1, "{requests:?}");

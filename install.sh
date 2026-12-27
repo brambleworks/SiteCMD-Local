@@ -238,10 +238,10 @@ refuse_downgrade() {
     fail "$RELEASES_HOST named $version as the latest release, but $MINIMUM_VERSION was already published. Set SITECMD_VERSION=$version to install the older one anyway."
   fi
   [ -x "$install_dir/sitecmd" ] || return 0
-  installed_version=$("$install_dir/sitecmd" --version 2>/dev/null | sed -n 's/^sitecmd //p')
-  # This guard depends on the CLI printing exactly "sitecmd X.Y.Z[-suffix]"
+  installed_version=$("$install_dir/sitecmd" --version 2>/dev/null | sed -n 's/^sitecmd \([^+]*\).*/\1/p')
+  # This guard depends on the CLI printing "sitecmd X.Y.Z[-suffix][+unpinned]"
   # (apps/desktop/src-tauri/crates/cli/src/main.rs prints "sitecmd
-  # {CARGO_PKG_VERSION}"), so a format change there must update this parser.
+  # {CARGO_PKG_VERSION}" and the suffix), so a format change there must update this parser.
   is_semver "$installed_version" || return 0
   if version_is_older "$version" "$installed_version"; then
     fail "the latest published release ($version) is older than the installed sitecmd $installed_version; refusing to downgrade. Set SITECMD_VERSION=$version to install it anyway."

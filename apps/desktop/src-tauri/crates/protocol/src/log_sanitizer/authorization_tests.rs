@@ -215,12 +215,22 @@ fn url_userinfo_masks_optional_schemes() {
             format!("clone ${{PROTO}}://{body}@host/path"),
             format!(r#""://{body}@host""#),
             format!("docker://user:{body}@registry.test/image"),
+            format!("redis://:{body}@cache.test:6379/0"),
+            format!("postgres://app:p@{body}@db.test/x"),
         ] {
             let masked = redact(&source);
             assert!(!masked.contains(&body), "userinfo leaked: {masked}");
             assert_eq!(redact(&masked), masked);
         }
     }
+}
+
+#[test]
+fn a_url_credential_mask_ends_at_its_own_host() {
+    assert_eq!(
+        redact_secrets("postgres://a:b@one.test,me@two.test"),
+        "postgres://***:***@one.test,me@two.test"
+    );
 }
 
 #[test]

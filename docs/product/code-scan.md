@@ -32,7 +32,9 @@ includes a `coverage` array with each affected project-relative path and the
 reason. The other formats show a warning with counts by reason.
 
 Code Scan follows Git on ignore rules: a `.gitignore` rule never hides a file that
-is in git's index.
+is in git's index. A folder that isn't in a Git repository has no index, so
+Code Scan skips every file that a `.gitignore` rule matches there, and prints a
+notice.
 
 ## Files that no rule analyzes
 

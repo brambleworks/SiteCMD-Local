@@ -72,7 +72,8 @@ Exit codes:
   `/tools/scripts/lib/guardrail-cli-surface-rules.mjs`.
 - Tests that save or read a scan set the home folder through `tests/support/saved_scan.rs`, so they
   never write to the real one (convention, not checked).
-- `scan --help` says that `--json` skips the saved files only for local sites: `src/help.rs`.
+- `scan --help` says that `--json` skips the saved files only for local sites, and `gate --help` names
+  every key that `--outputs` writes: `src/help.rs`.
 - `scan` has no `--type` option; categories go through `--categories` with the ten category keys:
   `src/tests.rs`.
 - Connected command help describes the standalone CLI flow and the Git repository root

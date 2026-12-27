@@ -84,7 +84,7 @@ static SECRET_PATTERNS: [SecretPattern; 12] = [
     ),
     secret_pattern!(
         &["@"],
-        r"(?P<pair_scheme>(?:[A-Za-z][A-Za-z0-9+.-]*)?://)[^/\s:@]+:[^/\s@]+@(?P<pair_digest>sha256:)?",
+        r#"(?P<pair_scheme>(?:[A-Za-z][A-Za-z0-9+.-]*)?://)[^/\s:@]*:[^/\s@]+(?:@[^/\s@?#"'`<>,;]+)*@(?P<pair_digest>sha256:)?"#,
         "${pair_scheme}***:***@${pair_digest}"
     ),
     secret_pattern!(

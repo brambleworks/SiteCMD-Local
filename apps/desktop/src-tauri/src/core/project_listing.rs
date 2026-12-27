@@ -401,6 +401,11 @@ fn in_checkout(root: &Path) -> bool {
 
 impl Walker<'_> {
     fn into_listing(mut self, dir: Dir) -> ProjectListing {
+        let ignores = self.skipped_scopes.gitignored_directories > 0
+            || self.files.iter().any(|file| file.ignored);
+        if ignores && !in_checkout(self.root) {
+            eprintln!("This folder isn't in a Git repository, so Code Scan skips every file that a .gitignore rule matches.");
+        }
         self.sort_host_paths();
         self.entries.sort_unstable_by(|(a, a_entry), (b, b_entry)| {
             a.cmp(b).then_with(|| {

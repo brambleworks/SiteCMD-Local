@@ -148,6 +148,10 @@ permissions:
   contents: read
   id-token: write
 
+concurrency:
+  group: sitecmd-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   sitecmd:
     runs-on: ubuntu-latest
@@ -176,6 +180,10 @@ jobs:
         run: sitecmd connected --submit --deployment-id "github-${GITHUB_RUN_ID}" --commit "$GITHUB_SHA"
 ```
 
+The `concurrency` group stops the run for an older commit when you push a newer
+one. Otherwise, the older run could finish last and replace the newer findings. Don't
+re-run an old run on your default branch, for the same reason.
+
 GitHub doesn't give a pull request from a fork your secrets, so the gate can't
 compare it with your baseline. The workflow audits it instead, and fails on every
 finding of high severity or above, including the ones your project already had.
@@ -183,7 +191,8 @@ finding of high severity or above, including the ones your project already had.
 A pull request can change what checks it. The gate and the audit read suppressions
 from the pull request's own `.sitecmd/config.json`, and a pull request from your
 repository also runs its own copy of the workflow. If you rely on this check,
-list `/.sitecmd/` and `/.github/` in a
+list `/.sitecmd/`, `/.github/` and, if you install the CLI from npm,
+`package.json` and its lockfile in a
 [CODEOWNERS file](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
 and require review from code owners on your default branch.
 
@@ -271,9 +280,16 @@ sha256sum -c --ignore-missing SHA256SUMS
 ```
 
 Releases published by the release workflow carry a Sigstore build-provenance
-attestation; verify one with
-`gh attestation verify <file> --repo brambleworks/SiteCMD-Local`. Releases
-back-filled by hand before the workflow change carry none.
+attestation. Name the release workflow and the release's tag, so that no other
+workflow's attestation counts:
+
+```bash
+gh attestation verify <file> --repo brambleworks/SiteCMD-Local \
+  --signer-workflow brambleworks/SiteCMD-Local/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
+```
+
+Releases back-filled by hand before the workflow change carry none.
 
 ## Documentation
 

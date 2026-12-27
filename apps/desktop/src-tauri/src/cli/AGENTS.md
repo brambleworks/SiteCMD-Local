@@ -80,6 +80,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   The gate sends its candidate to Connect for comparison against the site's baseline.
   Submit and gate report incomplete coverage to stderr before sending a snapshot. Both name the
   committed paths and the library-like files that Code Scan skipped, the gate in its summary.
+  `gate --outputs` also says whether coverage was complete.
 - **Login.** A device code is approved in the dashboard and the token is stored for that origin.
   Interrupted saves remove only the bearer that the interrupted login revoked.
 - **Logout.** Revoke the tokens from every readable store and remove each matching local copy

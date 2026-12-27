@@ -35,7 +35,8 @@ the settings contracts that tooling checks against the live repository.
 - `repository-protection.json` and `repository-labels.json`: the ruleset, release environment, squash
   commit, and label contracts. Squash commits carry the pull request body, so its override lines reach
   the merge queue's checks.
-- `allowed-signers`: the public mirror of the release tag signer list.
+- `allowed-signers`: the public mirror of the release tag signer list. The tag gate ignores entries
+  with `valid-before`.
 - `CODEOWNERS`, `dependabot.yml`, `actionlint.yaml`, `ISSUE_TEMPLATE/`,
   `pull_request_template.md`, `security-contact-key.asc`: ownership, Action updates, lint
   settings, issue forms, the pull request template, and the security contact key.

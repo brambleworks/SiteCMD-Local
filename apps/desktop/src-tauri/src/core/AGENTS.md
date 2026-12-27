@@ -140,7 +140,8 @@ access, and the Web Scan vocabulary.
   Unicode form, as case-insensitive disks do. The index is read once, when something first asks for
   it, and also answers the module's tracking requests. It's also read in a checkout that another user
   owns. If Git can't read it, a notice says that every ignore rule applies, and the report has a
-  coverage gap for `.git/index`. See `an_ignore_rule_does_not_hide_a_tracked_file`,
+  coverage gap for `.git/index`. Outside a Git repository, a notice says that matching files are
+  skipped. See `an_ignore_rule_does_not_hide_a_tracked_file`,
   `an_index_with_another_spelling_still_counts_as_tracked`, and
   `an_unreadable_index_is_a_coverage_gap` in `project_listing_tests.rs`.
 - Committed paths that the walk skips are named in every report format, folders and unfetched
