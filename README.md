@@ -180,11 +180,20 @@ GitHub doesn't give a pull request from a fork your secrets, so the gate can't
 compare it with your baseline. The workflow audits it instead, and fails on every
 finding of high severity or above, including the ones your project already had.
 
+A pull request can change what checks it. The gate and the audit read suppressions
+from the pull request's own `.sitecmd/config.json`, and a pull request from your
+repository also runs its own copy of the workflow. If you rely on this check,
+list `/.sitecmd/` and `/.github/` in a
+[CODEOWNERS file](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
+and require review from code owners on your default branch.
+
 ## Where your data lives
 
 Source-processing code in this repository runs on the execution host: your
 machine for the CLI, or the CI runner executing an action. SiteCMD does not
-upload source code or raw file paths from that host to its connected service.
+upload source code or raw file paths from that host to its connected service, with
+one exception: `sitecmd connect` sends the site's address, the repository's name,
+its default branch, and the path of the workflow file you choose.
 CLI reports contain file and line
 metadata without source text or source-derived digests. Human CLI summaries
 also omit excerpts. Code findings return the rule, file, and line with

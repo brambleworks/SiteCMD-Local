@@ -288,6 +288,11 @@ export function cliSurfaceFailures(read, exists, listFiles) {
       readme.includes("sh sitecmd-install.sh"),
     `${PUBLIC_INSTALLER} must remain a public, reviewable installer bound to the updater trust root, with an inspect-before-run path in ${README}.`,
   );
+  const minimum = /^MINIMUM_VERSION="(\d+\.\d+\.\d+)"$/m.exec(publicInstaller)?.[1];
+  check(
+    minimum !== undefined && read("CHANGELOG.md").includes(`\n## [${minimum}] - `),
+    `${PUBLIC_INSTALLER} must set MINIMUM_VERSION to a release that CHANGELOG.md lists.`,
+  );
   const installerKey = /MINISIGN_PUBLIC_KEY="([^"\n]+)"/.exec(publicInstaller)?.[1];
   const readmeVerifyCommand = `minisign -Vm SHA256SUMS -x SHA256SUMS.minisig -P ${installerKey}`;
   check(

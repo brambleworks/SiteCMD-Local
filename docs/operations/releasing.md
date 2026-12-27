@@ -376,7 +376,10 @@ verify endpoint parity without executing it:
 curl -fsSL https://sitecmd.com/install.sh | diff -u install.sh -
 ```
 
-Any diff blocks the release. The convenience one-liner in the README is only as
+Any diff blocks the release. After a release is published, set `MINIMUM_VERSION` in
+`install.sh` to its version and deploy the file again. The installer refuses an
+unpinned answer that names an older release, so never set a version that isn't
+published yet. The convenience one-liner in the README is only as
 trustworthy as the script served at that endpoint.
 
 ### Publish credential

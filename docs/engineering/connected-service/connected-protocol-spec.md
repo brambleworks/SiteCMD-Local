@@ -3724,7 +3724,7 @@ itself is part of this registry:
   is delivering that URL and a counts summary would be a body with
   no function; the courtesy note, which carries **no** capability,
   falls back to its fixed informational sentence with the
-  truncated alias; the leaked-token notice uses its original body as
+  truncated alias, or without the alias for a site in minimal mode; the leaked-token notice uses its original body as
   the fallback: token kind, label and source, the revocation statement,
   and the desktop settings deep link.
   Maximum-size conformance fixtures pin the ceilings and the
@@ -4651,7 +4651,8 @@ Key rotation and lifecycle mutations are subject to the service's authorization 
 The connected-service network facts, trust pages, and privacy pages enumerate
 the payload sections, retention, erasure receipts, and service destinations.
 They state that source code, raw file paths, source excerpts, scan evidence, and
-local credentials are excluded from connected submissions.
+local credentials are excluded from connected submissions. Connection setup sends
+the repository's name, its default branch, and the chosen workflow's path.
 
 A wire-field or destination change is incomplete until the payload schema,
 network-facts entry, trust copy, and their agreement tests all change together.

@@ -281,7 +281,9 @@ destination, ever**:
   notification-settings **association switch** to a different
   (possibly new, then verified) destination; the switch transaction
   writes the courtesy "this address will no longer
-  receive alerts for {alias}" note into the protocol's outbox
+  receive alerts for {alias}" note into the protocol's outbox. If the
+  site is in minimal mode before or after the switch, the note says
+  "one of your connected sites" in place of the alias. The row is
   (keyed by site and notification revision, so a crash cannot lose
   it; sends carry a deterministic provider idempotency key that
   deduplicates retries inside Resend's 24-hour window, and beyond
