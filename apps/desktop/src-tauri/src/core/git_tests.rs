@@ -436,6 +436,8 @@ fn a_checkout_that_names_a_network_path_starts_no_git() {
             "[url \"https://a.example/\"]\n\tinsteadOf = //fs/a\n",
         ),
         ("config", "[include]\n\tpath = ~/no-such-file.cfg\n"),
+        ("config", "[user]\n\tname = J\u{fffd}\n"),
+        ("config", "[blame]\n\tignoreRevsFile = :(optional).revs\n"),
         (
             "objects/info/alternates",
             "# //server\n../../other/objects\n",
@@ -480,6 +482,8 @@ fn a_checkout_that_names_a_network_path_starts_no_git() {
         ("config", "[include]\n\tpath = .\n"),
         // Not UTF-8 once written, so only Git knows the name.
         ("config", "[include]\n\tpath = \u{fffd}/x.cfg\n"),
+        ("config", "[core]\n\thooksPath = \u{fffd}\n"),
+        ("config", "[core]\n\thooksPath = %(prefix)/x\n"),
         ("config", "[include]\n\tpath = config\n"),
     ];
     let mut wrong = Vec::new();
@@ -577,6 +581,11 @@ fn a_link_that_git_would_follow_starts_no_git_on_windows() {
     for (name, file, text) in [
         ("top folder", "config", "[core]\n\texcludesFile = away/x\n"),
         ("git folder", "config", "[core]\n\tworktree = ../away\n"),
+        (
+            "optional",
+            "config",
+            "[core]\n\texcludesFile = :(optional)away/x\n",
+        ),
         ("include", "config", "[include]\n\tpath = ../away/x\n"),
         ("common folder", "commondir", "../away\n"),
         (

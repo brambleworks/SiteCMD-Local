@@ -129,11 +129,19 @@ fn config_stays_local(config: &Path, folders: [&Path; 2], nesting: usize) -> Opt
         let entry = String::from_utf8_lossy(entry);
         let (key, value) = entry.split_once('\n').unwrap_or_default();
         let name = key.rsplit('.').next().unwrap_or_default();
-        if matches!(name, "url" | "pushurl" | "insteadof" | "pushinsteadof") {
+        if matches!(
+            name,
+            "url" | "pushurl" | "insteadof" | "pushinsteadof" | "name"
+        ) {
             continue;
         }
+        // Only Git knows where it's installed, and how it opens a name that isn't UTF-8.
+        let path = value.strip_prefix(":(optional)").unwrap_or(value);
+        if path.starts_with("%(prefix)") || path.contains(char::REPLACEMENT_CHARACTER) {
+            return None;
+        }
         for folder in folders {
-            local_target(folder, value)?;
+            local_target(folder, path)?;
         }
         if name == "path" && (key.starts_with("include.") || key.starts_with("includeif.")) {
             let included = local_target(config.parent()?, &expanded(value)?)?;
@@ -143,16 +151,12 @@ fn config_stays_local(config: &Path, folders: [&Path; 2], nesting: usize) -> Opt
     Some(())
 }
 
-/// Git puts HOME in place of a leading `~`. `~user`, `%(prefix)`, `:(optional)` and a name that isn't
-/// UTF-8 are its own to resolve.
+/// Git puts HOME in place of a leading `~`. `~user` and `:(optional)` are its own to resolve.
 fn expanded(value: &str) -> Option<String> {
-    if value.contains(char::REPLACEMENT_CHARACTER) {
-        return None;
-    }
     if value.starts_with("~/") {
         return Some(std::env::var("HOME").ok()? + &value[1..]);
     }
-    (!value.starts_with(['~', '%', ':'])).then(|| value.to_owned())
+    (!value.starts_with(['~', ':'])).then(|| value.to_owned())
 }
 
 fn objects_stay_local(objects: &Path, nesting: usize) -> Option<()> {
@@ -191,17 +195,13 @@ pub(super) fn crosses_link(folder: &Path, target: &Path) -> bool {
         .any(|step| step.symlink_metadata().is_ok_and(|step| step.is_symlink()))
 }
 
-/// Windows takes either slash, and `\\?\`, `\\.\` and `\??\` name devices. `%(prefix)`,
-/// `:(optional)` or a scheme such as `files://` can stand before the path.
+/// Windows takes either slash, and `\\?\`, `\\.\` and `\??\` name devices. A scheme such as
+/// `files://` can stand before the path.
 fn is_network_path(value: &str) -> bool {
-    value
-        .split("://")
-        .flat_map(|part| part.split(')'))
-        .any(|part| {
-            let mut start = part.trim_start().chars();
-            matches!(start.next(), Some('/' | '\\'))
-                && matches!(start.next(), Some('/' | '\\' | '?'))
-        })
+    value.split("://").any(|part| {
+        let mut start = part.trim_start().chars();
+        matches!(start.next(), Some('/' | '\\')) && matches!(start.next(), Some('/' | '\\' | '?'))
+    })
 }
 
 /// Git drops only the line breaks at the end. A space can start or end a folder's name.
