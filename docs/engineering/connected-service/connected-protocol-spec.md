@@ -341,7 +341,9 @@ incompatible pair records `verification inconclusive`, never
 **Identity epochs.** Because occurrence records are durable, a
 `fingerprint_schema` or `canonicalizer` bump must not leave incompatible
 tombstones alive forever. The pair `(fingerprint_schema, canonicalizer)`
-is the record's identity epoch. Epoch migration uses complete coverage:
+is the record's identity epoch. Connect implements no epoch migration yet: it retires
+the code records of a site only when a fingerprint-key rotation completes. The migration
+will use complete coverage:
 
 - Records from an older epoch are never matched against new-epoch
   observations (comparability already forbids it); while they remain,
@@ -593,7 +595,8 @@ location; the constant
 unlocalized lanes rather than a fabricated colo). The clearing rule
 is one sentence: **full key equality clears with same-vantage
 authority; everything else clears only through per-check input-MAC
-equivalence** - there are no epochs, no lane transitions, and no
+equivalence**. Connect doesn't implement that equivalence yet. The one other way to clear
+an entry is a hosted scan's clean result for an entry that the import seeded. There are no epochs, no lane transitions, and no
 signature-based adoption of evidence, because route signatures omit
 most check inputs and moving evidence on their equality would make
 an incomplete signature an absence authority. An entry whose vantage
@@ -988,6 +991,7 @@ runners never carry counters they cannot keep:
    (alerts, mutations, other observations) never invalidates it. The
    hosted scanner spec owns the mechanics. Hosted scans run in every
    phase but `disconnected` and can record site events before bootstrap.
+   An unverified site gets only its scheduled scans, without owner-tier checks and for a limited time; an on-demand scan answers `403 unverified_site`.
    Generic deploy hooks, CI submissions and the merge gate,
    ordering-authority changes, deployment reconciliation, and
    non-bootstrap desktop observations require `connected`. Every
@@ -1462,7 +1466,7 @@ Field notes:
   riding scan submissions.
 - `verified_good` is **not** in this payload: the last verified-good
   profile is derived server-side from accepted observations of the
-  public URL (hosted scans and accepted web snapshots), so it cannot
+  public URL (hosted scans only, never a client's web snapshot), so it cannot
   disagree with the evidence that produced it. The hosted scanner spec
   defines which drift checks read it.
 - `stack_facts` carries version-level detection results only, sourced from
@@ -1722,7 +1726,8 @@ exact ref constraint in the separate `ref` member.
 `POST /v1/sites/{site}/gate` evaluates a candidate's code fingerprints
 against the baseline and answers with the new identities and a verdict,
 persisting nothing; a repo guardrail fails the build if that module ever
-gains a write. A verified-absent record does not count as prior art,
+gains a write. The baseline leaves out findings that only an unattested CI upload
+reported, and such an upload can't overwrite trusted evidence. A verified-absent record does not count as prior art,
 which is what makes a returning regression fail rather than merge. The
 credential reaches its own site's four CI doors - the deployment-ordering
 cursor read, the gate, deployment notification, and the CI submission door -
@@ -1798,16 +1803,18 @@ browsers and must not be handed browser assumptions:
   HTML, including their failures - the `/v1/*` problem details do not
   apply here; the error page is an HTML page with the same
   security headers. POSTs are same-origin form posts; the only cookie
-  in the system is the alert view session
+  on these routes is the alert view session
   (`HttpOnly` + `SameSite=Strict`), so capability possession is the
-  CSRF defense everywhere else.
+  CSRF defense everywhere else on them. The dashboard is a separate origin. Its
+  session cookie is `HttpOnly` and `SameSite=Lax`, and its API refuses cross-site
+  requests.
 
 Both classes: every response is `Cache-Control: no-store`; capability
 tokens in paths are redacted from access logs to their resource id,
 and **query strings on public routes are redacted wholesale**; rate
 limits come from the beta operating configuration, which carries
 per-class keys (hook doors per site, Resend intake globally, browser-form
-routes per source address per resource).
+routes per source address per resource, CLI code creation per source address).
 
 | Method + path                           | Authentication                                               | Single-use                                                     | TTL                                    | Behavior                                                                                |
 | --------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -2089,10 +2096,10 @@ resumes from now without needing any per-site state.
 
 ### Endpoints
 
-Repository link (signed in through the dashboard or a scoped personal token):
+Repository link:
 
-- `GET /v1/sites/{site}/repository` reads `full_name`, `repository_id`, and `connection_secrets_written_at`.
-- `DELETE /v1/sites/{site}/repository` removes the link and revokes the
+- `GET /v1/sites/{site}/repository` (signed in, or a personal token with `read`) reads `full_name`, `repository_id`, and `connection_secrets_written_at`.
+- `DELETE /v1/sites/{site}/repository` (signed in through the dashboard only) removes the link and revokes the
   connection's CI credentials. A person removes the repository's secrets
   using their code host's settings.
 
@@ -2152,7 +2159,9 @@ State and sync:
   `preview`, `staging`, or `development`.
   Entitlement is returned by `GET /v1/account`, not site state.
 - `POST /v1/sites/{site}/sync/desktop` - the desktop submission
-  (signed in or a personal token with `submit`), including bootstrap.
+  (signed in or a personal token with `submit`), including bootstrap. A token's
+  bootstrap keeps the lifecycle of every group the site already has, and imports a
+  dismissed group as active.
 - `POST /v1/sites/{site}/mutations` - atomic lifecycle batch
   (signed in through the dashboard).
 - `POST /v1/sites/{site}/deployments` - deployment facts without a code
@@ -2276,8 +2285,9 @@ semantics in the alert and report delivery spec):
   unverified; double-opt-in);
   `GET /v1/destinations` - list with verification, suppression, and
   policy state;
-  `POST /v1/destinations/{id}/resend` - resend verification,
-  rate-limited;
+  `POST /v1/destinations/{id}/resend` - resend verification, at most one confirmation
+  mail per account and mailbox in 15 minutes and 10 per account in 24 hours. The
+  limits ignore letter case and survive deleting the destination;
   `PATCH /v1/destinations/{id}` - the destination **policy**, guarded
   by `destination_revision`; suppression is **not** writable here,
   only re-verification clears it;
@@ -2552,10 +2562,10 @@ GitHub secret scanning:
 - Personal and CI tokens are revoked atomically with a
   `token_found_in_public` security notice. A connection-token report ends the connection
   by expiring its grant, atomically with a `cnx` notice naming the code id
-  and its approving account. A completed or expired run still owes one
-  notice. The label is the site's alias or host. The notice calls it a
-  "connection" token and explains that `sitecmd connect` must be run again
-  while unfinished, or that nothing else needs doing when it had finished.
+  and its approving account. The key claim and the CI token that the connection
+  issued end with it, so a finished connection must be made again too. A completed or
+  expired run still owes one notice. The label is the site's alias or host, and only the
+  address that the site sends to in private mode gets it.
   Notices keep internal identifiers and a closed source value, never the
   reported URL, token, or token hash. The security lane sends them to
   verified, unsuppressed destinations independently of alert preferences
@@ -2781,6 +2791,7 @@ CI token:
   determine whether the token uses GitHub OIDC, including when the person
   supplied ordering flags. For an ordered write using GitHub OIDC, it sends
   the witness in `X-GitHub-OIDC-Token` on `POST /v1/sites/{site}/deployments`.
+  The server refuses an ordered write that can move the head without one.
   If it can't obtain the witness, it stops before posting the deployment.
 - **Witnessed commit SHA.** Deployment records and CI submissions carrying
   a GitHub Actions witness send the full 40-character `commit_sha`. The
@@ -2808,7 +2819,8 @@ CI token:
   until a provider's mechanism meets that bar, its submissions
   inform but never verify.
   The CI credential's workflow pins apply to the provenance checks on signed
-  uploads. The server matches the witnessed SHA to the deployment's commit SHA.
+  uploads. The server refuses an unsigned `/sync/ci` upload from a credential with a
+  workflow pin (`oidc_required`). The server matches the witnessed SHA to the deployment's commit SHA.
 
 ## Storage
 
@@ -3338,9 +3350,9 @@ receipt time.
 Rebuilds and rollbacks are ordinary records: the same SHA deployed twice
 is two records, because each publication has its own deployment identity.
 Records are created by `POST /v1/hooks/{site}/deploy`, by
-`POST /v1/sites/{site}/deployments`, or embedded in a CI submission. All
-three use the `ci` namespace in the `provider` field and converge on the
-same identity key.
+`POST /v1/sites/{site}/deployments`, or embedded in a CI submission. The two
+CI doors use the `ci` namespace in the `provider` field and converge on the
+same identity key. The hook door uses its own `hook` namespace.
 
 Each deployment object omits `ref`. A present `ref` member, including null,
 returns `400 malformed_request` with the detail `A deployment must omit ref.`
@@ -3365,7 +3377,8 @@ enrich the record. Every accepted record stores `immutable_facts_hash`,
 SHA-256 over its complete known canonical fact set: provider, provider
 deployment id, commit SHA, previous SHA, target, and provider creation
 time, including explicit nulls. Enrichment updates the hash under
-compare-and-swap. A disagreement about a mutually stated immutable fact,
+compare-and-swap. A delivery with a GitHub witness replaces the facts of a record
+that nobody witnessed. Otherwise, a disagreement about a mutually stated immutable fact,
 a conflicting ordering upgrade, or a causal ordering position claimed by
 a different deployment answers `409 deployment_conflict`. A missing hash
 is backfilled from the converged fact set.
@@ -3391,10 +3404,10 @@ the strongest fact it carries as `ordering`:
   not discarded**: currency does not move, but when the missing
   intermediate deployment arrives the chain is reevaluated and currency
   advances to wherever the healed chain ends, so out-of-order delivery
-  degrades ordering temporarily rather than permanently. The CI and
-  generic doors' authenticated publish attestation (`published: true`
+  degrades ordering temporarily rather than permanently. The CI door's
+  authenticated publish attestation (`published: true`
   from the pipeline that just deployed production) must carry one of
-  those facts to qualify. Establishes the current deployment; permits
+  those facts to qualify. The generic door can't state ordering. Establishes the current deployment; permits
   supersession and causal attribution. This is what lets a post-deploy
   GitHub Action door govern at all.
 - `creation_sequence` - build or creation order only. Orders records for
@@ -3463,8 +3476,8 @@ conflict.
 
 Becoming current retroactively has a defined effect on evidence, with a
 deterministic winner at every step. Canonical status is per
-`(deployment, coverage scope)`: the first accepted CI snapshot for a
-scope is that scope's canonical snapshot, so a partial `rule_set`
+`(deployment, coverage scope)`, and only attested uploads take part: the first
+accepted attested CI snapshot for a scope is that scope's canonical snapshot, so a partial `rule_set`
 snapshot arriving early is canonical only for its own scope and can
 never lock out a later complete-coverage snapshot, whose scope is its
 own. Content equality is a hash over the snapshot body in the
@@ -4099,13 +4112,14 @@ visible backpressure, never silent dropping.
   An account erasure request after deletion finds no account
   (`403 account_required` for a valid dashboard session).
 
-- **Restore contract (not implemented).** Connect relies on its managed
-  Postgres provider's backups and restore procedure. The following safety
-  journal, archive, and restore orchestration do not exist in Connect.
+- **Restore contract (partly implemented).** Connect relies on its managed
+  Postgres provider's backups and restore procedure. An operator turns on restore
+  mode, which closes the service while a ledger outside the restored database
+  reapplies erasures and credential revocations. The rest of the safety
+  journal, the archive, and the restore orchestration below do not exist in Connect.
   Their 30-day horizon is an assumption of this contract, not a statement
-  about the provider's retention. A restore can resurrect erased data or
-  roll back revocations. The contract below describes the safeguards for
-  that risk; Connect does not currently provide them.
+  about the provider's retention. A restore can roll back every other setting
+  that the contract below names.
   First, **the control store is a safety journal with a real
   transaction protocol, not a list of good intentions**. The
   journaled transition table is **derived, closed, and

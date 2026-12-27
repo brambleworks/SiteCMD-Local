@@ -14,7 +14,8 @@ and accepted decisions only.
 - `engineering/connected-service/connected-protocol-spec.md`: the connected-service wire contract,
   including the versioned `SITECMD_CONNECTION` export, incomplete connection baselines, approved
   rotation decisions, dormant groups after key rotation, CI repository binding, explicit
-  ordering seeds,
+  ordering seeds, what an unverified site is scanned for, what an unattested upload can't do, which
+  parts of the restore contract exist,
   the one-check read that serves a hosted fix guide, and the site list's `last_scan_at` (the latest
   applied scan). No surface carries a score.
 - `engineering/connected-service/alert-delivery-spec.md`: alert and report delivery, and what an
