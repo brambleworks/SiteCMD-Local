@@ -1,6 +1,7 @@
 import { publicRustSources } from "./guardrail-protocol-contents-rules.mjs";
 import {
   BANNED_WIRE_MEMBERS,
+  RENAMED,
   connectedRequestFailures,
 } from "./guardrail-connected-request-rules.mjs";
 import { stripComments } from "./guardrail-source-text.mjs";
@@ -117,12 +118,13 @@ export function syncPayloadFailures(read, exists, listFiles) {
   for (const file of syncFiles) {
     if (file.endsWith("_tests.rs")) continue;
     const code = source(file);
+    check(
+      !RENAMED.test(code),
+      `${file} renames a wire field. A field has the same name on the wire as in Rust, so this check and a reviewer read the real one.`,
+    );
     for (const member of BANNED_WIRE_MEMBERS) {
       check(
-        !new RegExp(
-          `^\\s*(?:pub(?:\\([^)]*\\))?\\s+)?(?:r#)?${member}\\s*:|\\brename\\s*=\\s*"${member}"`,
-          "m",
-        ).test(code),
+        !new RegExp(`^\\s*(?:pub(?:\\([^)]*\\))?\\s+)?(?:r#)?${member}\\s*:`, "m").test(code),
         `${file} declares a \`${member}\` field. Source code, file contents, raw paths, line numbers, code-scan evidence, issue descriptions, and fix prompts never sync; the payload types are where that is enforced, so adding one here is adding it to the wire.`,
       );
     }

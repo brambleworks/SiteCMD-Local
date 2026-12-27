@@ -24,6 +24,19 @@ function lineNumberFor(source, index) {
   return source.slice(0, index).split("\n").length;
 }
 
+/** The text from a function's name to its body. A type can hold `;` or `{` inside brackets. */
+function functionSignature(code) {
+  const start = code.search(/\bfn\s+\w+/);
+  if (start === -1) return "";
+  let depth = 0;
+  for (let at = start; at < code.length; at += 1) {
+    if (depth === 0 && "{;".includes(code[at])) return code.slice(start, at);
+    if ("([{<".includes(code[at])) depth += 1;
+    if (")]}".includes(code[at]) || (code[at] === ">" && !"-=".includes(code[at - 1]))) depth -= 1;
+  }
+  return code.slice(start);
+}
+
 /** Each `instrument` attribute in Rust code without strings, with the function's parameters. */
 export function tracingInstrumentAttributes(code) {
   return [...code.matchAll(/#\[\s*(?:tracing\s*::\s*)?instrument\b/g)].map(({ index }) => {
@@ -33,7 +46,7 @@ export function tracingInstrumentAttributes(code) {
       if (code[end] === "]") depth -= 1;
       if (depth === 0) break;
     }
-    const signature = /\bfn\s+\w+[^(]*\(([^{;]*)/.exec(code.slice(end))?.[1] ?? "";
+    const signature = functionSignature(code.slice(end));
     return {
       text: code.slice(index, end + 1),
       parameters: [...signature.matchAll(/(\w+)\s*:(?!:)/g)].map(([, name]) => name),

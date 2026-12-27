@@ -25,6 +25,7 @@ const replace = (file, before, after) => (fixture) =>
 
 const TRACING = "must not record raw or secret-like values";
 const FIELD = "never sync";
+const RENAMES = "renames a wire field";
 const KEY = "ProjectFingerprintKey";
 const OCCURRENCE = "struct CiCodeOccurrence {";
 const PAYLOAD = `${PROTOCOL}/sync/payload.rs`;
@@ -42,6 +43,15 @@ it.each([
     "a recorded argument",
     boundary,
     append(`${SRC}/time.rs`, "#[tracing::instrument]\nfn a(count: u8, password: &str) {}"),
+    TRACING,
+  ],
+  [
+    "a recorded argument after an array",
+    boundary,
+    append(
+      `${SRC}/time.rs`,
+      "#[tracing::instrument]\nfn a<F: Fn(u8) -> u8>(key: [u8; 32], password: &str) {}",
+    ),
     TRACING,
   ],
   [
@@ -66,7 +76,26 @@ it.each([
     "a renamed wire field",
     payload,
     append(PAYLOAD, 'struct A {\n    #[serde(rename = "file_path")]\n    place: u32,\n}'),
-    FIELD,
+    RENAMES,
+  ],
+  [
+    "a wire field that is renamed when it's written",
+    payload,
+    append(
+      PAYLOAD,
+      'struct A {\n    #[serde(rename(serialize = "file_path"))]\n    place: u32,\n}',
+    ),
+    RENAMES,
+  ],
+  [
+    "a renamed field on a CI type",
+    payload,
+    replace(
+      CI,
+      OCCURRENCE,
+      `${OCCURRENCE}\n    #[serde(rename(serialize = "file_path"))]\n    pub place: u32,`,
+    ),
+    RENAMES,
   ],
   [
     "a local field on a CI type",

@@ -23,6 +23,8 @@ export const BANNED_WIRE_MEMBERS = [
   "absolute_path",
   "line_number",
 ];
+/** A serde attribute that gives one field or variant another name. `rename_all` is not one. */
+export const RENAMED = /\brename\s*[=(]/;
 const localOnly = new Set([
   ...BANNED_WIRE_MEMBERS,
   ..."summary tool_output stdout stderr source_line".split(" "),
@@ -173,6 +175,7 @@ export function connectedRequestFailures(files, read, extraRoots) {
     }
     if (/\b(?:serialize_with|with|into|try_from)\s*=/.test(body + attrs))
       failures.push(`${file}: ${name} overrides its wire serializer`);
+    if (RENAMED.test(body + attrs)) failures.push(`${file}: ${name} renames a wire field`);
     for (const field of wireFields(declaration)) {
       const label = `${file}: ${name}${field.name ? `.${field.name}` : ""}`;
       if (localOnly.has(field.name)) failures.push(`${label} is local-only data`);

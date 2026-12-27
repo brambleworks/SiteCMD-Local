@@ -6,7 +6,10 @@ const PLAIN = String.raw`[^\s"'#&*!|>%@\x60{}[\],?:-](?:[^#]|(?<=\S)#)*`;
 const FLOW = String.raw`\{\}|\[[^\][{}&*!\\]*\]`;
 const VALUE = `(?:${QUOTED}|${PLAIN}|${FLOW}|\\$\\{\\{.*\\}\\})`;
 const LINE = new RegExp(`^ *(?:- )?(?:${KEY}(?:\\s+${VALUE})?|(?<=- )${VALUE})${COMMENT}$`);
-const BLOCK = new RegExp(`^( *)(?:- )?${KEY} (?:\\||\\|-|>-)$`);
+// The text of a block starts to the right of its key, which can follow a dash.
+const BLOCK = new RegExp(`^( *(?:- )?)${KEY} (?:\\||\\|-|>-)$`);
+const PERMISSION = /^( *)([\w-]+):\s*(.*?)(?:\s+#.*)?$/;
+const EXPRESSION = /\$\{\{(?:'[^']*'|[^'}]|\}(?!\}))*\}\}/g;
 const FLOW_START = new RegExp(`^ *${KEY} *\\[$`);
 
 const WRITE_ACCESS = new Set([
@@ -50,6 +53,7 @@ function accessFailures(file, structure) {
   const failures = [];
   let job = null;
   let inJobs = false;
+  let grants = null;
   for (const { number, text } of structure) {
     const top = /^([\w-]+):/.exec(text)?.[1];
     if (top) {
@@ -57,7 +61,15 @@ function accessFailures(file, structure) {
       job = null;
     }
     if (inJobs) job = /^ {2}([\w-]+):/.exec(text)?.[1] ?? job;
-    const access = /^ *([\w-]+): (?:write|write-all|admin)\b/.exec(text)?.[1];
+    const [, indent, key, raw] = PERMISSION.exec(text) ?? ["", "", "", ""];
+    if (grants !== null && text.search(/\S/) <= grants) grants = null;
+    const value = raw.replaceAll(/["']/g, "").trim();
+    const reads =
+      grants === null && key !== "permissions"
+        ? !/^(?:write|write-all|admin)\b/.test(value)
+        : /^(?:read|none|read-all|\{\}|)$/.test(value) && !(grants !== null && value === "");
+    if (key === "permissions" && value === "") grants = indent.length;
+    const access = reads ? null : key;
     if (access && !WRITE_ACCESS.has(`${file} ${job} ${access}`)) {
       failures.push(`${file}:${number} gives ${job ?? "every job"} write access: ${access}.`);
     }
@@ -92,7 +104,11 @@ export function workflowLayoutFailures(read, listFiles) {
         failures.push(`${file}:${number} must name each secret instead of passing them on.`);
       }
     }
-    for (const [expression] of source.matchAll(/\$\{\{[\s\S]*?\}\}/g)) {
+    const expressions = [...source.matchAll(EXPRESSION)];
+    if (expressions.length !== source.split("${{").length - 1) {
+      failures.push(`${file} has an expression that can't be read to its end.`);
+    }
+    for (const [expression] of expressions) {
       if (/\bsecrets\b/i.test(expression.replaceAll(/\bsecrets\.[A-Z][A-Z\d_]*\b/g, ""))) {
         failures.push(`${file} must read a secret as secrets.NAME: ${expression}`);
       }
