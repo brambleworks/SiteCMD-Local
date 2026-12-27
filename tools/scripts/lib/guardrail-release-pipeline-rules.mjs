@@ -379,7 +379,7 @@ export function releasePipelineSafetyFailures(read) {
   );
 
   check(
-    buildJob.includes("tool: cargo-license") &&
+    buildJob.includes("cargo install cargo-license --version 0.7.0 --locked") &&
       buildCliScript.includes("cargo license --manifest-path") &&
       buildCliScript.includes('"$GITHUB_WORKSPACE/THIRD_PARTY_DEPENDENCIES.json"') &&
       buildCliScript.includes('"$GITHUB_WORKSPACE/THIRD_PARTY_LICENSES.txt"') &&

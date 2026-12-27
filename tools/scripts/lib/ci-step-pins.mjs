@@ -234,7 +234,13 @@ export function checkToolPins(file, steps, failures) {
   for (const [job, jobSteps] of steps) {
     for (const step of jobSteps) {
       if (!/^taiki-e\/install-action@/i.test(scalar(step.get("uses")) ?? "")) continue;
-      const tools = scalar(children(step.get("with")).get("tool")) ?? "";
+      const inputs = children(step.get("with"));
+      if (scalar(inputs.get("fallback")) !== "none") {
+        failures.push(
+          `${file} job ${job} must set fallback: none on taiki-e/install-action, which otherwise downloads a tool it has no checksum for.`,
+        );
+      }
+      const tools = scalar(inputs.get("tool")) ?? "";
       for (const tool of tools.trim().split(/[\s,]+/)) {
         if (/^[\w-]+@\d+\.\d+\.\d+$/.test(tool)) continue;
         failures.push(

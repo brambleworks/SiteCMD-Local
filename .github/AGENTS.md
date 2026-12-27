@@ -109,6 +109,8 @@ the local pack.
 
 - Every third-party action is pinned to a commit SHA with an exact version comment (vX.Y.Z), and Rust is
   installed with rustup: `/tools/scripts/lib/ci-step-pins.mjs`.
+- `taiki-e/install-action` runs with `fallback: none`, so it installs only tools it has a checksum for.
+  The release builds `cargo-license` from crates.io instead: `/tools/scripts/lib/ci-step-pins.mjs`.
 - Runner labels are literal and versioned, never `-latest`: `/tools/scripts/lib/guardrail-workflow-pins.mjs`.
 - Linux release targets use musl and the Alpine smoke image pins its tag and SHA-256 digest.
   CI passes the x86_64 musl binary to the smoke script and runs the arm64 musl binary with

@@ -5,7 +5,7 @@ test "$(jq -r '.source_commit' release-candidate/manifest.json)" = \
   "$EXPECTED_SOURCE_COMMIT"
 
 safe_name() {
-  printf '%s' "$1" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
 }
 
 mkdir -p signing-input
@@ -13,7 +13,8 @@ mkdir -p signing-input
 count=0
 for fragment in unsigned/unsigned-platform-*/fragment.json; do
   src=$(dirname "$fragment")
-  if find "$src" -maxdepth 1 -type l | grep -q .; then
+  links=$(find "$src" -maxdepth 1 -type l)
+  if [ -n "$links" ]; then
     echo "::error::Signer input contains a symbolic link: $src"
     exit 1
   fi

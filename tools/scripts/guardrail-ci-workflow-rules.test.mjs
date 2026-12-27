@@ -231,6 +231,26 @@ it.each(["cargo-audit", "cargo-audit@latest", "cargo-audit@0.19"])(
   },
 );
 
+it.each(["", "          fallback: cargo-binstall", "          fallback: none"])(
+  "allows the install Action only without a fallback: %s",
+  (fallback) => {
+    // Bug: The release ran cargo-license from a prebuilt download that nothing had checked.
+    const file = directory + "/dependency-audit.yml";
+    const source = [
+      "on: workflow_dispatch",
+      "jobs:",
+      "  advisories:",
+      "    steps:",
+      "      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1",
+      "        with:",
+      "          tool: cargo-audit@0.22.1",
+      fallback,
+    ].join("\n");
+    const failures = fixture({ [file]: source }).filter((failure) => failure.includes("fallback"));
+    expect(failures).toHaveLength(fallback.endsWith("none") ? 0 : 1);
+  },
+);
+
 it.each([
   ["rust", "install the pinned Rust toolchain"],
   ["fetch", "run cargo fetch --locked for apps/desktop/src-tauri"],
