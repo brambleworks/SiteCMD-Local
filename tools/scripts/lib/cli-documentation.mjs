@@ -25,10 +25,15 @@ export function cliDocumentationFailures(read, exists, commands) {
   const source = read("README.md");
   const invocations = [
     ...[...source.matchAll(/`sitecmd ([^`\n]+)`/g)].map((match) => match[1]),
-    ...[
-      ...source.matchAll(/^(?:sitecmd |pnpm sitecmd -- |npx (?:@sitecmd\/cli|sitecmd) )([^\n]+)/gm),
-    ].map((match) => match[1]),
+    ...[...source.matchAll(/^(?:sitecmd |pnpm sitecmd -- |npx @sitecmd\/cli )([^\n]+)/gm)].map(
+      (match) => match[1],
+    ),
   ];
+  for (const path of ["README.md", "packaging/npm/cli/README.md"]) {
+    // Another publisher owns the npm package named sitecmd.
+    if (/\bnpx (?:--?\S+ )*sitecmd\b/.test(read(path)))
+      failures.push(`${path} must run npx @sitecmd/cli, not npx sitecmd.`);
+  }
   const documented = new Set();
   const documentedFlags = new Map();
   for (const invocation of invocations) {

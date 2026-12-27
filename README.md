@@ -31,6 +31,10 @@ npx @sitecmd/cli login
 npx @sitecmd/cli scan --url https://example.com
 ```
 
+`npx` uses the `node_modules` folder and the `.npmrc` file of the folder you run it in, so a
+checkout can choose which program runs. To audit code you don't trust, use the standalone binary,
+or run `npx` from another folder and pass the path of the checkout.
+
 `audit` runs Code Scan on a source checkout. Local Code Scan is free and needs
 no account, license, local database, or connected-service credential. Public
 sites use SiteCMD's hosted scanner: run `sitecmd login`, or set
@@ -101,7 +105,7 @@ lockfile names:
 
 ```bash
 npm install --save-dev @sitecmd/cli
-npx sitecmd audit . --format github --fail-on high
+npx @sitecmd/cli audit . --format github --fail-on high
 ```
 
 Two GitHub Actions ship in this repository:
