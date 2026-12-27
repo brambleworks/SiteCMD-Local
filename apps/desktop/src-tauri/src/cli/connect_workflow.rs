@@ -8,6 +8,7 @@ use sitecmd_protocol::sync::wire::{GitBranch, WorkflowPath};
 use super::connect::{notice, read_answer};
 use super::connect_repo::git;
 use crate::connected_codes::CiTokenRequest;
+use crate::core::safe_fs::{open_project_dir, open_project_subdir};
 
 const WORKFLOW_DIR: &str = ".github/workflows";
 const ADD_WORKFLOW: &str = "Add one using the example at https://github.com/brambleworks/SiteCMD-Local#example-github-actions-workflow, then run sitecmd connect again.";
@@ -90,8 +91,9 @@ fn origin_branch(root: &Path) -> Option<String> {
 
 fn workflows(root: &Path) -> Result<Vec<WorkflowPath>, String> {
     let read_failed = |_| "SiteCMD couldn't read .github/workflows.";
-    let directory = root.join(WORKFLOW_DIR);
-    let entries = match directory.read_dir() {
+    let directory =
+        open_project_dir(root).and_then(|root| open_project_subdir(&root, Path::new(WORKFLOW_DIR)));
+    let entries = match directory.and_then(|directory| directory.entries()) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(read_failed(error).into()),
@@ -111,4 +113,29 @@ fn workflows(root: &Path) -> Result<Vec<WorkflowPath>, String> {
     }
     files.sort_unstable();
     Ok(files)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_linked_workflow_folder_is_not_read() {
+        // Bug: A committed link listed another folder's files, and on Windows it reaches a network
+        // path.
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("ci.yml"), "").unwrap();
+        std::fs::create_dir(root.path().join(".github")).unwrap();
+        let folder = root.path().join(WORKFLOW_DIR);
+        assert_eq!(workflows(root.path()), Ok(Vec::new()));
+        std::os::unix::fs::symlink(outside.path(), &folder).unwrap();
+        assert!(workflows(root.path()).is_err());
+
+        std::fs::remove_file(&folder).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("ci.yml"), "").unwrap();
+        let found = workflows(root.path()).unwrap();
+        assert_eq!(found[0].as_str(), ".github/workflows/ci.yml");
+    }
 }

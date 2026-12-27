@@ -51,8 +51,8 @@ pub const HTTP_CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Local database inspection must not stall Code Scan during socket setup.
 pub const CODE_SCAN_DATABASE_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Maximum wait for the PostgreSQL handshake and schema queries together.
-pub const POSTGRES_INSPECTION_TIMEOUT: Duration = Duration::from_secs(30);
+/// Maximum time for one local database's inspection, from its connection to its last query.
+pub const DATABASE_INSPECTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Shared outbound User-Agent built from the shipped version.
 pub static USER_AGENT: std::sync::LazyLock<String> =
@@ -82,6 +82,9 @@ pub const CONNECTED_RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
 
 /// Combined size limit for SQLite schema inspection inputs.
 pub const SQLITE_INSPECTION_MAX_BYTES: u64 = 50_000_000;
+
+/// Text that one SQLite inspection may keep. An expression can make much more than the file holds.
+pub const SQLITE_INSPECTION_MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
 #[cfg(test)]
 pub const CREDENTIAL_LOCK_TEST_WAIT: Duration = Duration::from_millis(500);

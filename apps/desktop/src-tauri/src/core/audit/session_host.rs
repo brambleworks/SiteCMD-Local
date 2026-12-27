@@ -1,6 +1,7 @@
 use sitecmd_engine_host::wants::{self, HostIo, ReadBudget};
+use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
 use sitecmd_protocol::engine_abi::{
-    AuditFailure, AuditFileOffer, AuditReport, BodyRef, RelPath, SessionBegin, Want, WantAnswer,
+    AuditFailure, AuditFileOffer, AuditReport, BodyRef, SessionBegin, Want, WantAnswer,
 };
 
 pub(in crate::core) mod report;
@@ -13,8 +14,8 @@ use sitecmd_protocol::engine_abi::{Done, Step};
 pub struct SessionReport {
     pub report: AuditReport,
     pub files: Vec<AuditFileOffer>,
-    /// Source files that the module never asked for because it had reached its file limit.
-    pub past_limit: Vec<RelPath>,
+    /// Files that went unread before or after the module could ask for them.
+    pub unread: Vec<CodeScanCoverageEntry>,
 }
 
 pub(in crate::core) fn read_budget(remaining_text_bytes: u64) -> ReadBudget {

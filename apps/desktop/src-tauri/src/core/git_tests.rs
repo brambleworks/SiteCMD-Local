@@ -112,7 +112,7 @@ fn hardened_git_ignores_a_planted_fsmonitor_hook() {
 #[test]
 fn hardened_command_neutralizes_config_and_rebuilds_the_environment() {
     let repo = make_repo("hardened-env");
-    let command = hardened_git_command(&repo, &["status", "--porcelain"]);
+    let command = hardened_git_command(&repo, &["status", "--porcelain"]).unwrap();
     let args: Vec<String> = command
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -202,7 +202,7 @@ fn a_repository_cannot_allow_a_transport() {
         &["config", "--local", "protocol.file.allow", "always"]
     )
     .is_some());
-    let list = || hardened_git_command(&repo, &["ls-remote", other.to_str().unwrap()]);
+    let list = || hardened_git_command(&repo, &["ls-remote", other.to_str().unwrap()]).unwrap();
     let mut without_allow_list = list();
     without_allow_list.env_remove("GIT_ALLOW_PROTOCOL");
     assert!(bounded_git_stdout(without_allow_list, MAX_GIT_OUTPUT_BYTES).is_some());
@@ -220,13 +220,14 @@ fn a_planted_bare_repository_is_not_used() {
     }
     fs::write(planted.join("HEAD"), "ref: refs/heads/main\n").unwrap();
     fs::write(planted.join("config"), "[core]\n\tworktree = ..\n").unwrap();
-    let mut without_setting = git_command(&planted);
+    let mut without_setting = git_command(&planted).unwrap();
     without_setting.args(["rev-parse", "--git-dir"]);
     let seen = bounded_git_stdout(without_setting, MAX_GIT_OUTPUT_BYTES);
     assert_eq!(seen.as_deref(), Some(&b".\n"[..]));
 
     assert_eq!(run_git(&planted, &["rev-parse", "--git-dir"]), None);
     assert_eq!(index_paths(&planted), None);
+    assert!(hooks_dir(&planted).is_err());
     assert!(index_paths(&repo).is_some());
 }
 
@@ -248,7 +249,8 @@ fn a_clean_checkout_with_a_submodule_stays_clean() {
             submodule.to_str().unwrap(),
             "theme",
         ],
-    );
+    )
+    .unwrap();
     add.env_remove("GIT_ALLOW_PROTOCOL");
     assert!(
         bounded_git_stdout(add, MAX_GIT_OUTPUT_BYTES).is_some(),
@@ -397,8 +399,90 @@ fn the_index_of_a_checkout_that_another_user_owns_is_readable() {
         command.env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1");
         command.output().unwrap()
     };
-    assert!(!output(hardened_git_command(root.path(), &["ls-files"]))
-        .status
-        .success());
-    assert_eq!(output(index_command(root.path())).stdout, b"tracked.ts\0");
+    assert!(
+        !output(hardened_git_command(root.path(), &["ls-files"]).unwrap())
+            .status
+            .success()
+    );
+    assert_eq!(
+        output(index_command(root.path()).unwrap()).stdout,
+        b"tracked.ts\0"
+    );
+}
+
+#[test]
+fn a_folded_path_ignores_where_a_word_ends() {
+    // Bug: Lowercasing a whole word ends it in another sigma, so an ignore rule could hide a tracked
+    // file whose index spelling differs in case only.
+    assert_eq!(
+        folded_path("D\u{3a3}/a".as_bytes()),
+        folded_path("d\u{3c3}/A".as_bytes())
+    );
+}
+
+#[test]
+fn a_checkout_that_names_a_network_path_starts_no_git() {
+    // Bug: An archive's .git named a server's share, and Windows signed in to it when an audit
+    // started Git.
+    let safe = [
+        (
+            "config",
+            "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = //server/share/a.git\n",
+        ),
+        ("config", "[include]\n\tpath = ../../shared.cfg\n"),
+        ("objects/info/alternates", "../../other/objects\n"),
+    ];
+    let network = [
+        ("config", "[include]\n\tpath = //server/share/x\n"),
+        ("config", "[include] path = \"\\\\\\\\server\\\\share\"\n"),
+        (
+            "config",
+            "[includeIf \"gitdir:a=b\"]\n\tpath=/\\\n/server/share\n",
+        ),
+        ("config", "[core]\n\tworktree = \"/\"/server/share\n"),
+        ("config", "[include]\n\tpath = ../nested.cfg\n"),
+        ("config.worktree", "[core]\n\tworktree = //server/share\n"),
+        ("commondir", "//server/share\n"),
+        ("objects/info/alternates", "\\\\server\\share\n"),
+    ];
+    for (cases, expected) in [(&safe[..], false), (&network[..], true)] {
+        for (file, text) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join(".git").join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::create_dir_all(root.path().join("app")).unwrap();
+            fs::write(
+                root.path().join("nested.cfg"),
+                "[include]\npath = //server/x\n",
+            )
+            .unwrap();
+            fs::write(path, text).unwrap();
+            let start = root.path().join("app");
+            assert_eq!(git_command(&start).is_none(), expected, "{file}: {text}");
+        }
+    }
+}
+
+#[test]
+fn a_git_file_that_names_a_network_path_starts_no_git() {
+    for (text, expected) in [
+        ("gitdir: //server/share/x\n", true),
+        ("gitdir: \\\\server\\share\\x\n", true),
+        ("gitdir: ../real\n", false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join(".git"), text).unwrap();
+        assert_eq!(git_command(root.path()).is_none(), expected, "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_inside_the_git_folder_is_found() {
+    let root = tempfile::tempdir().unwrap();
+    let heads = root.path().join("refs/heads");
+    fs::create_dir_all(&heads).unwrap();
+    assert!(!super::super::git_reach::holds_link(root.path(), 4));
+    std::os::unix::fs::symlink("//server/share", heads.join("main")).unwrap();
+    assert!(super::super::git_reach::holds_link(root.path(), 4));
 }

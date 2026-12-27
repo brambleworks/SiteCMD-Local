@@ -50,7 +50,8 @@ fn an_absolute_audit_output_inside_the_project_refuses_a_linked_parent() {
     let project = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let checkout = project.path().join("checkout");
-    std::fs::create_dir(&checkout).unwrap();
+    std::fs::create_dir_all(checkout.join("app")).unwrap();
+    std::fs::create_dir(checkout.join(".git")).unwrap();
     std::os::unix::fs::symlink(outside.path(), checkout.join("reports")).unwrap();
     std::os::unix::fs::symlink(&checkout, project.path().join("alias")).unwrap();
 
@@ -58,6 +59,12 @@ fn an_absolute_audit_output_inside_the_project_refuses_a_linked_parent() {
         let output = spelling.join("reports/nested/results.json");
         let error = write_report(&output, "report", &checkout).unwrap_err();
         assert!(error.contains("symbolic link"), "{error}");
+        // An audit of a subfolder still belongs to the same checkout.
+        let error = write_report(&output, "report", &checkout.join("app")).unwrap_err();
+        assert!(error.contains("symbolic link"), "{error}");
+        let dotted = spelling.join("app/../reports/nested/results.json");
+        let error = write_report(&dotted, "report", &checkout).unwrap_err();
+        assert!(error.contains("`..`"), "{error}");
         let safe = spelling.join("safe/results.json");
         write_report(&safe, "report", &checkout).unwrap();
         assert_eq!(std::fs::read_to_string(&safe).unwrap(), "report");
@@ -202,6 +209,28 @@ fn audit_refuses_to_write_the_report_over_its_baseline() {
     let error = run_audit(&args).unwrap_err();
     assert!(error.contains("cannot name the --baseline file"), "{error}");
     assert_eq!(std::fs::read_to_string(path).unwrap(), "kept");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_baseline_is_refused_before_anything_resolves_it() {
+    // Bug: The check for one file under two names followed a committed baseline link, which reaches
+    // a network path on Windows.
+    let dir = TempDir::new().unwrap();
+    let output = dir.path().join("report.json");
+    let baseline = dir.path().join("baseline.json");
+    std::fs::write(&output, "{}").unwrap();
+    std::os::unix::fs::symlink(&output, &baseline).unwrap();
+    let args = AuditArgs {
+        project_path: dir.path().to_path_buf(),
+        format: CodeScanReportFormat::Json,
+        fail_on: None,
+        output: Some(output),
+        baseline: Some(baseline),
+        inspect_local_databases: false,
+    };
+    let error = run_audit(&args).unwrap_err();
+    assert!(error.starts_with("Could not read the file"), "{error}");
 }
 
 #[cfg(unix)]

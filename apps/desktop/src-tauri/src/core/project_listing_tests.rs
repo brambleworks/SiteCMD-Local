@@ -530,12 +530,33 @@ fn committed_paths_that_the_walk_skips_are_named() {
     git(&path.join("sub"), &["commit", "--quiet", "-m", "Add"]);
     fs::write(path.join(".git/info/exclude"), "node_modules\n").unwrap();
     git(path, &["add", "."]);
+    // A submodule that nobody fetched is an empty folder.
+    git(
+        path,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000,e69de29bb2d1d6434b8b29ae775ad8c2e48c5391,theme",
+        ],
+    );
+    fs::create_dir(path.join("theme")).unwrap();
+    fs::create_dir(path.join("empty")).unwrap();
     symlink("notes.txt", path.join("untracked.php")).unwrap();
 
     let listing = list_project(path).unwrap();
     assert_eq!(
         listing.unread_committed(),
-        ["admin.php", "api", "sub", "app/build", "web/core"]
+        [
+            "sub",
+            "theme",
+            "app/build",
+            "web/core",
+            "admin.php",
+            "alias",
+            "api",
+            "app/same.ts"
+        ]
     );
     assert!(!listing.index_unavailable());
 }
@@ -610,6 +631,16 @@ fn an_index_with_another_spelling_still_counts_as_tracked() {
         .map(|entry| entry.ignored)
         .collect();
     assert_eq!(ignored, [false]);
+    // The engine asks about a file by its name on disk.
+    assert!(listing.tracks(Path::new("caf\u{e9}/route.ts")).unwrap());
+    assert!(!listing.tracks(Path::new("caf\u{e9}/other.ts")).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backslash_in_a_file_name_is_not_a_folder() {
+    // Bug: A finding in `src\a.ts` was reported in `src/a.ts`, which no rule had flagged.
+    assert_eq!(native_path(Path::new("src\\a.ts")), "src\\a.ts");
 }
 
 #[cfg(unix)]

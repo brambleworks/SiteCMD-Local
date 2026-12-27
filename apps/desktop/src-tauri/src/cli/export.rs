@@ -56,22 +56,36 @@ pub(super) fn export_scan(
     std::fs::create_dir_all(sitecmd_dir)
         .map_err(|e| format!("failed to create {}: {}", sitecmd_dir.display(), e))?;
 
-    write_file(sitecmd_dir, "issues.md", &build_issues_md(&sanitized))?;
-    write_file(sitecmd_dir, "issues.json", &build_issues_json(&sanitized)?)?;
-    write_file(sitecmd_dir, "rules.md", &build_rules_md(&sanitized))?;
+    // The baseline comes first, so a checkout that blocks one of the others can't stop it.
     super::saved_scan::write(
         sitecmd_dir,
         &build_last_scan_json(&sanitized, Some(requested_url))?,
-    )
+    )?;
+    write_file(sitecmd_dir, "issues.md", &build_issues_md(&sanitized))?;
+    write_file(sitecmd_dir, "issues.json", &build_issues_json(&sanitized)?)?;
+    write_file(sitecmd_dir, "rules.md", &build_rules_md(&sanitized))
 }
 
-pub(super) fn export_native_scan(sitecmd_dir: &Path, scan: &ScanResult, requested_url: &url::Url) {
+/// Save a scan that the command can go on without.
+pub(super) fn save_or_warn(sitecmd_dir: &Path, scan: &ScanResult, requested_url: &url::Url) {
+    if let Err(error) = export_native_scan(sitecmd_dir, scan, requested_url) {
+        eprintln!(
+            "Warning: failed to export scan results: {}",
+            crate::terminal_text::clean(&error)
+        );
+    }
+}
+
+/// Save a check's scan, unless the folder holds a hosted report.
+pub(super) fn export_native_scan(
+    sitecmd_dir: &Path,
+    scan: &ScanResult,
+    requested_url: &url::Url,
+) -> Result<(), String> {
     if super::hosted::report::read_artifact(sitecmd_dir).is_ok() {
-        return;
+        return Ok(());
     }
-    if let Err(e) = export_scan(sitecmd_dir, scan, requested_url) {
-        eprintln!("Warning: failed to export scan results: {}", e);
-    }
+    export_scan(sitecmd_dir, scan, requested_url)
 }
 
 #[cfg(test)]

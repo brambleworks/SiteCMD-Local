@@ -80,6 +80,10 @@ fn init_refuses_linked_and_oversized_package_metadata() {
     assert_eq!(output.status.code(), Some(2), "{}", rendered(&output));
     assert!(rendered(&output).contains("no URL found"));
     assert!(!project.dir.path().join(".sitecmd").exists());
+
+    // Bug: `exists` followed a committed link, which can lead to a network path on Windows.
+    std::os::unix::fs::symlink("missing", project.dir.path().join(".sitecmd")).unwrap();
+    assert!(rendered(&init()).contains("already initialized"));
 }
 
 #[test]

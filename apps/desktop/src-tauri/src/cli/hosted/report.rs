@@ -138,18 +138,14 @@ fn claim_dir(dir: &Path) -> Result<(), String> {
 fn write_artifact(dir: &Path, artifact: &Artifact) -> Result<(), String> {
     claim_dir(dir)?;
     let json = serde_json::to_string_pretty(artifact).map_err(|error| error.to_string())?;
-    super::export::write(dir, &artifact.hosted)?;
-    crate::cli::saved_scan::write(dir, &json)
+    crate::cli::saved_scan::write(dir, &json)?;
+    super::export::write(dir, &artifact.hosted)
 }
 
-pub(super) fn export_artifact(dir: &Path, artifact: &Artifact) -> bool {
-    match write_artifact(dir, artifact) {
-        Ok(()) => true,
-        Err(error) => {
-            eprintln!("Warning: failed to export scan results: {error}");
-            false
-        }
-    }
+pub(super) fn export_artifact(dir: &Path, artifact: &Artifact) -> Result<(), String> {
+    write_artifact(dir, artifact).inspect_err(|error| {
+        eprintln!("Warning: failed to export scan results: {}", clean(error));
+    })
 }
 
 #[derive(Serialize)]
@@ -453,7 +449,7 @@ pub(super) fn finish(
         eprintln!("{}", scan::NO_EARLIER_SCAN);
     }
     let exported =
-        args.categories.is_none() && dir.is_some_and(|dir| export_artifact(dir, &artifact));
+        args.categories.is_none() && dir.is_some_and(|dir| export_artifact(dir, &artifact).is_ok());
     if let Some(json) = json {
         println!("{json}");
     } else {

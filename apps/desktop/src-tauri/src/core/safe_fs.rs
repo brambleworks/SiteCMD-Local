@@ -88,7 +88,7 @@ pub(super) fn project_path_is_symlink(root: &Dir, relative: &Path) -> bool {
     }
 }
 
-pub(super) fn open_project_subdir(root: &Dir, relative: &Path) -> io::Result<Dir> {
+pub(crate) fn open_project_subdir(root: &Dir, relative: &Path) -> io::Result<Dir> {
     let ProjectPath::Entry(parent, name) = project_path(root, relative)? else {
         return Err(io::ErrorKind::InvalidInput.into());
     };

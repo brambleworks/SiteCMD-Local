@@ -32,7 +32,8 @@ and outbound URL policy, credentials, and the client for the connected service. 
 - `audit_log.rs`: inline best-effort JSONL appends for sensitive operations.
 - `app_identity.rs`: the per-user storage directory and owner-only file writes. It ignores an empty or
   relative `HOME`, `XDG_DATA_HOME`, `LOCALAPPDATA` or `APPDATA`, which would name a folder in the project.
-- `constants.rs`: timeouts, limits, and tuning values.
+- `constants.rs`: timeouts, limits, and tuning values, including the time and text limits for one
+  local database inspection.
 - `terminal_text.rs`: shared cleaning of file and service text for terminal and CI log output, and
   the JSON printer that escapes what a terminal or a CI runner would obey.
 - `time.rs`: the native clock helpers `now_utc` and `now_millis`.

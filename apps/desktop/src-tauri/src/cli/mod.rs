@@ -209,19 +209,45 @@ impl CliConfig {
 /// Returns the path to the `.sitecmd/` directory if found, or `None`.
 pub fn find_config_dir() -> Option<PathBuf> {
     let start = std::env::current_dir().ok()?;
-    let mut current: &Path = &start;
-    loop {
-        let candidate = current.join(".sitecmd");
+    #[cfg(unix)]
+    let last = None;
+    #[cfg(not(unix))]
+    let last = Some(last_searched_folder(&start));
+    config_dir_above(&start, last)
+}
+
+/// A path as a message shows it. A checkout chooses its folder names, and Git allows control
+/// characters in them.
+pub(crate) fn shown_path(path: &Path) -> String {
+    crate::terminal_text::clean(&path.display().to_string())
+}
+
+fn config_dir_above(start: &Path, last: Option<&Path>) -> Option<PathBuf> {
+    for folder in start.ancestors() {
+        let candidate = folder.join(".sitecmd");
         if let Ok(metadata) = std::fs::symlink_metadata(&candidate) {
             if metadata.is_symlink() {
                 return None;
             }
-            if metadata.is_dir() && trusted_owner(&metadata, &start) {
+            if metadata.is_dir() && trusted_owner(&metadata, start) {
                 return Some(candidate);
             }
         }
-        current = current.parent()?;
+        if last == Some(folder) {
+            break;
+        }
     }
+    None
+}
+
+/// Where the search ends without an owner to compare: the top folder of a repository that Git
+/// itself accepts, which it does by its owner, or else the starting folder.
+#[cfg(any(test, not(unix)))]
+fn last_searched_folder(start: &Path) -> &Path {
+    let accepted = crate::core::git::top_dir(start).is_ok();
+    crate::core::git::checkout_top(start)
+        .filter(|_| accepted)
+        .unwrap_or(start)
 }
 
 /// Another user can plant `.sitecmd/` in a shared ancestor such as `/tmp`. Accept a folder
@@ -379,6 +405,29 @@ mod tests {
         if unsafe { libc::geteuid() } != 0 {
             assert!(!super::trusted_owner(&roots, home.path()));
         }
+    }
+
+    #[test]
+    fn a_search_without_owners_stays_in_the_repository() {
+        // Bug: On Windows, a .sitecmd that another user made in the root of a drive chose the site
+        // for every project without its own.
+        let shared = tempfile::tempdir().unwrap();
+        let repository = shared.path().join("repository");
+        let folder = repository.join("app");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir(shared.path().join(".sitecmd")).unwrap();
+        let found =
+            |start| super::config_dir_above(start, Some(super::last_searched_folder(start)));
+        assert_eq!(found(&folder), None);
+
+        let git = std::process::Command::new("git")
+            .current_dir(&repository)
+            .args(["init", "--quiet"])
+            .status();
+        assert!(git.unwrap().success());
+        assert_eq!(found(&folder), None);
+        std::fs::create_dir(repository.join(".sitecmd")).unwrap();
+        assert_eq!(found(&folder), Some(repository.join(".sitecmd")));
     }
 
     #[test]

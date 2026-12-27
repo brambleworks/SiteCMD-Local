@@ -5,7 +5,7 @@ use sitecmd_protocol::engine_abi::{
     SchemaIndex, SchemaIndexExpression, SchemaSnapshot, SchemaSource,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio_postgres::types::ToSql;
 use tokio_postgres::{Client, Config as PostgresConfig, NoTls, Row, Transaction};
 
@@ -15,24 +15,8 @@ const POSTGRES_MAX_INDEX_KEYS: i16 = 32;
 pub(in crate::core) fn inspect_local_postgres_database(
     target: &PostgresTarget,
     drizzle: &DrizzleMigrations,
-    audit_deadline: Option<Instant>,
+    deadline: Instant,
 ) -> Option<SchemaSnapshot> {
-    inspect_with_timeout(
-        target,
-        drizzle,
-        crate::constants::POSTGRES_INSPECTION_TIMEOUT,
-        audit_deadline,
-    )
-}
-
-fn inspect_with_timeout(
-    target: &PostgresTarget,
-    drizzle: &DrizzleMigrations,
-    timeout: Duration,
-    audit_deadline: Option<Instant>,
-) -> Option<SchemaSnapshot> {
-    let deadline = Instant::now() + timeout;
-    let deadline = audit_deadline.map_or(deadline, |audit| audit.min(deadline));
     // A separate runtime lets the synchronous host wait without nesting Tokio runtimes.
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -92,9 +76,10 @@ async fn read_schema(
         .start()
         .await
         .ok()?;
-    // Deparse user-defined functions with their schema qualifiers.
+    // Deparse user-defined functions with their schema qualifiers. A row security policy could run
+    // another role's functions as this one, so PostgreSQL refuses such a table instead.
     transaction
-        .batch_execute("SET LOCAL search_path = pg_catalog")
+        .batch_execute("SET LOCAL search_path = pg_catalog; SET LOCAL row_security = off")
         .await
         .ok()?;
 
@@ -115,8 +100,8 @@ async fn read_schema(
 
     let migration_tables = table_rows
         .iter()
-        .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
-        .collect::<Vec<_>>();
+        .map(table_key)
+        .collect::<Option<Vec<_>>>()?;
 
     let has_prisma_migrations_table = migration_tables
         .iter()
@@ -340,8 +325,7 @@ fn table_key(row: &Row) -> Option<TableKey> {
 }
 
 fn postgres_config(connection_url: &str) -> Result<PostgresConfig, String> {
-    let mut config =
-        crate::core::database_targets::validated_local_postgres_config(connection_url)?;
+    let mut config = crate::core::database_targets::local_postgres_connection(connection_url)?;
     config.connect_timeout(crate::constants::CODE_SCAN_DATABASE_CONNECT_TIMEOUT);
     Ok(config)
 }
@@ -354,7 +338,7 @@ fn quote_postgres_identifier(value: &str) -> String {
 mod tests {
     use crate::constants::CODE_SCAN_DATABASE_CONNECT_TIMEOUT;
     use crate::core::database_snapshot::postgres::{
-        inspect_local_postgres_database, inspect_with_timeout, lowered_column, postgres_config,
+        inspect_local_postgres_database, lowered_column, postgres_config,
     };
     use crate::core::database_snapshot::DrizzleMigrations;
     use crate::core::database_targets::PostgresTarget;
@@ -368,46 +352,38 @@ mod tests {
 
         const SHORT: Duration = Duration::from_millis(200);
         const HARNESS_TIMEOUT: Duration = Duration::from_secs(3);
-        for audit_expires_first in [false, true] {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let target = PostgresTarget {
-                absolute_path: PathBuf::from("/tmp/.env.local"),
-                relative_path: ".env.local".into(),
-                connection_url: format!(
-                    "postgres://{}?sslmode=disable",
-                    listener.local_addr().unwrap()
-                ),
-                database_name: None,
-                host: None,
-            };
-            let inspection = tokio::task::spawn_blocking(move || {
-                let (timeout, audit_deadline) = if audit_expires_first {
-                    (HARNESS_TIMEOUT * 2, Some(Instant::now() + SHORT))
-                } else {
-                    (SHORT, None)
-                };
-                inspect_with_timeout(
-                    &target,
-                    &DrizzleMigrations::default(),
-                    timeout,
-                    audit_deadline,
-                )
-            });
-            let test_deadline = Instant::now() + HARNESS_TIMEOUT;
-            let startup = tokio::time::timeout_at(test_deadline.into(), async {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut startup = Vec::new();
-                stream.read_to_end(&mut startup).await.unwrap();
-                startup
-            })
-            .await
-            .expect("the inspection closes the socket before the server times out");
-            assert!(
-                !startup.is_empty(),
-                "the client initiated the startup handshake"
-            );
-            assert!(inspection.await.unwrap().is_none());
-        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = PostgresTarget {
+            absolute_path: PathBuf::from("/tmp/.env.local"),
+            relative_path: ".env.local".into(),
+            connection_url: format!(
+                "postgres://{}?sslmode=disable",
+                listener.local_addr().unwrap()
+            ),
+            database_name: None,
+            host: None,
+        };
+        let inspection = tokio::task::spawn_blocking(move || {
+            inspect_local_postgres_database(
+                &target,
+                &DrizzleMigrations::default(),
+                Instant::now() + SHORT,
+            )
+        });
+        let test_deadline = Instant::now() + HARNESS_TIMEOUT;
+        let startup = tokio::time::timeout_at(test_deadline.into(), async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut startup = Vec::new();
+            stream.read_to_end(&mut startup).await.unwrap();
+            startup
+        })
+        .await
+        .expect("the inspection closes the socket before the server times out");
+        assert!(
+            !startup.is_empty(),
+            "the client initiated the startup handshake"
+        );
+        assert!(inspection.await.unwrap().is_none());
     }
 
     #[test]
@@ -488,7 +464,7 @@ mod tests {
                     host: None,
                 },
                 &DrizzleMigrations::default(),
-                None,
+                crate::core::database_snapshot::inspection_deadline(None),
             )
         });
         assert!(result.is_none());

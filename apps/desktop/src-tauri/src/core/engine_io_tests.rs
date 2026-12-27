@@ -113,6 +113,53 @@ fn dotenv_reads_stop_at_the_shared_scan_text_budget() {
 }
 
 #[test]
+fn a_dotenv_file_that_no_check_reads_is_a_coverage_gap() {
+    // Bug: One NUL byte kept a dotenv file out of the database inspection, and nothing said so.
+    let root = tempdir().unwrap();
+    fs::write(root.path().join(".env.binary"), "A=1\0\n").unwrap();
+    fs::write(root.path().join(".env.large"), "A".repeat(64_001)).unwrap();
+    fs::write(root.path().join(".env.local"), "A=1\n").unwrap();
+    let listing = list_project(root.path()).unwrap();
+    let inputs = crate::core::engine_facts::session_request(
+        &listing,
+        true,
+        0,
+        &|| false,
+        root.path(),
+        100_000,
+    )
+    .unwrap();
+    let mut unread: Vec<_> = inputs
+        .unread
+        .iter()
+        .map(|entry| (entry.relative_path.as_str(), entry.reason))
+        .collect();
+    unread.sort_unstable_by_key(|entry| entry.0);
+    assert_eq!(
+        unread,
+        [
+            (".env.binary", Refusal::NotText),
+            (".env.large", Refusal::TooLarge)
+        ]
+    );
+}
+
+#[test]
+fn a_git_lfs_pointer_is_not_the_file() {
+    // Bug: Without its LFS objects, a checkout holds a small pointer in place of a source file, and
+    // the scan counted the file as read.
+    let root = tempdir().unwrap();
+    let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 9\n";
+    fs::write(root.path().join("app.ts"), pointer).unwrap();
+    fs::write(root.path().join("notes.ts"), format!("// {pointer}")).unwrap();
+    let listing = list_project(root.path()).unwrap();
+    let io = ProjectIo::new(&listing);
+    let read = |name| io.read(&RelPath::parse(name).unwrap(), 1024);
+    assert!(read("app.ts").is_err());
+    assert!(read("notes.ts").is_ok());
+}
+
+#[test]
 fn dotenv_entry_overhead_counts_against_the_scan_text_budget() {
     let root = tempdir().unwrap();
     let content = "A=1\nB=2\nC=3\n";
@@ -611,6 +658,61 @@ fn postgres_live_inventories_configured_drizzle_history() {
         assert!(snapshot.tables.iter().any(|name| name == "MigrationHistory"));
         assert_eq!(snapshot.tables.iter().filter(|name| *name == "MigrationHistory").count(), 1);
     }).unwrap();
+}
+
+#[test]
+#[ignore = "requires SITECMD_POSTGRES_TEST_URL pointing at a localhost Postgres maintenance database"]
+fn postgres_live_runs_no_policy_of_another_role() {
+    // Bug: Reading the migration table ran the row security policy that its owner had written.
+    crate::core::postgres_test_support::with_live_postgres_test_db(
+        "row_policy",
+        |temp, url, client| {
+            client
+                .batch_execute(
+                    "DROP ROLE IF EXISTS sitecmd_policy_reader;
+             CREATE ROLE sitecmd_policy_reader LOGIN PASSWORD 'fixture';
+             CREATE TABLE _prisma_migrations (migration_name TEXT);
+             INSERT INTO _prisma_migrations VALUES ('0001_first');
+             GRANT SELECT ON _prisma_migrations TO sitecmd_policy_reader;",
+                )
+                .unwrap();
+            let mut url = url::Url::parse(url).unwrap();
+            url.set_username("sitecmd_policy_reader").unwrap();
+            url.set_password(Some("fixture")).unwrap();
+            fs::write(
+                temp.path().join(".env.local"),
+                format!("DATABASE_URL={url}\n"),
+            )
+            .unwrap();
+            let project = list_project(temp.path()).unwrap();
+            let mut schema = |change: &str| {
+                client.batch_execute(change).unwrap();
+                let inputs = crate::core::engine_facts::session_request(
+                    &project,
+                    true,
+                    0,
+                    &|| false,
+                    project.root(),
+                    1024,
+                )
+                .unwrap();
+                let io = ProjectIo::with_offers(&project, &inputs.files, &inputs.databases, None);
+                io.database_schema(&inputs.request.options.databases[0])
+            };
+            let open = schema("");
+            let guarded = schema(
+                "ALTER TABLE _prisma_migrations ENABLE ROW LEVEL SECURITY;
+             CREATE POLICY all_rows ON _prisma_migrations USING (true);",
+            );
+            schema("DROP OWNED BY sitecmd_policy_reader; DROP ROLE sitecmd_policy_reader;");
+            assert_eq!(
+                open.unwrap().migration_names.prisma.unwrap(),
+                ["0001_first"]
+            );
+            assert!(guarded.is_none());
+        },
+    )
+    .unwrap();
 }
 
 fn requested_database_snapshot(

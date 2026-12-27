@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Component, Path};
 
 use crate::core::atomic_write::replace_file;
+use crate::core::git::checkout_top;
 use crate::core::safe_fs::open_project_dir;
 
 use crate::core::scan_types::ScanResult;
@@ -25,7 +26,8 @@ pub(in crate::cli) fn write_file(dir: &Path, name: &str, contents: &str) -> Resu
 }
 
 /// Write a file that a command-line option names. Links are followed only above the working
-/// directory and the project: a checkout's own links choose no place to write to.
+/// directory, the project and their Git top folders: a checkout's own links choose no place to
+/// write to.
 pub(in crate::cli) fn write_report_file(
     path: &Path,
     contents: impl AsRef<[u8]>,
@@ -69,13 +71,16 @@ pub(in crate::cli) fn write_report_file(
     replace_file(&dir, name, contents, options, permissions, |_| Ok(()))
 }
 
-/// Split an absolute path at the project or the working directory, however the path spells it.
+/// Split an absolute path at the checkout's top folder, however the path spells it.
 fn below_checkout<'a>(parent: &'a Path, project: Option<&Path>) -> Option<(&'a Path, &'a Path)> {
-    let bases: Vec<_> = [Some(Path::new(".")), project]
-        .into_iter()
-        .flatten()
-        .filter_map(|base| base.canonicalize().ok())
-        .collect();
+    let mut bases = Vec::new();
+    for base in [Some(Path::new(".")), project].into_iter().flatten() {
+        let Ok(base) = base.canonicalize() else {
+            continue;
+        };
+        bases.extend(checkout_top(&base).map(Path::to_owned));
+        bases.push(base);
+    }
     let ancestors: Vec<_> = parent.ancestors().collect();
     // Outermost first, because a link inside the checkout can point back to its top folder.
     let base = ancestors.into_iter().rev().find(|ancestor| {
@@ -83,11 +88,7 @@ fn below_checkout<'a>(parent: &'a Path, project: Option<&Path>) -> Option<(&'a P
             .canonicalize()
             .is_ok_and(|path| bases.contains(&path))
     })?;
-    let below = parent.strip_prefix(base).ok()?;
-    below
-        .components()
-        .all(|component| matches!(component, Component::Normal(_)))
-        .then_some((base, below))
+    Some((base, parent.strip_prefix(base).ok()?))
 }
 
 fn open_report_parent(base: &Path, parent: &Path) -> io::Result<Dir> {
@@ -99,7 +100,7 @@ fn open_report_parent(base: &Path, parent: &Path) -> io::Result<Dir> {
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "relative output must stay beneath the working directory",
+                    "a relative path must stay beneath the working directory, and an absolute path into the project can't contain `..`",
                 ));
             }
         };
@@ -158,6 +159,20 @@ mod tests {
         std::fs::write(&report, "original").unwrap();
         std::fs::set_permissions(&report, std::fs::Permissions::from_mode(0o100)).unwrap();
         write_report_file(&report, Contents(dir.path()), None).unwrap();
+    }
+
+    #[test]
+    fn a_replaced_file_keeps_no_special_mode_bits() {
+        // Bug: A set-user-ID file of another user became a set-user-ID file of whoever replaced it.
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let report = dir.path().join("report.json");
+        std::fs::write(&report, "original").unwrap();
+        std::fs::set_permissions(&report, std::fs::Permissions::from_mode(0o4755)).unwrap();
+        write_report_file(&report, "replacement", None).unwrap();
+        let mode = report.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o755);
     }
 
     #[test]

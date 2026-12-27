@@ -26,7 +26,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - `connect.rs`, `connect_repo.rs`, `connect_workflow.rs`, `connect_secrets.rs`:
   interactive repository approval, baseline, CI token issuance, and secret provisioning.
 - `export.rs` and `export/`: the artifacts a full local scan writes to the project's .sitecmd
-  folder, including last-scan.json, issues.md, issues.json, and rules.md.
+  folder. last-scan.json, the baseline, comes first, then issues.md, issues.json, and rules.md.
 - `saved_scan.rs`: reads and writes last-scan.json, and records its digest in the user's storage
   folder.
 - `impact.rs`, `output.rs`: impact classification and terminal-only suppression details.
@@ -58,9 +58,9 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   name. The report can't replace the baseline file. `gate --outputs` and `engine info --save` use
   the same writer.
 - **Check.** Installed pre-push hooks run when the work-tree root has a .sitecmd directory, and
-  `--install` refuses a work tree without one. Strict local checks start a new baseline when a native
-  artifact has no matching URL digest. A strict check names every new issue, even when the severity
-  gate fails. It stops when the scan that this CLI saved was replaced or removed.
+  `--install` refuses a work tree without one. A strict check passes as a first run only where this CLI
+  saved no scan. It stops when the saved scan is of another site or page, was replaced or removed, or
+  when the new baseline can't be saved. It names every new issue, even when the severity gate fails.
   The severity gate uses `--fail-on` or the project config’s `fail_on` value.
 - **Fix.** For a local finding, `fix.rs` prints the engine module's prompt. For a hosted finding,
   it reads that one check's guide from the connected service when it runs; hosted reports save
@@ -117,7 +117,9 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `artifact_writer_replaces_the_link_without_changing_its_target` in `export/artifacts.rs`
   check linked writes.
 - On Unix, the search for .sitecmd in parent folders skips a folder that belongs to neither the
-  current user nor the owner of the working directory. When the search finds no folder, a hosted scan
+  current user nor the owner of the working directory. On Windows, it ends at the top folder of a
+  repository that Git accepts, or else at the working directory. See
+  `a_search_without_owners_stays_in_the_repository` in `mod.rs`. When it finds no folder, a hosted scan
   creates .sitecmd in the working directory, or saves nothing if that name is already taken. It
   checks the owner again when it saves. See `config_folder_of_another_user_is_not_trusted` in
   `mod.rs`, `a_hosted_scan_never_falls_back_to_a_folder_the_search_refused` in `hosted/tests.rs`,
@@ -132,10 +134,18 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   because a fingerprint counts findings and a new one can take an accepted one's place. See
   `a_baseline_does_not_accept_a_more_severe_finding` in `publication_regressions.rs` and
   `a_suppression_with_a_severity_does_not_accept_a_worse_finding` in `audit_suppressions.rs`.
+- Suppressions stop the audit when Git's index holds another spelling of .sitecmd/config.json, which a
+  disk that ignores case would open instead. See
+  `suppressions_stop_when_git_holds_another_spelling_of_their_file` in `audit_suppressions.rs`.
+- `autofix` refuses a `--path` that goes through a link inside a checkout. See
+  `a_link_in_the_checkout_does_not_choose_the_folder` in `autofix/mod.rs`.
+- `init` follows no link in the folder, a dangling one included. See
+  `init_refuses_linked_and_oversized_package_metadata` in `../../crates/cli/tests/no_desktop_handoff.rs`.
 - A verify command never contains a check ID, because a site chooses part of some IDs. See
   `a_verify_hint_carries_no_shell_text_from_the_site` in `export.rs`.
 - The repository root that `connect`, `gate`, and `connected --submit` use must contain the folder
-  they started from. See `a_repository_cannot_name_another_folder_as_its_root` in `connect_repo.rs`.
+  they started from and be its nearest folder with a `.git` entry. `check --install` applies the same
+  rule. See `a_repository_cannot_name_another_folder_as_its_root` in `connect_repo.rs`.
 - An expired suppression outranks the audit baseline, so `--fail-on` counts its findings again. See
   `standin_an_expired_suppression_fails_the_threshold_despite_the_baseline` in `audit_tests.rs`.
 - Local scans cap HTTP response bodies with and without a declared length. See

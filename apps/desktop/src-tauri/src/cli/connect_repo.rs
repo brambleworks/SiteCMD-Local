@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::core::git::{run_git_command, GitRun};
+use crate::core::git::{is_checkout_top, run_git_command, GitRun};
 
 pub(super) const NO_REPOSITORY: &str = "Could not tell which GitHub repository this is. Run it from a checkout whose origin is on GitHub, or pass --repo owner/name.";
 const NO_CHECKOUT: &str = "Run sitecmd connect from a checkout of the site's repository.";
@@ -85,10 +85,9 @@ pub(super) fn repository_root(directory: &Path) -> Result<PathBuf, RepositoryRoo
             },
         );
     }
-    // A repository's own config can name another folder as its work tree.
     std::fs::canonicalize(run.stdout.trim())
         .ok()
-        .filter(|root| directory.starts_with(root))
+        .filter(|root| is_checkout_top(root, &directory))
         .ok_or(Unavailable)
 }
 
@@ -109,8 +108,10 @@ mod tests {
 
     #[test]
     fn a_repository_cannot_name_another_folder_as_its_root() {
-        // Bug: `core.worktree` in a checkout's own config moved the audit to any folder.
-        let checkout = tempfile::tempdir().unwrap();
+        // Bug: `core.worktree` in a checkout's own config moved the audit to any folder. From a
+        // parent folder, the audit skips the checkout as a nested repository.
+        let parent = tempfile::tempdir().unwrap();
+        let checkout = tempfile::tempdir_in(&parent).unwrap();
         let other = tempfile::tempdir().unwrap();
         let folder = checkout.path().join("app");
         std::fs::create_dir(&folder).unwrap();
@@ -118,8 +119,11 @@ mod tests {
         let top = checkout.path().canonicalize().unwrap();
         assert!(repository_root(&folder).is_ok_and(|root| root == top));
 
-        let config = ["config", "core.worktree", other.path().to_str().unwrap()];
-        assert!(git(checkout.path(), &config).unwrap().ok());
-        assert!(repository_root(checkout.path()).is_err());
+        for worktree in [other.path(), parent.path()] {
+            let config = ["config", "core.worktree", worktree.to_str().unwrap()];
+            assert!(git(checkout.path(), &config).unwrap().ok());
+            assert!(repository_root(checkout.path()).is_err());
+            assert!(repository_root(&folder).is_err());
+        }
     }
 }

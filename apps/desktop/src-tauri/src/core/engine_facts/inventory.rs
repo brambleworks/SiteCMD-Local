@@ -1,5 +1,8 @@
-use crate::core::project_listing::{NativeFile, ProjectListing, MAX_METADATA_PROBE_ENTRIES};
+use crate::core::project_listing::{
+    native_path, NativeFile, ProjectListing, MAX_METADATA_PROBE_ENTRIES,
+};
 use crate::core::safe_fs::read_project_path;
+use cap_std::fs::Dir;
 use sitecmd_protocol::database_env::is_private_dotenv;
 use sitecmd_protocol::engine_abi::{
     AuditFailure, AuditFileKind, AuditFileOffer, AuditPathFact, AuditPathKind, DisplayPath,
@@ -65,7 +68,7 @@ impl<'a> FileOffers<'a> {
             if cancelled() {
                 return Err(AuditFailure::Cancelled);
             }
-            let display = offer_path(&file.relative);
+            let display = native_path(&file.relative);
             // A file that can't be named can't be reported as skipped either.
             if DisplayPath::parse(&display).is_err() {
                 return Err(AuditFailure::AnalysisFailed(PATH_TOO_LONG.into()));
@@ -89,7 +92,7 @@ impl<'a> FileOffers<'a> {
             if let Some(display) = path
                 .strip_prefix(listing.root())
                 .ok()
-                .and_then(|path| DisplayPath::parse(&offer_path(path)).ok())
+                .and_then(|path| DisplayPath::parse(&native_path(path)).ok())
             {
                 self.paths.push(AuditPathFact {
                     path: display,
@@ -147,7 +150,7 @@ impl<'a> FileOffers<'a> {
                     return Err(AuditFailure::Cancelled);
                 }
                 if let Ok(relative) = child.strip_prefix(root) {
-                    if let Ok(display) = DisplayPath::parse(&offer_path(relative)) {
+                    if let Ok(display) = DisplayPath::parse(&native_path(relative)) {
                         self.probe_order.push(display);
                     }
                 }
@@ -209,7 +212,7 @@ impl<'a> FileOffers<'a> {
             .filter(|metadata| metadata.is_file())
         {
             self.add(
-                &offer_path(relative),
+                &native_path(relative),
                 AuditFileKind::Metadata {},
                 metadata.len(),
                 NativeOffer::Metadata(relative.to_owned()),
@@ -268,16 +271,22 @@ fn metadata_target(listing: &ProjectListing, relative: &Path) -> io::Result<Path
         .file_name()
         .is_some_and(|name| is_private_dotenv(&name.to_string_lossy()));
     let in_git = target.iter().any(|part| part.eq_ignore_ascii_case(".git"));
-    if private || in_git {
+    let link = target != relative;
+    if private || in_git || (link && !is_exact_spelling(listing.directory(), &target)?) {
         return Err(io::ErrorKind::NotFound.into());
     }
     Ok(target)
 }
 
-pub(super) fn offer_path(path: &Path) -> String {
-    if cfg!(windows) {
-        path.to_string_lossy().replace('\\', "/")
-    } else {
-        path.to_string_lossy().into_owned()
+/// A disk can open a file under another spelling, such as `ENV~1`, and that one hides the real name.
+fn is_exact_spelling(directory: &Dir, path: &Path) -> io::Result<bool> {
+    let mut folder = PathBuf::from(".");
+    for part in path {
+        let mut entries = directory.read_dir(&folder)?;
+        if !entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == part)) {
+            return Ok(false);
+        }
+        folder.push(part);
     }
+    Ok(true)
 }

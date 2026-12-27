@@ -7,6 +7,7 @@ use crate::core::scan_types::{
 use super::export::CachedScan;
 use super::hosted::{self, report::clean, HostedError};
 use super::lane::{self, Lane, LOCAL_CHECKS_NOTICE};
+use super::shown_path;
 
 pub(super) const NO_EARLIER_SCAN: &str = "There was no earlier finished scan to compare with.";
 
@@ -78,7 +79,7 @@ async fn run_standard(target: lane::Target, args: ScanArgs) -> Result<u8, String
         args.categories.as_deref(),
         crate::cli::find_config_dir(),
     ) {
-        eprintln!("\r\x1b[KExported to {}/", sitecmd_dir.display());
+        eprintln!("\r\x1b[KExported to {}/", shown_path(&sitecmd_dir));
         print_claude_snippet(&sitecmd_dir);
     }
 
@@ -101,7 +102,7 @@ fn export_scan_files(
     match crate::cli::export::export_scan(&dir, scan, requested_url) {
         Ok(()) => Some(dir),
         Err(e) => {
-            eprintln!("Warning: failed to export scan results: {}", e);
+            eprintln!("Warning: failed to export scan results: {}", clean(&e));
             None
         }
     }
@@ -259,7 +260,7 @@ fn severity_label(s: &Severity) -> &'static str {
 
 pub fn print_text(result: &ScanResult) {
     eprintln!(); // clear progress line
-    println!("SiteCMD - {}", clean(&result.url));
+    println!("SiteCMD - {}", shown_url(&result.url));
     println!(
         "Open issues: {} ({} scan, {:.1}s)\n",
         severity_summary(open_counts(result)),
@@ -357,10 +358,15 @@ fn stack_line(summary: &str) -> String {
     format!("Stack: {}", clean(summary))
 }
 
+/// The page's address without its query and fragment, which can hold a preview token.
+fn shown_url(url: &str) -> String {
+    clean(url.split(['?', '#']).next().unwrap_or_default())
+}
+
 fn diff_header(old: &ScanResult, new: &ScanResult) -> String {
     format!(
         "SiteCMD diff - {}\nPrevious open issues: {}\nOpen issues: {}\n\n",
-        clean(&new.url),
+        shown_url(&new.url),
         severity_summary(open_counts(old)),
         severity_summary(open_counts(new)),
     )
@@ -413,13 +419,15 @@ fn print_diff(old: &ScanResult, new: &ScanResult) {
 /// Print a one-line hint pointing to `.sitecmd/issues.md` for the first scan
 /// or when significant issues exist.
 pub(super) fn print_claude_snippet(sitecmd_dir: &std::path::Path) {
-    let issues_md = sitecmd_dir.join("issues.md");
-    let rules_md = sitecmd_dir.join("rules.md");
-    println!(
+    println!("{}", claude_snippet(sitecmd_dir));
+}
+
+fn claude_snippet(sitecmd_dir: &std::path::Path) -> String {
+    format!(
         "\nTip: Add to CLAUDE.md:\n  See {issues} for fix instructions\n  See {rules} for coding rules",
-        issues = issues_md.display(),
-        rules = rules_md.display(),
-    );
+        issues = shown_path(&sitecmd_dir.join("issues.md")),
+        rules = shown_path(&sitecmd_dir.join("rules.md")),
+    )
 }
 
 #[cfg(test)]

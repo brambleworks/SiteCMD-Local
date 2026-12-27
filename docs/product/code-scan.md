@@ -25,8 +25,9 @@ file, because the next run would then accept this run's new findings.
 ## Incomplete coverage
 
 When Code Scan can't read part of the project, for example a file over its
-size limit, source files past the first 5,000 or a Git index lookup that failed,
-the report says so. JSON output
+size limit, files past the first 5,000 or a Git index lookup that failed, the
+report says so. A Git LFS pointer counts too, because the checkout doesn't have
+the real file. In GitHub Actions, set `lfs: true` on `actions/checkout`. JSON output
 includes a `coverage` array with each affected project-relative path and the
 reason. The other formats show a warning with counts by reason.
 
@@ -47,10 +48,9 @@ dependencies, build output or editor settings:
 It also skips Drupal and WordPress core and their uploaded files, `public/build`,
 `public/vendor`, nested repositories, submodules, and symbolic links.
 
-When any of these paths is in git's index, every report format names it, and the
-gate summary does too. JSON output has the count in
-`skippedScopes.committedPathsSkipped` and examples in
-`skippedScopes.committedSamples`. The scan still counts as complete, so review
+When any of these paths is in git's index, the reports and the gate summary say
+so. JSON output lists every one in `skippedScopes.committedPaths`, folders first.
+The other formats name the first 12. The scan still counts as complete, so review
 code that a pull request adds there yourself.
 
 ## How secrets are graded
@@ -122,9 +122,10 @@ Commit reviewed suppressions in `.sitecmd/config.json`. A suppression may match
 an exact canonical rule, a gitignore-style project-relative path, an occurrence
 fingerprint from JSON output, or a combination of those fields. Add `severity` to
 `match` to accept findings only up to that severity. An entry can't match on
-`severity` alone. Published
+`severity` alone. Without `severity`, an entry accepts the least severe findings
+that it matches. Published
 fingerprints use rule, normalized path, and the finding's ordinal within that
-rule and file, ordered by line. They use the `sitecmd/v3:sha256:` prefix and the
+rule and file, ordered from the least severe and then by line. They use the `sitecmd/v3:sha256:` prefix and the
 SARIF key `sitecmd/v3`; earlier baselines and suppressions must be regenerated.
 Unrelated line shifts preserve fingerprints. Baselines and suppressions compare
 per-rule, per-file counts, including line-less findings: growth reports extra

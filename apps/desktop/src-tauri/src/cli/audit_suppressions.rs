@@ -5,11 +5,14 @@ use crate::core::audit::{
     fingerprints::{fingerprint, ordinals, PREFIX},
     CodeIssue, CodeScanReport,
 };
+use crate::core::git::has_other_spelling;
 use crate::core::scan_types::Severity;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Component, Path};
+
+const CONFIG_PATH: &str = ".sitecmd/config.json";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,7 +48,8 @@ pub struct CodeScanSuppressionMatch {
     pub rule: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
-    /// The worst severity that the entry accepts. Without it, the entry accepts any.
+    /// The worst severity that the entry accepts. Without it, the entry accepts the least severe
+    /// findings that it matches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub severity: Option<Severity>,
 }
@@ -138,10 +142,7 @@ pub fn apply_project_suppressions(
             if suppression_matches(suppression, project_root, &issue, &fingerprint) {
                 let count = suppression
                     .groups
-                    .entry((
-                        issue.check_id.clone(),
-                        issue.relative_path.replace('\\', "/"),
-                    ))
+                    .entry((issue.check_id.clone(), issue.relative_path.clone()))
                     .or_default();
                 *count += 1;
                 if suppression.config.matcher.fingerprint.is_none()
@@ -218,6 +219,11 @@ fn prepare_project_suppressions(
     let Some(config) = crate::cli::read_optional_config(&project_root.join(".sitecmd"))? else {
         return Ok(Vec::new());
     };
+    if !config.code_scan.suppressions.is_empty() && has_other_spelling(project_root, CONFIG_PATH) {
+        return Err(format!(
+            "Git holds another spelling of {CONFIG_PATH}, so its suppressions can't be trusted. Remove that file from Git."
+        ));
+    }
     config
         .code_scan
         .suppressions
@@ -491,6 +497,63 @@ mod tests {
         assert_eq!(ignored(Severity::Critical), 0);
         assert_eq!(ignored(Severity::Medium), 1);
         assert_eq!(ignored(Severity::Low), 1);
+    }
+
+    #[test]
+    fn a_suppression_accepts_the_least_severe_findings_first() {
+        // Bug: Without `severity`, a new critical finding above the reviewed one took its place, by
+        // rule and by fingerprint, and the reviewed one was reported instead.
+        let project = tempfile::tempdir().unwrap();
+        let reviewed = issue_fingerprint(&issue("src/config.ts", 9));
+        for matcher in [
+            r#""path":"src/config.ts""#.to_owned(),
+            format!(r#""fingerprint":"{reviewed}""#),
+        ] {
+            write_config(
+                project.path(),
+                &format!(r#"[{{"match":{{{matcher}}},"reason":"Reviewed"}}]"#),
+            );
+            let mut worse = issue("src/config.ts", 1);
+            worse.severity = Severity::Critical;
+            let audit = apply_project_suppressions(
+                project.path(),
+                report(vec![worse, issue("src/config.ts", 9)]),
+                CalendarDate::parse("2026-08-19").unwrap(),
+            )
+            .unwrap();
+            assert_eq!(audit.ignored_findings[0].issue.severity, Severity::High);
+            assert_eq!(audit.report.issues[0].severity, Severity::Critical);
+        }
+    }
+
+    #[test]
+    fn suppressions_stop_when_git_holds_another_spelling_of_their_file() {
+        // Bug: On a disk that ignores case, a pull request's `.SITECMD/config.json` replaced the
+        // reviewed one, and no code owner rule covers that name.
+        let project = tempfile::tempdir().unwrap();
+        let suppressions = r#"[{"match":{"path":"src/**"},"reason":"Reviewed"}]"#;
+        write_config(project.path(), suppressions);
+        let apply = || {
+            let today = CalendarDate::parse("2026-08-19").unwrap();
+            apply_project_suppressions(project.path(), report(Vec::new()), today)
+        };
+        let git = |args: &[&str]| {
+            let mut command = std::process::Command::new("git");
+            let output = command.current_dir(project.path()).args(args).output();
+            assert!(output.unwrap().status.success());
+        };
+        git(&["init", "--quiet"]);
+        git(&["add", ".sitecmd/config.json"]);
+        assert!(apply().is_ok());
+        git(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "100644,e69de29bb2d1d6434b8b29ae775ad8c2e48c5391,.SITECMD/config.json",
+        ]);
+        assert!(apply().unwrap_err().contains("another spelling"));
+        write_config(project.path(), "[]");
+        assert!(apply().is_ok());
     }
 
     #[test]

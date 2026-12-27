@@ -190,8 +190,8 @@ Ordinary audits do not read local dotenv values or open database files or
 connections. `--inspect-local-databases` opts that run into local dotenv target
 discovery and read-only inspection of schema and migration metadata, never
 application table rows. SQLite targets must be inside the audited project;
-every PostgreSQL host must resolve to loopback or a local Unix socket. Remote
-targets are rejected.
+every PostgreSQL host must be `localhost`, `127.0.0.1`, `::1` or a local Unix
+socket. Remote targets are rejected.
 
 That claim is checkable rather than asserted, which is the reason this
 repository is public:

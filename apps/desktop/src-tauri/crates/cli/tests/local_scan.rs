@@ -202,10 +202,11 @@ fn check_install_works_with_git_without_path_format_support() {
     let git = root.join("git");
     std::fs::write(
         &git,
-        "#!/bin/sh\ncase \"$*\" in\n  'rev-parse --git-path hooks') echo hooks ;;\n  'rev-parse --show-toplevel') pwd ;;\n  *) exit 1 ;;\nesac\n",
+        "#!/bin/sh\ncase \"$*\" in\n  '-c safe.bareRepository=explicit rev-parse --git-path hooks') echo hooks ;;\n  '-c safe.bareRepository=explicit rev-parse --show-toplevel') pwd ;;\n  *) exit 1 ;;\nesac\n",
     )
     .unwrap();
     std::fs::set_permissions(git, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::create_dir(root.join(".git")).unwrap();
     std::fs::create_dir(root.join(".sitecmd")).unwrap();
     let output = isolated_git(cli(root), &config)
         .env("PATH", root)
@@ -239,6 +240,41 @@ fn check_install_refuses_a_repository_whose_top_folder_has_no_sitecmd() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("only when its top folder has"));
     assert!(!root.join(".git/hooks/pre-push").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn check_install_trusts_neither_a_link_nor_a_configured_working_tree() {
+    // Bug: The checkout's own link or config chose the folder that the install looked at.
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("repository");
+    let other = directory.path().join("other");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir_all(other.join(".sitecmd")).unwrap();
+    let config = isolated_git_config(directory.path());
+    let git = |args: &[&str]| {
+        let mut git = isolated_git(Command::new("git"), &config);
+        assert!(git
+            .args(args)
+            .current_dir(&root)
+            .status()
+            .unwrap()
+            .success());
+    };
+    let install = || {
+        let mut install = isolated_git(cli(&root), &config);
+        let output = install.args(["check", "--install"]).output().unwrap();
+        assert!(!root.join(".git/hooks/pre-push").exists());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    git(&["init", "-q"]);
+    std::os::unix::fs::symlink(other.join(".sitecmd"), root.join(".sitecmd")).unwrap();
+    let stderr = install();
+    assert!(stderr.contains("only when its top folder has"), "{stderr}");
+
+    git(&["config", "core.worktree", other.to_str().unwrap()]);
+    let stderr = install();
+    assert!(stderr.contains("names another folder"), "{stderr}");
 }
 
 #[test]
@@ -619,34 +655,71 @@ fn is_actionable(issue: &Value) -> bool {
 }
 
 #[test]
-fn strict_check_starts_a_baseline_after_scanning_a_different_page() {
-    let previous = with_local_page(serve_fixture, |url, directory| {
+fn a_strict_check_refuses_a_baseline_of_another_page() {
+    // Bug: A checkout that names another page turned the check into a first run, which passed and
+    // replaced the baseline.
+    let output = with_local_page(serve_fixture, |url, directory| {
         let config = directory.join(".sitecmd");
         std::fs::create_dir(&config).unwrap();
-        let scan = cli(directory)
-            .args(["scan", "--url", &format!("{url}previous")])
-            .output()
-            .unwrap();
-        assert!(scan.status.success(), "{scan:?}");
-        std::fs::read_to_string(config.join("last-scan.json")).unwrap()
-    });
-
-    let output = with_local_page(serve_finding_fixture, |url, directory| {
-        let config = directory.join(".sitecmd");
-        std::fs::create_dir(&config).unwrap();
-        saved_scan::save(directory, &config, &previous);
         std::fs::write(
             config.join("config.json"),
             format!(r#"{{"version":1,"url":"{url}","name":"Local site"}}"#),
         )
         .unwrap();
-        cli(directory).args(["check", "--strict"]).output().unwrap()
+        let scan = cli(directory)
+            .args(["scan", "--url", &format!("{url}previous")])
+            .output()
+            .unwrap();
+        assert!(scan.status.success(), "{scan:?}");
+        let previous = std::fs::read_to_string(config.join("last-scan.json")).unwrap();
+        let output = cli(directory).args(["check", "--strict"]).output().unwrap();
+        let kept = std::fs::read_to_string(config.join("last-scan.json")).unwrap();
+        assert_eq!(kept, previous);
+        output
     });
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("another site or page"), "{stderr}");
+}
 
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert!(String::from_utf8(output.stderr)
-        .unwrap()
-        .contains("No previous scan"));
+#[test]
+fn a_strict_check_needs_its_baseline_saved() {
+    // Bug: A committed folder named issues.md stopped the export before the baseline, and the
+    // check passed as a first run each time.
+    let output = with_local_page(serve_fixture, |url, directory| {
+        let config = directory.join(".sitecmd");
+        std::fs::create_dir_all(config.join("issues.md")).unwrap();
+        std::fs::write(
+            config.join("config.json"),
+            format!(r#"{{"version":1,"url":"{url}","name":"Local site"}}"#),
+        )
+        .unwrap();
+        let output = cli(directory).args(["check", "--strict"]).output().unwrap();
+        assert!(config.join("last-scan.json").exists());
+        output
+    });
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("couldn't save this scan"), "{stderr}");
+}
+
+#[test]
+fn a_relative_home_puts_nothing_in_the_project() {
+    // Bug: An empty HOME stored credentials and scan records in a folder that a commit picks up.
+    with_local_page(serve_fixture, |url, directory| {
+        std::fs::create_dir(directory.join(".sitecmd")).unwrap();
+        let output = saved_scan::use_home(&mut cli(directory), Path::new(""))
+            .args(["scan", "--url", url])
+            .output()
+            .unwrap();
+        assert!(directory.join(".sitecmd/last-scan.json").exists());
+        let names: Vec<_> = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [".sitecmd"]);
+        output
+    });
 }
 
 #[test]

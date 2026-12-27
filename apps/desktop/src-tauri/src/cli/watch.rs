@@ -7,7 +7,8 @@ use std::io::{self, Write};
 
 use tokio::time::{sleep, Duration};
 
-use crate::core::scan_types::{actionable, ScanResult, ScanType};
+use crate::core::scan_types::{actionable, CheckResult, ScanResult, ScanType};
+use crate::terminal_text::clean;
 
 use super::hosted;
 use super::lane::{self, Lane, LOCAL_CHECKS_NOTICE};
@@ -56,7 +57,7 @@ pub async fn run(args: WatchArgs) -> Result<(), String> {
             Ok(scan) => scan,
             Err(lane::Error::Fetch(error)) => {
                 eprint!("\r\x1b[K");
-                eprintln!("[#{iteration}] Scan error: {error}");
+                eprintln!("[#{iteration}] Scan error: {}", clean(&error));
                 sleep(Duration::from_secs(args.interval)).await;
                 continue;
             }
@@ -64,7 +65,7 @@ pub async fn run(args: WatchArgs) -> Result<(), String> {
         };
 
         if let Some(sitecmd_dir) = crate::cli::find_config_dir() {
-            super::export::export_native_scan(&sitecmd_dir, &scan, &requested_url);
+            super::export::save_or_warn(&sitecmd_dir, &scan, &requested_url);
         }
         write_iteration_summary(io::stderr().lock(), iteration, previous.as_ref(), &scan)
             .map_err(|error| error.to_string())?;
@@ -106,15 +107,20 @@ fn write_iteration_summary(
         .iter()
         .filter(|row| !current_ids.contains(row.check_id.as_str()))
     {
-        writeln!(output, "  \u{2713} {} - {}", row.check_id, row.title)?;
+        writeln!(output, "  \u{2713} {}", row_text(row))?;
     }
     for row in current
         .iter()
         .filter(|row| !previous_ids.contains(row.check_id.as_str()))
     {
-        writeln!(output, "  \u{2717} {} - {}", row.check_id, row.title)?;
+        writeln!(output, "  \u{2717} {}", row_text(row))?;
     }
     Ok(())
+}
+
+/// The scanned page chooses part of some IDs and titles.
+fn row_text(row: &CheckResult) -> String {
+    clean(&format!("{} - {}", row.check_id, row.title))
 }
 
 #[cfg(test)]
@@ -163,7 +169,8 @@ mod tests {
         regraded.issues[1].severity = Severity::High;
         write_iteration_summary(&mut output, 4, Some(&scan), &regraded).unwrap();
         let mut replacement = regraded.clone();
-        replacement.issues[1].check_id = "replacement".into();
+        // Bug: A cookie name in a check ID reached the terminal with its escape sequence.
+        replacement.issues[1].check_id = "replacement\u{1b}".into();
         write_iteration_summary(&mut output, 5, Some(&regraded), &replacement).unwrap();
         write_iteration_summary(&mut output, 6, Some(&replacement), &replacement).unwrap();
         let output = String::from_utf8(output).unwrap();
@@ -181,5 +188,6 @@ mod tests {
         assert!(output.contains("[#6] No change"));
         assert!(!output.to_lowercase().contains("score"), "{output}");
         assert!(!output.contains("summary"), "{output}");
+        assert!(!output.contains('\u{1b}'), "{output:?}");
     }
 }

@@ -1,5 +1,5 @@
-use crate::core::engine_facts::inventory::{offer_path, FileOffers, NativeOffer};
-use crate::core::project_listing::ProjectListing;
+use crate::core::engine_facts::inventory::{FileOffers, NativeOffer};
+use crate::core::project_listing::{native_path, ProjectListing};
 use crate::core::safe_fs::open_project_dir;
 use crate::core::scan_scope::has_git_entry;
 use sitecmd_protocol::engine_abi::{
@@ -63,7 +63,7 @@ pub(super) fn npm_facts(
             };
             if let Some(metadata) = listing.regular_file(relative) {
                 files.add(
-                    &offer_path(relative),
+                    &native_path(relative),
                     AuditFileKind::Dependency {},
                     metadata.len(),
                     NativeOffer::Dependency(relative.to_owned()),

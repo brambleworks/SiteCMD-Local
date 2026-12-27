@@ -22,22 +22,13 @@ pub(in crate::core) fn native_report(
     let SessionReport {
         report,
         files,
-        past_limit,
+        unread,
     } = result;
-    let host_refusals = past_limit
-        .iter()
-        .map(|path| (path.as_str(), Refusal::BudgetSpent))
-        .chain(
-            listing
-                .index_unavailable()
-                .then_some((".git/index", Refusal::Unavailable)),
-        )
-        .map(|(path, reason)| {
-            Ok(CodeScanCoverageEntry {
-                relative_path: path.into(),
-                reason,
-            })
-        });
+    let index = listing.index_unavailable().then(|| CodeScanCoverageEntry {
+        relative_path: ".git/index".into(),
+        reason: Refusal::Unavailable,
+    });
+    let host_refusals = unread.into_iter().chain(index).map(Ok);
     let root = listing.root();
     let relative_path = |location: &FileLocation| {
         Ok(match location {
@@ -53,10 +44,8 @@ pub(in crate::core) fn native_report(
         .to_owned())
     };
     let mut skipped_scopes =
-        CodeScanSkippedScopes::from_module(report.skipped_scopes, |location| {
-            relative_path(location).map(|path| path.replace('\\', "/"))
-        })?;
-    skipped_scopes.record_committed(listing.unread_committed());
+        CodeScanSkippedScopes::from_module(report.skipped_scopes, relative_path)?;
+    skipped_scopes.committed_paths = listing.unread_committed().to_vec();
     Ok(CodeScanReport {
         checked_at: UtcTimestamp::from_timestamp_millis(now_ms)
             .ok_or(AuditFailure::InvalidInput)?
@@ -85,7 +74,7 @@ pub(in crate::core) fn native_report(
                 if issue.check_id != rule.check_id {
                     return Err(AuditFailure::AnalysisFailed(INCONSISTENT_CODE_RULE.into()));
                 }
-                native_issue(issue, relative.replace('\\', "/"), absolute)
+                native_issue(issue, relative, absolute)
             })
             .collect::<Result<_, AuditFailure>>()?,
         coverage: report
@@ -93,7 +82,7 @@ pub(in crate::core) fn native_report(
             .into_iter()
             .map(|entry| {
                 Ok(CodeScanCoverageEntry {
-                    relative_path: relative_path(&entry.path)?.replace('\\', "/"),
+                    relative_path: relative_path(&entry.path)?,
                     reason: entry.reason,
                 })
             })

@@ -1,4 +1,6 @@
-use crate::core::database_snapshot::{inspect_local_sqlite_file_with_hook, DrizzleMigrations};
+use crate::core::database_snapshot::{
+    inspect_local_sqlite_file_with_hook, inspection_deadline, DrizzleMigrations,
+};
 use rusqlite::Connection;
 use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
@@ -54,6 +56,7 @@ fn inspect_in_child(mode: &str) {
             &listing,
             Path::new("local.db"),
             &DrizzleMigrations::default(),
+            inspection_deadline(None),
             || {
                 println!("SQLite main copy exists");
                 if let Some(signal) = signal {

@@ -105,9 +105,20 @@ fn committed_metadata_links_to_private_dotenv_are_not_offered() {
     symlink(".env.local", root.join("example.info.yml")).unwrap();
     // Bug: A link to Git's config offered the token that a CI checkout keeps there.
     symlink(".git/config", root.join("CLAUDE.md")).unwrap();
+    // Bug: A disk that ignores case opens this spelling of a private dotenv, and the name check
+    // doesn't know it.
+    fs::write(root.join(".env.test"), b"PRIVATE_VALUE=fixture-secret\n").unwrap();
+    symlink(".env.te\u{17f}t", root.join("GEMINI.md")).unwrap();
     for args in [
         &["init", "--quiet"][..],
-        &["add", "--", "AGENTS.md", "CLAUDE.md", "example.info.yml"],
+        &[
+            "add",
+            "--",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "GEMINI.md",
+            "example.info.yml",
+        ],
         &[
             "-c",
             "user.name=Fixture",
@@ -137,7 +148,13 @@ fn committed_metadata_links_to_private_dotenv_are_not_offered() {
     let inputs = project_inputs(&listing);
     let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
     let mut budget = super::session_host::read_budget(inputs.remaining_text_bytes);
-    for path in ["AGENTS.md", "CLAUDE.md", "example.info.yml", ".env.local"] {
+    for path in [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "GEMINI.md",
+        "example.info.yml",
+        ".env.local",
+    ] {
         assert!(inputs
             .request
             .host

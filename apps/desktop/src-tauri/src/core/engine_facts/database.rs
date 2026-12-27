@@ -3,15 +3,18 @@ use crate::core::database_targets::{
     collect_local_targets, summarize_remote_local_dev_database_targets, Target,
 };
 use crate::core::engine_facts::inventory::{FileOffers, NativeOffer};
-use crate::core::project_listing::ProjectListing;
+use crate::core::project_listing::{native_path, ProjectListing};
+use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
 use sitecmd_protocol::database_env::{is_example_env_file, parse_env_file, EnvFileSnapshot};
 use sitecmd_protocol::engine_abi::{
-    AuditEnvFile, AuditFailure, AuditFileKind, AuditRemoteDatabase, DatabaseTargetOffer, RelPath,
+    AuditEnvFile, AuditFailure, AuditFileKind, AuditRemoteDatabase, DatabaseTargetOffer, Refusal,
+    RelPath,
 };
 use std::collections::HashMap;
 use std::path::Path;
 
 const ENV_KEY_OVERHEAD_BYTES: u64 = 64;
+const MAX_ENV_FILE_BYTES: u64 = 64_000;
 
 #[derive(Default)]
 pub(in crate::core) struct OfferedDatabases {
@@ -26,6 +29,8 @@ pub(super) struct Databases {
     pub(super) env: Vec<AuditEnvFile>,
     pub(super) remote: Option<AuditRemoteDatabase>,
     pub(super) text_bytes: u64,
+    /// Dotenv files that no check could read.
+    pub(super) unread: Vec<CodeScanCoverageEntry>,
 }
 
 impl Databases {
@@ -55,17 +60,28 @@ impl Databases {
                 continue;
             }
             let path = root.join(relative);
-            let Some(bytes) = listing.read_listed_bytes(&path, 64_000) else {
+            let mut refuse = |reason| {
+                databases.unread.push(CodeScanCoverageEntry {
+                    relative_path: key.as_str().into(),
+                    reason,
+                });
+            };
+            let Some(bytes) = listing.read_listed_bytes(&path, MAX_ENV_FILE_BYTES) else {
+                let size = listing.wire().get(&key).map_or(0, |entry| entry.size);
+                refuse(if size > MAX_ENV_FILE_BYTES {
+                    Refusal::TooLarge
+                } else {
+                    Refusal::Unavailable
+                });
                 continue;
             };
             databases.text_bytes += bytes.len() as u64;
             if databases.text_bytes > text_budget {
                 return Err(AuditFailure::TextBudget(text_budget));
             }
-            if bytes.contains(&0) {
-                continue;
-            }
-            let Ok(content) = String::from_utf8(bytes) else {
+            let content = String::from_utf8(bytes).ok();
+            let Some(content) = content.filter(|content| !content.contains('\0')) else {
+                refuse(Refusal::NotText);
                 continue;
             };
             let retained_bytes = content.len() as u64;
@@ -119,7 +135,7 @@ impl Databases {
             else {
                 continue;
             };
-            let display = relative_path.to_string_lossy().replace('\\', "/");
+            let display = native_path(relative_path);
             if RelPath::parse(&display).is_ok_and(|path| listing.wire().is_file(&path)) {
                 continue;
             }

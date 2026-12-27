@@ -3,6 +3,7 @@ use super::{
 };
 use crate::terminal_text::{clean_lines, is_bidi_control, json_pretty, push_displayed};
 use sitecmd_protocol::engine_abi::{EngineInfo, Refusal};
+use sitecmd_protocol::skipped_scopes::MAX_SKIPPED_SAMPLE_NAMES;
 use sitecmd_protocol::vocab::Severity;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -138,14 +139,19 @@ pub(crate) fn coverage_notes(report: &CodeScanReport) -> CoverageNotes {
 
 /// Name the committed paths that no rule saw, which leaves the scan complete but smaller.
 fn committed_note(report: &CodeScanReport, show: fn(&str) -> String) -> Option<String> {
-    let count = report.skipped_scopes.committed_paths_skipped?;
-    let samples = report.skipped_scopes.committed_samples.as_deref()?;
-    let names: Vec<_> = samples.iter().map(|path| show(path)).collect();
-    let more = count.saturating_sub(samples.len());
-    let more = if more == 0 {
-        String::new()
-    } else {
-        format!(", and {more} more")
+    let paths = &report.skipped_scopes.committed_paths;
+    let count = paths.len();
+    if count == 0 {
+        return None;
+    }
+    let names: Vec<_> = paths
+        .iter()
+        .take(MAX_SKIPPED_SAMPLE_NAMES)
+        .map(|path| show(path))
+        .collect();
+    let more = match count - names.len() {
+        0 => String::new(),
+        more => format!(", and {more} more that the JSON report lists"),
     };
     Some(format!(
         "Code Scan doesn't read dependency, build and editor folders, nested repositories or links. Committed paths it skipped ({count}): {}{more}.",
@@ -180,6 +186,22 @@ fn sarif_level(severity: Severity) -> &'static str {
         Severity::Medium => "warning",
         Severity::Low => "note",
     }
+}
+
+/// The path as a relative URI reference, so that no character in a name changes which file it names.
+pub(crate) fn artifact_uri(path: &str) -> String {
+    use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+    // Unreserved characters and the separators, without the colon that would start a scheme.
+    const ESCAPED: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~')
+        .remove(b'/')
+        .remove(b'(')
+        .remove(b')')
+        .remove(b'@');
+    utf8_percent_encode(path, ESCAPED).to_string()
 }
 
 /// SARIF 2.1.0 with one rule per check id and one result per occurrence.
@@ -222,7 +244,7 @@ fn format_report_sarif(
             "message": { "text": message },
             "locations": [{
                 "physicalLocation": {
-                    "artifactLocation": { "uri": issue.relative_path.replace('\\', "/"), "uriBaseId": "%SRCROOT%" },
+                    "artifactLocation": { "uri": artifact_uri(&issue.relative_path), "uriBaseId": "%SRCROOT%" },
                     "region": { "startLine": issue.line.unwrap_or(1) }
                 }
             }],
@@ -683,14 +705,14 @@ mod tests {
         use CodeScanReportFormat::*;
         let mut report = report(None);
         let paths: Vec<_> = (10..23).map(|index| format!("build-{index}")).collect();
-        report.skipped_scopes.record_committed(&paths);
+        report.skipped_scopes.committed_paths = paths.clone();
         for &(format, name) in CodeScanReportFormat::ALL {
             let text = format_report(&report, &rules(), Path::new("project"), format).unwrap();
             assert!(text.contains("build-21"), "{name}: {text}");
             match format {
                 Json => {
                     let json: Value = serde_json::from_str(&text).unwrap();
-                    assert_eq!(json["skippedScopes"]["committedPathsSkipped"], 13);
+                    assert_eq!(json["skippedScopes"]["committedPaths"], json!(paths));
                 }
                 Sarif => {
                     let sarif: Value = serde_json::from_str(&text).unwrap();
@@ -704,9 +726,21 @@ mod tests {
                 Markdown | Review => assert!(text.contains("`build-10`, "), "{text}"),
                 Summary => assert!(text.contains("(13): build-10, "), "{text}"),
             }
-            assert_eq!(text.contains("and 1 more."), format != Json, "{name}");
+            assert_eq!(
+                text.contains("and 1 more that the JSON report lists."),
+                format != Json,
+                "{name}"
+            );
         }
         assert!(!render(Summary, None).contains("Code Scan doesn't read"));
+    }
+
+    #[test]
+    fn a_sarif_location_names_the_file_that_was_scanned() {
+        // Bug: `a:b.ts` read as a URI with a scheme, and `%2e%2e` or `#` led to another file.
+        assert_eq!(artifact_uri("app/(site)/a b.ts"), "app/(site)/a%20b.ts");
+        assert_eq!(artifact_uri("a:b#%2e?\\c.ts"), "a%3Ab%23%252e%3F%5Cc.ts");
+        assert_eq!(artifact_uri("caf\u{e9}.ts"), "caf%C3%A9.ts");
     }
 
     #[test]

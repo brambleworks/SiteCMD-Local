@@ -9,8 +9,8 @@ use crate::cli::audit_suppressions::{
     apply_project_suppressions_at, IgnoredFinding, SuppressedAudit, SuppressionState,
 };
 use crate::core::audit::{
-    audit_with_interrupt_at, code_span, escape_terminal_text, format_report, AuditOptions,
-    CodeIssue, CodeIssueView, CodeScanReportFormat, CodeScanReportView,
+    artifact_uri, audit_with_interrupt_at, code_span, escape_terminal_text, format_report,
+    AuditOptions, CodeIssue, CodeIssueView, CodeScanReportFormat, CodeScanReportView,
 };
 use crate::core::scan_types::Severity;
 use std::fmt::Write as _;
@@ -170,9 +170,7 @@ fn run_with_interrupt_at(
     interrupt: &super::engine::Interrupt,
 ) -> Result<AuditOutcome, String> {
     if let (Some(baseline), Some(output)) = (&args.baseline, &args.output) {
-        if std::fs::canonicalize(baseline).is_ok_and(|baseline| {
-            std::fs::canonicalize(output).is_ok_and(|output| output == baseline)
-        }) {
+        if file_place(baseline).is_some_and(|baseline| file_place(output) == Some(baseline)) {
             return Err("--output cannot name the --baseline file. The next run would accept this run's new findings.".into());
         }
     }
@@ -272,12 +270,21 @@ struct BaselineFinding {
     severity: Severity,
 }
 
+/// Where a path puts its file, without following a link that takes the file's place.
+fn file_place(path: &std::path::Path) -> Option<(std::path::PathBuf, String)> {
+    let name = crate::core::git::folded_path(path.file_name()?.as_encoded_bytes());
+    Some((containing_folder(path).canonicalize().ok()?, name))
+}
+
+fn containing_folder(path: &std::path::Path) -> &std::path::Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."))
+}
+
 /// Findings from a previous `--format json` report, open or ignored.
 fn read_baseline(path: &std::path::Path) -> Result<Baseline, String> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
+    let parent = containing_folder(path);
     let name = path
         .file_name()
         .ok_or_else(|| "--baseline must name a file.".to_string())?;
@@ -462,7 +469,7 @@ fn format_audit_sarif(
             "level": "note",
             "message": { "text": finding.issue.description },
             "locations": [{ "physicalLocation": {
-                "artifactLocation": { "uri": finding.issue.relative_path.replace('\\', "/"), "uriBaseId": "%SRCROOT%" },
+                "artifactLocation": { "uri": artifact_uri(&finding.issue.relative_path), "uriBaseId": "%SRCROOT%" },
                 "region": { "startLine": finding.issue.line.unwrap_or(1) }
             } }],
             "partialFingerprints": { "sitecmd/v3": finding.fingerprint },

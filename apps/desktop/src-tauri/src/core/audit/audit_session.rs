@@ -10,11 +10,12 @@ use crate::core::engine_facts::SessionInputs;
 use crate::core::engine_io::ProjectIo;
 use crate::core::project_listing::ProjectListing;
 use sitecmd_engine_host::{EngineError, Interrupt};
+use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
 use sitecmd_protocol::engine_abi::{
-    AuditFailure, Done, FileLocation, RelPath, Step, Want, WantAnswer, AUDIT_MAX_FILES,
+    AuditFailure, AuditFileKind, AuditHostFacts, Done, FileLocation, Refusal, Step, Want,
+    WantAnswer, AUDIT_MAX_FILES,
 };
 use std::collections::HashSet;
-use std::ffi::OsString;
 use std::path::Path;
 
 #[cfg(feature = "test-support")]
@@ -54,55 +55,55 @@ pub(in crate::core) fn scan_error(error: AuditFailure) -> CodeScanError {
     }
 }
 
+/// File types that hold no code, so a scan that leaves them out isn't smaller for it.
+const MEDIA: [&str; 18] = [
+    "avif", "eot", "gif", "gz", "ico", "jpeg", "jpg", "mov", "mp3", "mp4", "otf", "pdf", "png",
+    "ttf", "webm", "webp", "woff", "woff2",
+];
+
 /// The files that the engine module asks for, to name the ones past its source file limit. The
 /// module drops those without a word.
 #[derive(Default)]
-struct SourceFiles {
-    asked: HashSet<RelPath>,
-    extensions: HashSet<OsString>,
-}
+struct AskedFiles(HashSet<FileLocation>);
 
-impl SourceFiles {
-    fn extension(path: &str) -> Option<OsString> {
-        Path::new(path)
-            .extension()
-            .map(|ext| ext.to_ascii_lowercase())
-    }
-
-    fn is_source(&self, path: &RelPath) -> bool {
-        Self::extension(path.as_str()).is_some_and(|ext| self.extensions.contains(&ext))
-    }
-
+impl AskedFiles {
     fn observe(&mut self, want: &Want) {
         match want {
-            Want::File { path } => {
-                self.asked.insert(path.clone());
-            }
-            Want::AnalyzeFiles { files, .. } => self.extensions.extend(
-                files
-                    .iter()
-                    .filter(|file| matches!(file.location, FileLocation::Listed(_)))
-                    .filter_map(|file| Self::extension(&file.path)),
-            ),
-            _ => {}
-        }
+            Want::File { path } => self.0.insert(FileLocation::Listed(path.clone())),
+            Want::OfferedFile { id } => self.0.insert(FileLocation::Offer { id: *id }),
+            _ => false,
+        };
     }
 
-    /// Files that share an extension with an analyzed file, once the module has used up its limit.
-    fn past_limit(&self, limit: usize, offered: &[RelPath]) -> Vec<RelPath> {
-        if self
-            .asked
-            .iter()
-            .filter(|path| self.is_source(path))
-            .count()
-            < limit
-        {
+    /// Once the module has asked for as many files as the limit allows, any other file may have
+    /// been dropped. The module doesn't say which types it reads, so only media is left out.
+    fn past_limit(&self, limit: usize, host: &AuditHostFacts) -> Vec<CodeScanCoverageEntry> {
+        if self.0.len() < limit {
             return Vec::new();
         }
-        offered
+        let listed = host
+            .file_order
             .iter()
-            .filter(|path| self.is_source(path) && !self.asked.contains(*path))
-            .cloned()
+            .map(|path| (FileLocation::Listed(path.clone()), path.as_str()));
+        let offered = host
+            .files
+            .iter()
+            .filter(|offer| matches!(offer.kind, AuditFileKind::Inventory { .. }))
+            .map(|offer| (FileLocation::Offer { id: offer.id }, offer.path.as_str()));
+        listed
+            .chain(offered)
+            .filter(|(location, _)| !self.0.contains(location))
+            .filter(|(_, path)| {
+                !Path::new(path).extension().is_some_and(|extension| {
+                    MEDIA
+                        .iter()
+                        .any(|media| extension.eq_ignore_ascii_case(media))
+                })
+            })
+            .map(|(_, path)| CodeScanCoverageEntry {
+                relative_path: path.into(),
+                reason: Refusal::BudgetSpent,
+            })
             .collect()
     }
 }
@@ -122,6 +123,7 @@ pub(super) fn drive_session(
         files,
         databases,
         remaining_text_bytes,
+        mut unread,
     } = inputs;
     let io = ProjectIo::with_offers(listing, &files, &databases, Some(deadline.at));
     let mut budget = read_budget(remaining_text_bytes);
@@ -131,7 +133,7 @@ pub(super) fn drive_session(
         .session_with_deadline(interrupt, deadline.at)
         .map_err(timed_engine_error)?;
     log::debug!("Running Code Scan in the engine module");
-    let mut sources = SourceFiles::default();
+    let mut asked = AskedFiles::default();
     let mut step = session.begin(&request).map_err(timed_engine_error)?;
     loop {
         if session.is_interrupted() {
@@ -141,7 +143,7 @@ pub(super) fn drive_session(
         match step {
             Step::Wants { wants } => {
                 observe(&wants);
-                wants.iter().for_each(|want| sources.observe(want));
+                wants.iter().for_each(|want| asked.observe(want));
                 let (answers, region) = match wants.as_slice() {
                     [Want::AnalyzeFiles { files, context }] => {
                         let mut snapshots = budget.take_analysis_reads();
@@ -174,10 +176,10 @@ pub(super) fn drive_session(
                     return Err(CodeScanError::Cancelled);
                 }
                 deadline.check()?;
-                let past_limit = sources.past_limit(AUDIT_MAX_FILES, &request.host.file_order);
+                unread.extend(asked.past_limit(AUDIT_MAX_FILES, &request.host));
                 return Ok(SessionReport {
                     report,
-                    past_limit,
+                    unread,
                     files: request.host.files,
                 });
             }
@@ -200,28 +202,40 @@ pub(super) fn engine_error(error: EngineError) -> CodeScanError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sitecmd_protocol::{code_scan::CodeScanCoverageEntry, engine_abi::Refusal};
 
     #[test]
-    fn source_files_past_the_limit_are_named() {
+    fn files_past_the_source_limit_are_named() {
         // Bug: Five thousand small files near the root kept every rule from reading a deeper
-        // file, and the report said nothing.
-        use sitecmd_protocol::engine_abi::FileAnalysisSource;
-        let path = |path: &str| RelPath::parse(path).unwrap();
-        let offered = ["a.ts", "b.TS", "notes.md", "app/deep.ts"].map(path);
-        let mut sources = SourceFiles::default();
-        for file in &offered[..3] {
-            sources.observe(&Want::File { path: file.clone() });
+        // file, and the report said nothing. A file type that no analyzed file has counts too.
+        use sitecmd_protocol::engine_abi::{AuditFileOffer, DisplayPath, RelPath};
+        let paths = ["a.ts", "b.ts", "logo.PNG", "app/deep.php"];
+        let offer = |id, kind| AuditFileOffer {
+            id,
+            path: DisplayPath::parse("odd:name.ts").unwrap(),
+            kind,
+            size: 1,
+        };
+        let inventory = AuditFileKind::Inventory {
+            walk_index: 0,
+            ignored: false,
+        };
+        let host = AuditHostFacts {
+            file_order: paths.map(|path| RelPath::parse(path).unwrap()).into(),
+            files: vec![offer(0, inventory), offer(1, AuditFileKind::Dependency {})],
+            ..Default::default()
+        };
+        let mut asked = AskedFiles::default();
+        for path in &host.file_order[..2] {
+            asked.observe(&Want::File { path: path.clone() });
         }
-        sources.observe(&Want::AnalyzeFiles {
-            files: vec![FileAnalysisSource {
-                location: FileLocation::Listed(path("a.ts")),
-                path: "a.ts".into(),
-            }],
-            context: Default::default(),
-        });
-        assert_eq!(sources.past_limit(2, &offered), [path("app/deep.ts")]);
-        assert_eq!(sources.past_limit(3, &offered), []);
+        let named = |asked: &AskedFiles, limit| -> Vec<_> {
+            let entries = asked.past_limit(limit, &host).into_iter();
+            entries.map(|entry| entry.relative_path).collect()
+        };
+        assert_eq!(named(&asked, 2), ["app/deep.php", "odd:name.ts"]);
+        assert!(named(&asked, 3).is_empty());
+        asked.observe(&Want::OfferedFile { id: 0 });
+        assert_eq!(named(&asked, 3), ["app/deep.php"]);
     }
 
     #[test]

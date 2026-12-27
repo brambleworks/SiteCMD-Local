@@ -42,6 +42,8 @@ const INVALID_READ_CONFIGURATION: &str =
 const NO_FINISHED_SCAN: &str = "There is no finished hosted scan for this site.";
 const SCAN_HISTORY_UNAVAILABLE: &str =
     "SiteCMD couldn't read this site's scan history, so it can't compare scans.";
+const BASELINE_NOT_SAVED: &str =
+    "SiteCMD couldn't save this report as the baseline for the next strict check.";
 const PREVIOUS_REPORT_UNAVAILABLE: &str = concat!(
     "SiteCMD doesn't have this site's previous scan report on this machine, so it can't compare scans. ",
     "Run sitecmd scan --diff to scan now and compare against the latest report.",
@@ -69,6 +71,8 @@ pub enum HostedError {
     NoFinishedScan,
     ScanHistoryUnavailable,
     PreviousReportUnavailable,
+    OtherBaseline,
+    BaselineNotSaved,
     RequestFailed,
     RateLimited,
     ServiceUnavailable,
@@ -93,6 +97,8 @@ impl HostedError {
             Self::NoFinishedScan => "no_finished_scan",
             Self::ScanHistoryUnavailable => "scan_history_unavailable",
             Self::PreviousReportUnavailable => "previous_report_unavailable",
+            Self::OtherBaseline => "other_baseline",
+            Self::BaselineNotSaved => "baseline_not_saved",
             Self::RequestFailed => "request_failed",
             Self::RateLimited => "rate_limited",
             Self::ServiceUnavailable => "service_unavailable",
@@ -133,6 +139,8 @@ impl std::fmt::Display for HostedError {
             Self::NoFinishedScan => NO_FINISHED_SCAN,
             Self::ScanHistoryUnavailable => SCAN_HISTORY_UNAVAILABLE,
             Self::PreviousReportUnavailable => PREVIOUS_REPORT_UNAVAILABLE,
+            Self::OtherBaseline => super::check::OTHER_BASELINE,
+            Self::BaselineNotSaved => BASELINE_NOT_SAVED,
             Self::RequestFailed => REQUEST_FAILED,
             Self::RateLimited => RATE_LIMITED,
             Self::ServiceUnavailable => UNAVAILABLE,

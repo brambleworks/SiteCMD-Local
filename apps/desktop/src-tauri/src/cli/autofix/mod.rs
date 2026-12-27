@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::arguments::{next_value, unknown_command_or_option};
+use crate::core::git::checkout_top;
 
 pub mod apply;
 pub mod brief;
@@ -48,6 +49,22 @@ pub fn help_requested(args: &[String]) -> bool {
 }
 
 fn resolve_checkout(path: &Path) -> Result<PathBuf, String> {
+    // A link that the checkout holds could send the edits to any folder.
+    let mut prefixes: Vec<_> = path.ancestors().collect();
+    prefixes.reverse();
+    let through_checkout_link = prefixes.into_iter().any(|prefix| {
+        let folder = prefix
+            .parent()
+            .filter(|folder| !folder.as_os_str().is_empty());
+        prefix.is_symlink()
+            && folder
+                .unwrap_or(Path::new("."))
+                .canonicalize()
+                .is_ok_and(|folder| checkout_top(&folder).is_some())
+    });
+    if through_checkout_link {
+        return Err("--path goes through a link inside a checkout. Name the folder itself.".into());
+    }
     path.canonicalize()
         .map_err(|error| format!("Could not resolve --path as a checkout directory: {error}"))
 }
@@ -104,6 +121,23 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_checkout_does_not_choose_the_folder() {
+        // Bug: A committed `app` link sent the edits to a folder outside the checkout.
+        let parent = tempfile::tempdir().unwrap();
+        let checkout = parent.path().join("checkout");
+        std::fs::create_dir_all(checkout.join(".git")).unwrap();
+        std::fs::create_dir_all(parent.path().join("other/app")).unwrap();
+        std::os::unix::fs::symlink("../other", checkout.join("linked")).unwrap();
+        for path in ["linked", "linked/app", "linked/.."] {
+            assert!(resolve_checkout(&checkout.join(path)).is_err(), "{path}");
+        }
+        // A link outside every checkout is the person's own.
+        std::os::unix::fs::symlink("checkout", parent.path().join("current")).unwrap();
+        assert!(resolve_checkout(&parent.path().join("current")).is_ok());
     }
 
     #[test]

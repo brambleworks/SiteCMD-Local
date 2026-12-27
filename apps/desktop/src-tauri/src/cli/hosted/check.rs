@@ -44,6 +44,10 @@ pub(super) async fn run_with(
 ) -> Result<u8, HostedError> {
     let (site, site_url) = client::find_site(client, target).await?;
     let cached = report::read_artifact(dir).ok();
+    let first_run = !strict || matches!(crate::cli::saved_scan::read(dir), Ok(None));
+    if cached.is_none() && !first_run {
+        return Err(HostedError::OtherBaseline);
+    }
     let mut start_limit = None;
     let fresh = if strict {
         match request_finished_scan(client, &site, clock).await {
@@ -83,16 +87,20 @@ pub(super) async fn run_with(
         .as_ref()
         .and_then(|cache| cache.baseline_for(&report, &report.scan_id))
         .or(previous);
+    if baseline.is_none() && !first_run {
+        return Err(HostedError::OtherBaseline);
+    }
     let code = verdict(&mut output, &report, baseline, strict, fail_on)
         .map_err(|_| HostedError::RequestFailed)?;
-    report::export_artifact(
-        dir,
-        &Artifact {
-            hosted: report,
-            previous: previous.cloned(),
-        },
-    );
-    Ok(code)
+    let artifact = Artifact {
+        previous: previous.cloned(),
+        hosted: report,
+    };
+    match report::export_artifact(dir, &artifact) {
+        // Without a saved baseline, every later strict check would pass as the first one.
+        Err(_) if strict => Err(HostedError::BaselineNotSaved),
+        _ => Ok(code),
+    }
 }
 
 fn write_fallback_notice(
