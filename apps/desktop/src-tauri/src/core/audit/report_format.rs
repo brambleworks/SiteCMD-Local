@@ -1,7 +1,7 @@
 use super::{
     code_issue_category, CodeIssue, CodeScanReport, CodeScanReportFormat, CodeScanReportView,
 };
-use crate::terminal_text::{clean_lines, is_bidi_control};
+use crate::terminal_text::{clean_lines, is_bidi_control, json_pretty, push_displayed};
 use sitecmd_protocol::engine_abi::{EngineInfo, Refusal};
 use sitecmd_protocol::vocab::Severity;
 use std::collections::BTreeMap;
@@ -19,10 +19,8 @@ pub fn format_report(
         CodeScanReportFormat::Summary => {
             format_report_summary(report, rules, project_path).map_err(str::to_owned)
         }
-        CodeScanReportFormat::Json => {
-            serde_json::to_string_pretty(&CodeScanReportView::new(report, rules)?)
-                .map_err(|error| format!("Could not serialize code scan report: {}", error))
-        }
+        CodeScanReportFormat::Json => json_pretty(&CodeScanReportView::new(report, rules)?)
+            .map_err(|error| format!("Could not serialize code scan report: {}", error)),
         CodeScanReportFormat::Markdown => {
             format_report_markdown(report, rules, project_path).map_err(str::to_owned)
         }
@@ -40,14 +38,22 @@ pub fn format_report(
         CodeScanReportFormat::Markdown | CodeScanReportFormat::Review
     ) {
         notes.rule_note = rule_note(report, |sample| format!("- {}", code_span(sample)));
+        notes.committed_note = committed_note(report, code_span);
     }
-    let note = notes
+    let gaps = notes
         .file_note()
         .into_iter()
         .chain(notes.rule_note)
         .collect::<Vec<_>>()
         .join("\n");
-    if note.is_empty() {
+    let notes: Vec<_> = [
+        ("warning", Some(gaps).filter(|note| !note.is_empty())),
+        ("note", notes.committed_note),
+    ]
+    .into_iter()
+    .filter_map(|(level, note)| Some((level, note?)))
+    .collect();
+    if notes.is_empty() {
         return Ok(output);
     }
     match format {
@@ -57,16 +63,28 @@ pub fn format_report(
                 .map_err(|error| format!("Couldn't parse SARIF report: {error}"))?;
             sarif["runs"][0]["invocations"] = serde_json::json!([{
                 "executionSuccessful": true,
-                "toolExecutionNotifications": [{ "level": "warning", "message": { "text": note } }]
+                "toolExecutionNotifications": notes
+                    .iter()
+                    .map(|(level, note)| serde_json::json!({ "level": level, "message": { "text": note } }))
+                    .collect::<Vec<_>>()
             }]);
-            serde_json::to_string_pretty(&sarif)
-                .map_err(|error| format!("Couldn't serialize SARIF report: {error}"))
+            json_pretty(&sarif).map_err(|error| format!("Couldn't serialize SARIF report: {error}"))
         }
-        CodeScanReportFormat::Github => Ok(format!(
-            "::warning::{}\n{output}",
-            escape_github_data(&note)
-        )),
-        _ => Ok(format!("{output}\n{note}\n")),
+        CodeScanReportFormat::Github => {
+            let mut commands = String::new();
+            for (level, note) in notes {
+                let command = if level == "note" { "notice" } else { level };
+                let _ = writeln!(commands, "::{command}::{}", escape_github_data(&note));
+            }
+            Ok(commands + &output)
+        }
+        _ => {
+            let mut output = output;
+            for (_, note) in notes {
+                let _ = writeln!(output, "\n{note}");
+            }
+            Ok(output)
+        }
     }
 }
 
@@ -74,6 +92,7 @@ pub(crate) struct CoverageNotes {
     pub(crate) file_count: usize,
     pub(crate) file_reasons: String,
     pub(crate) rule_note: Option<String>,
+    pub(crate) committed_note: Option<String>,
 }
 
 impl CoverageNotes {
@@ -113,7 +132,25 @@ pub(crate) fn coverage_notes(report: &CodeScanReport) -> CoverageNotes {
             .collect::<Vec<_>>()
             .join(", "),
         rule_note: rule_note(report, escape_terminal_text),
+        committed_note: committed_note(report, escape_terminal_text),
     }
+}
+
+/// Name the committed paths that no rule saw, which leaves the scan complete but smaller.
+fn committed_note(report: &CodeScanReport, show: fn(&str) -> String) -> Option<String> {
+    let count = report.skipped_scopes.committed_paths_skipped?;
+    let samples = report.skipped_scopes.committed_samples.as_deref()?;
+    let names: Vec<_> = samples.iter().map(|path| show(path)).collect();
+    let more = count.saturating_sub(samples.len());
+    let more = if more == 0 {
+        String::new()
+    } else {
+        format!(", and {more} more")
+    };
+    Some(format!(
+        "Code Scan doesn't read dependency, build and editor folders, nested repositories or links. Committed paths it skipped ({count}): {}{more}.",
+        names.join(", ")
+    ))
 }
 
 fn rule_note(report: &CodeScanReport, sample_line: fn(&str) -> String) -> Option<String> {
@@ -195,7 +232,7 @@ fn format_report_sarif(
             },
         }));
     }
-    serde_json::to_string_pretty(&serde_json::json!({
+    json_pretty(&serde_json::json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": [{
@@ -229,13 +266,7 @@ pub(crate) fn escape_terminal_text(text: &str) -> String {
         if character.is_control() {
             escaped.extend(character.escape_default());
         } else {
-            // A CI runner reads `##[` anywhere in a line, and `::` where a line starts, as a command.
-            if (character == '[' && escaped.ends_with("##"))
-                || (character == ':' && escaped.trim_start() == ":")
-            {
-                escaped.push(' ');
-            }
-            escaped.push(character);
+            push_displayed(&mut escaped, character);
         }
     }
     escaped
@@ -574,8 +605,8 @@ mod tests {
     const NOTE: &str =
         "Rules analysis incomplete. Skipped rules constructs: 2.\nfirestore.rules:3:7: unsupported match";
 
-    fn render(format: CodeScanReportFormat, skipped: Option<usize>) -> String {
-        let report = CodeScanReport {
+    fn report(skipped: Option<usize>) -> CodeScanReport {
+        CodeScanReport {
             checked_at: "2026-11-23T00:00:00Z".into(),
             framework: None,
             issue_count: 0,
@@ -590,15 +621,21 @@ mod tests {
                 rule_samples: skipped.map(|_| vec![SAMPLE.into()]),
                 ..CodeScanSkippedScopes::default()
             },
-        };
-        let rules = EngineInfo {
+        }
+    }
+
+    fn rules() -> EngineInfo {
+        EngineInfo {
             module_version: "fixture".into(),
             abi_version: ENGINE_ABI_VERSION,
             manifest_digest: "0000000000000000".try_into().unwrap(),
             code_rules: Vec::new(),
             local_checks: Vec::new(),
-        };
-        format_report(&report, &rules, Path::new("project"), format).unwrap()
+        }
+    }
+
+    fn render(format: CodeScanReportFormat, skipped: Option<usize>) -> String {
+        format_report(&report(skipped), &rules(), Path::new("project"), format).unwrap()
     }
 
     #[test]
@@ -638,6 +675,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn each_report_format_names_the_committed_paths_it_skipped() {
+        // Bug: Code in a committed `build` folder was never read, and no report said so.
+        use CodeScanReportFormat::*;
+        let mut report = report(None);
+        let paths: Vec<_> = (10..23).map(|index| format!("build-{index}")).collect();
+        report.skipped_scopes.record_committed(&paths);
+        for &(format, name) in CodeScanReportFormat::ALL {
+            let text = format_report(&report, &rules(), Path::new("project"), format).unwrap();
+            assert!(text.contains("build-21"), "{name}: {text}");
+            match format {
+                Json => {
+                    let json: Value = serde_json::from_str(&text).unwrap();
+                    assert_eq!(json["skippedScopes"]["committedPathsSkipped"], 13);
+                }
+                Sarif => {
+                    let sarif: Value = serde_json::from_str(&text).unwrap();
+                    let notes = &sarif["runs"][0]["invocations"][0]["toolExecutionNotifications"];
+                    assert_eq!(notes[0]["level"], "note");
+                }
+                Github => assert!(
+                    text.starts_with("::notice::Code Scan doesn't read"),
+                    "{text}"
+                ),
+                Markdown | Review => assert!(text.contains("`build-10`, "), "{text}"),
+                Summary => assert!(text.contains("(13): build-10, "), "{text}"),
+            }
+            assert_eq!(text.contains("and 1 more."), format != Json, "{name}");
+        }
+        assert!(!render(Summary, None).contains("Code Scan doesn't read"));
     }
 
     #[test]

@@ -103,9 +103,11 @@ fn committed_metadata_links_to_private_dotenv_are_not_offered() {
     fs::write(root.join(".env.local"), b"PRIVATE_VALUE=fixture-secret\n").unwrap();
     symlink(".env.local", root.join("AGENTS.md")).unwrap();
     symlink(".env.local", root.join("example.info.yml")).unwrap();
+    // Bug: A link to Git's config offered the token that a CI checkout keeps there.
+    symlink(".git/config", root.join("CLAUDE.md")).unwrap();
     for args in [
         &["init", "--quiet"][..],
-        &["add", "--", "AGENTS.md", "example.info.yml"],
+        &["add", "--", "AGENTS.md", "CLAUDE.md", "example.info.yml"],
         &[
             "-c",
             "user.name=Fixture",
@@ -135,7 +137,7 @@ fn committed_metadata_links_to_private_dotenv_are_not_offered() {
     let inputs = project_inputs(&listing);
     let io = ProjectIo::with_offers(&listing, &inputs.files, &inputs.databases, None);
     let mut budget = super::session_host::read_budget(inputs.remaining_text_bytes);
-    for path in ["AGENTS.md", "example.info.yml", ".env.local"] {
+    for path in ["AGENTS.md", "CLAUDE.md", "example.info.yml", ".env.local"] {
         assert!(inputs
             .request
             .host

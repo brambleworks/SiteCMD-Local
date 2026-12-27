@@ -29,6 +29,9 @@ const GIT_HARDENING_ARGS: &[&str] = &[
     "diff.external=",
     "-c",
     "protocol.allow=never",
+    // A folder that holds the files of a bare repository isn't a repository. Git 2.38 and later.
+    "-c",
+    "safe.bareRepository=explicit",
     // `GIT_ALLOW_PROTOCOL` below permits a transport of this name, so it must not resolve.
     "-c",
     "alias.remote-none=",

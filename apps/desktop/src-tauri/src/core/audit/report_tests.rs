@@ -1,5 +1,6 @@
 use super::session_host::{report::native_report, SessionReport};
-use super::{list_project, published_issue, CodeIssue, ProjectListing};
+use super::{published_issue, CodeIssue, ProjectListing};
+use crate::core::project_listing::list_project;
 use sitecmd_protocol::engine_abi::{AuditFailure, AuditIssue, AuditReport};
 use sitecmd_protocol::vocab::{IssueConfidence, Severity};
 
@@ -44,6 +45,7 @@ fn report_with_issue() -> (tempfile::TempDir, ProjectListing, SessionReport) {
             skipped_scopes: Default::default(),
             coverage: vec![],
         },
+        past_limit: Vec::new(),
         files: vec![],
     };
     (root, listing, report)

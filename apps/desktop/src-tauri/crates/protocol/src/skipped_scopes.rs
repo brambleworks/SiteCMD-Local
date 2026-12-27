@@ -24,9 +24,29 @@ pub struct CodeScanSkippedScopes {
     /// Bounded relative file locations and reasons for omitted rules constructs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_samples: Option<Vec<String>>,
+    /// Committed folders and links that the walk doesn't read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committed_paths_skipped: Option<usize>,
+    /// A bounded sample of those paths, nearest the root first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committed_samples: Option<Vec<String>>,
 }
 
 impl CodeScanSkippedScopes {
+    /// Record the committed paths that the host's walk skipped.
+    pub fn record_committed(&mut self, paths: &[String]) {
+        if !paths.is_empty() {
+            self.committed_paths_skipped = Some(paths.len());
+            self.committed_samples = Some(
+                paths
+                    .iter()
+                    .take(MAX_SKIPPED_SAMPLE_NAMES)
+                    .cloned()
+                    .collect(),
+            );
+        }
+    }
+
     /// Word the module's skipped scopes, naming each rules file through `path`.
     pub fn from_module<E>(
         scopes: SkippedScopes,
@@ -56,6 +76,7 @@ impl CodeScanSkippedScopes {
             sample_names: scopes.sample_names,
             rule_blocks_skipped: scopes.rule_blocks_skipped,
             rule_samples,
+            ..Self::default()
         })
     }
 }

@@ -49,7 +49,8 @@ access, and the Web Scan vocabulary.
 1. `list_project` walks the root, skipping the directories in the engine host's
    `walker_pruning`, and charges every visited entry against the traversal budget before applying
    scope, byte, and depth limits. It records unlisted file indices once for inventory and dependency
-   discovery.
+   discovery. It keeps the pruned folders, nested repositories, and links that are in Git's index,
+   so reports can name them. An audit stops the walk at its deadline or on an interrupt.
 2. `engine_facts::session_request` builds the `SessionBegin` request and the file offers. With
    `--inspect-local-databases` it charges dotenv bytes and 64 bytes per retained key against the
    shared text budget and offers local database targets. The engine reads example env files
@@ -58,7 +59,9 @@ access, and the Web Scan vocabulary.
    error.
 3. `audit/audit_session.rs` begins an `Audit` task and loops: each want is answered through
    `ProjectIo`, and `AnalyzeFiles` wants go to the module's per-file workers, until `Done`.
-   An oversized single-file worker answer returns a scan error with the file's coverage entry.
+   An oversized single-file worker answer returns a scan error with the file's coverage entry. The
+   module drops source files past `AUDIT_MAX_FILES` without reporting them, so the session records
+   them as coverage gaps.
 4. `audit/session_host/report.rs` checks the report against the module's rule inventory and builds the
    `CodeScanReport`, resolving coverage refusals to project-relative paths. JSON lists affected
    paths and refusal reasons, and the other report formats summarize the reasons. Formats and
@@ -115,9 +118,16 @@ access, and the Web Scan vocabulary.
 - An ignore rule applies only to files outside Git's index, as in Git. The walker enters an ignored
   directory that holds tracked files and lists only those. The comparison ignores letter case and
   Unicode form, as case-insensitive disks do. The index is also read in a checkout that another user
-  owns. If Git can't read it, a notice says that every ignore rule applies. See
-  `an_ignore_rule_does_not_hide_a_tracked_file` and
-  `an_index_with_another_spelling_still_counts_as_tracked` in `project_listing_tests.rs`.
+  owns. If Git can't read it, a notice says that every ignore rule applies, and the report has a
+  coverage gap for `.git/index`. See `an_ignore_rule_does_not_hide_a_tracked_file`,
+  `an_index_with_another_spelling_still_counts_as_tracked`, and
+  `an_unreadable_index_is_a_coverage_gap` in `project_listing_tests.rs`.
+- Committed paths that the walk skips are named in every report format. They leave coverage
+  complete, because an incomplete scan can't confirm a fix and many projects commit such a folder.
+  See `committed_paths_that_the_walk_skips_are_named` in `project_listing_tests.rs` and
+  `each_report_format_names_the_committed_paths_it_skipped` in `audit/report_format.rs`.
+- Source files past the module's file limit are coverage gaps. See
+  `source_files_past_the_limit_are_named` in `audit/audit_session.rs`.
 - Report formats that a person reads escape control characters and break up CI workflow commands.
   Markdown formats write paths in a code span that the path can't close. See
   `a_file_name_cannot_leave_its_code_span_or_start_a_workflow_command` in `audit/report_format.rs`.
@@ -133,6 +143,9 @@ access, and the Web Scan vocabulary.
 - Hardened Git commands permit no transport, whatever the repository's own config allows. A partial
   clone with a missing object reads as not clean, and its tracked files can read as unavailable.
   See `a_repository_cannot_allow_a_transport` in `git_tests.rs`.
+- Git uses a bare repository only where a command names it, so files planted in an ordinary folder
+  can't stand in for a repository. See `a_planted_bare_repository_is_not_used` in `git_tests.rs`.
+  Git before 2.38 doesn't have this setting.
 
 ## Testing
 

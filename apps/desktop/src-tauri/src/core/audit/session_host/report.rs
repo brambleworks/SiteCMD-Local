@@ -4,7 +4,7 @@ use super::SessionReport;
 use crate::core::project_listing::ProjectListing;
 use sitecmd_engine_host::redact_evidence;
 use sitecmd_protocol::code_scan::{CodeIssue, CodeScanCoverageEntry, CodeScanReport};
-use sitecmd_protocol::engine_abi::{AuditFailure, AuditIssue, EngineInfo, FileLocation};
+use sitecmd_protocol::engine_abi::{AuditFailure, AuditIssue, EngineInfo, FileLocation, Refusal};
 use sitecmd_protocol::identity::code_producer_rule_id;
 use sitecmd_protocol::skipped_scopes::CodeScanSkippedScopes;
 use sitecmd_protocol::time::UtcTimestamp;
@@ -19,7 +19,25 @@ pub(in crate::core) fn native_report(
     now_ms: i64,
     rules: &EngineInfo,
 ) -> Result<CodeScanReport, AuditFailure> {
-    let SessionReport { report, files } = result;
+    let SessionReport {
+        report,
+        files,
+        past_limit,
+    } = result;
+    let host_refusals = past_limit
+        .iter()
+        .map(|path| (path.as_str(), Refusal::BudgetSpent))
+        .chain(
+            listing
+                .index_unavailable()
+                .then_some((".git/index", Refusal::Unavailable)),
+        )
+        .map(|(path, reason)| {
+            Ok(CodeScanCoverageEntry {
+                relative_path: path.into(),
+                reason,
+            })
+        });
     let root = listing.root();
     let relative_path = |location: &FileLocation| {
         Ok(match location {
@@ -34,6 +52,11 @@ pub(in crate::core) fn native_report(
         }
         .to_owned())
     };
+    let mut skipped_scopes =
+        CodeScanSkippedScopes::from_module(report.skipped_scopes, |location| {
+            relative_path(location).map(|path| path.replace('\\', "/"))
+        })?;
+    skipped_scopes.record_committed(listing.unread_committed());
     Ok(CodeScanReport {
         checked_at: UtcTimestamp::from_timestamp_millis(now_ms)
             .ok_or(AuditFailure::InvalidInput)?
@@ -74,10 +97,9 @@ pub(in crate::core) fn native_report(
                     reason: entry.reason,
                 })
             })
+            .chain(host_refusals)
             .collect::<Result<_, AuditFailure>>()?,
-        skipped_scopes: CodeScanSkippedScopes::from_module(report.skipped_scopes, |location| {
-            relative_path(location).map(|path| path.replace('\\', "/"))
-        })?,
+        skipped_scopes,
     })
 }
 

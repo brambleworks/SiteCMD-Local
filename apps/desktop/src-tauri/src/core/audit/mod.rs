@@ -1,4 +1,4 @@
-use super::project_listing::{list_project, ProjectListing};
+use super::project_listing::{list_project_until, ProjectListing};
 use crate::constants::CODE_SCAN_MAX_TEXT_BYTES;
 use crate::time::now_millis;
 pub(crate) use session_host::report::{
@@ -133,11 +133,12 @@ fn run_module_audit(
     if interrupt.is_triggered() {
         return Err(CodeScanError::Cancelled);
     }
-    let listing = list_project(root).map_err(|error| error.to_string())?;
+    let listing = list_project_until(root, &|| interrupt.is_triggered() || deadline.is_elapsed());
     if interrupt.is_triggered() {
         return Err(CodeScanError::Cancelled);
     }
     deadline.check()?;
+    let listing = listing.map_err(|error| error.to_string())?;
     let inputs = super::engine_facts::session_request(
         &listing,
         options.inspect_local_databases,

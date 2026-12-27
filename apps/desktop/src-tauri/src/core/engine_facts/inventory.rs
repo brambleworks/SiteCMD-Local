@@ -10,6 +10,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+const PATH_TOO_LONG: &str =
+    "Code Scan stopped because the project holds a file whose path is longer than 4,096 bytes.";
+
 pub(in crate::core) enum NativeOffer<'a> {
     Inventory(&'a NativeFile),
     Dependency(PathBuf),
@@ -62,8 +65,13 @@ impl<'a> FileOffers<'a> {
             if cancelled() {
                 return Err(AuditFailure::Cancelled);
             }
+            let display = offer_path(&file.relative);
+            // A file that can't be named can't be reported as skipped either.
+            if DisplayPath::parse(&display).is_err() {
+                return Err(AuditFailure::AnalysisFailed(PATH_TOO_LONG.into()));
+            }
             self.add(
-                &offer_path(&file.relative),
+                &display,
                 AuditFileKind::Inventory {
                     walk_index,
                     ignored: file.ignored,
@@ -253,13 +261,14 @@ impl NativeOffer<'_> {
 }
 
 /// Resolves a link through the opened project folder, so a target outside it, such as a
-/// network path, is refused before any lookup.
+/// network path, is refused before any lookup. Git's own files can hold a checkout token.
 fn metadata_target(listing: &ProjectListing, relative: &Path) -> io::Result<PathBuf> {
     let target = listing.directory().canonicalize(relative)?;
-    if target
+    let private = target
         .file_name()
-        .is_some_and(|name| is_private_dotenv(&name.to_string_lossy()))
-    {
+        .is_some_and(|name| is_private_dotenv(&name.to_string_lossy()));
+    let in_git = target.iter().any(|part| part.eq_ignore_ascii_case(".git"));
+    if private || in_git {
         return Err(io::ErrorKind::NotFound.into());
     }
     Ok(target)

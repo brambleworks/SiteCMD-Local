@@ -130,6 +130,8 @@ fn hardened_command_neutralizes_config_and_rebuilds_the_environment() {
         "-c",
         "protocol.allow=never",
         "-c",
+        "safe.bareRepository=explicit",
+        "-c",
         "alias.remote-none=",
         "status",
         "--porcelain",
@@ -205,6 +207,27 @@ fn a_repository_cannot_allow_a_transport() {
     without_allow_list.env_remove("GIT_ALLOW_PROTOCOL");
     assert!(bounded_git_stdout(without_allow_list, MAX_GIT_OUTPUT_BYTES).is_some());
     assert!(bounded_git_stdout(list(), MAX_GIT_OUTPUT_BYTES).is_none());
+}
+
+#[test]
+fn a_planted_bare_repository_is_not_used() {
+    // Bug: Committed HEAD, config, objects and refs entries make Git treat a plain folder as a
+    // repository, with the config and the index that the commit's author wrote.
+    let repo = make_repo("outer");
+    let planted = repo.join("planted");
+    for folder in ["objects", "refs"] {
+        fs::create_dir_all(planted.join(folder)).unwrap();
+    }
+    fs::write(planted.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(planted.join("config"), "[core]\n\tworktree = ..\n").unwrap();
+    let mut without_setting = git_command(&planted);
+    without_setting.args(["rev-parse", "--git-dir"]);
+    let seen = bounded_git_stdout(without_setting, MAX_GIT_OUTPUT_BYTES);
+    assert_eq!(seen.as_deref(), Some(&b".\n"[..]));
+
+    assert_eq!(run_git(&planted, &["rev-parse", "--git-dir"]), None);
+    assert_eq!(index_paths(&planted), None);
+    assert!(index_paths(&repo).is_some());
 }
 
 #[test]

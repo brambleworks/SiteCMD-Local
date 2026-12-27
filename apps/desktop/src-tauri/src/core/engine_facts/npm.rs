@@ -6,7 +6,6 @@ use sitecmd_protocol::engine_abi::{
     AuditFailure, AuditFileKind, AuditNpmAncestor, EntryKind, RelPath,
 };
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -59,10 +58,10 @@ pub(super) fn npm_facts(
                 continue;
             }
             files.path(listing, &path);
-            if let Some(metadata) = regular_file(&path) {
-                let Ok(relative) = path.strip_prefix(root) else {
-                    continue;
-                };
+            let Ok(relative) = path.strip_prefix(root) else {
+                continue;
+            };
+            if let Some(metadata) = listing.regular_file(relative) {
                 files.add(
                     &offer_path(relative),
                     AuditFileKind::Dependency {},
@@ -127,11 +126,6 @@ pub(super) fn npm_facts(
         }
     }
     Ok(ancestors)
-}
-
-fn regular_file(path: &Path) -> Option<fs::Metadata> {
-    let metadata = fs::symlink_metadata(path).ok()?;
-    metadata.is_file().then_some(metadata)
 }
 
 fn check_cancelled(cancelled: &dyn Fn() -> bool) -> Result<(), AuditFailure> {

@@ -10,7 +10,12 @@ use crate::core::engine_facts::SessionInputs;
 use crate::core::engine_io::ProjectIo;
 use crate::core::project_listing::ProjectListing;
 use sitecmd_engine_host::{EngineError, Interrupt};
-use sitecmd_protocol::engine_abi::{AuditFailure, Done, Step, Want, WantAnswer};
+use sitecmd_protocol::engine_abi::{
+    AuditFailure, Done, FileLocation, RelPath, Step, Want, WantAnswer, AUDIT_MAX_FILES,
+};
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::path::Path;
 
 #[cfg(feature = "test-support")]
 pub(in crate::core) fn drive_module_for_test(
@@ -49,6 +54,59 @@ pub(in crate::core) fn scan_error(error: AuditFailure) -> CodeScanError {
     }
 }
 
+/// The files that the engine module asks for, to name the ones past its source file limit. The
+/// module drops those without a word.
+#[derive(Default)]
+struct SourceFiles {
+    asked: HashSet<RelPath>,
+    extensions: HashSet<OsString>,
+}
+
+impl SourceFiles {
+    fn extension(path: &str) -> Option<OsString> {
+        Path::new(path)
+            .extension()
+            .map(|ext| ext.to_ascii_lowercase())
+    }
+
+    fn is_source(&self, path: &RelPath) -> bool {
+        Self::extension(path.as_str()).is_some_and(|ext| self.extensions.contains(&ext))
+    }
+
+    fn observe(&mut self, want: &Want) {
+        match want {
+            Want::File { path } => {
+                self.asked.insert(path.clone());
+            }
+            Want::AnalyzeFiles { files, .. } => self.extensions.extend(
+                files
+                    .iter()
+                    .filter(|file| matches!(file.location, FileLocation::Listed(_)))
+                    .filter_map(|file| Self::extension(&file.path)),
+            ),
+            _ => {}
+        }
+    }
+
+    /// Files that share an extension with an analyzed file, once the module has used up its limit.
+    fn past_limit(&self, limit: usize, offered: &[RelPath]) -> Vec<RelPath> {
+        if self
+            .asked
+            .iter()
+            .filter(|path| self.is_source(path))
+            .count()
+            < limit
+        {
+            return Vec::new();
+        }
+        offered
+            .iter()
+            .filter(|path| self.is_source(path) && !self.asked.contains(*path))
+            .cloned()
+            .collect()
+    }
+}
+
 pub(super) fn drive_session(
     listing: &ProjectListing,
     inputs: SessionInputs<'_>,
@@ -73,6 +131,7 @@ pub(super) fn drive_session(
         .session_with_deadline(interrupt, deadline.at)
         .map_err(timed_engine_error)?;
     log::debug!("Running Code Scan in the engine module");
+    let mut sources = SourceFiles::default();
     let mut step = session.begin(&request).map_err(timed_engine_error)?;
     loop {
         if session.is_interrupted() {
@@ -82,6 +141,7 @@ pub(super) fn drive_session(
         match step {
             Step::Wants { wants } => {
                 observe(&wants);
+                wants.iter().for_each(|want| sources.observe(want));
                 let (answers, region) = match wants.as_slice() {
                     [Want::AnalyzeFiles { files, context }] => {
                         let mut snapshots = budget.take_analysis_reads();
@@ -114,8 +174,10 @@ pub(super) fn drive_session(
                     return Err(CodeScanError::Cancelled);
                 }
                 deadline.check()?;
+                let past_limit = sources.past_limit(AUDIT_MAX_FILES, &request.host.file_order);
                 return Ok(SessionReport {
                     report,
+                    past_limit,
                     files: request.host.files,
                 });
             }
@@ -139,6 +201,28 @@ pub(super) fn engine_error(error: EngineError) -> CodeScanError {
 mod tests {
     use super::*;
     use sitecmd_protocol::{code_scan::CodeScanCoverageEntry, engine_abi::Refusal};
+
+    #[test]
+    fn source_files_past_the_limit_are_named() {
+        // Bug: Five thousand small files near the root kept every rule from reading a deeper
+        // file, and the report said nothing.
+        use sitecmd_protocol::engine_abi::FileAnalysisSource;
+        let path = |path: &str| RelPath::parse(path).unwrap();
+        let offered = ["a.ts", "b.TS", "notes.md", "app/deep.ts"].map(path);
+        let mut sources = SourceFiles::default();
+        for file in &offered[..3] {
+            sources.observe(&Want::File { path: file.clone() });
+        }
+        sources.observe(&Want::AnalyzeFiles {
+            files: vec![FileAnalysisSource {
+                location: FileLocation::Listed(path("a.ts")),
+                path: "a.ts".into(),
+            }],
+            context: Default::default(),
+        });
+        assert_eq!(sources.past_limit(2, &offered), [path("app/deep.ts")]);
+        assert_eq!(sources.past_limit(3, &offered), []);
+    }
 
     #[test]
     fn a_fatal_worker_answer_preserves_incomplete_coverage_in_the_scan_error() {
