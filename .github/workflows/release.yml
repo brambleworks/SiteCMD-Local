@@ -115,7 +115,13 @@ jobs:
 
           # Re-fetch the tag object because checkout leaves a peeled local ref.
           git fetch --force origin "refs/tags/${TAG_NAME}:refs/tags/${TAG_NAME}"
-          git config --local gpg.ssh.allowedSignersFile "$PROTECTED_SIGNERS_FILE"
+          # A retired key's holder chooses the date in a tag, so only current keys sign releases.
+          CURRENT_SIGNERS_FILE="$RUNNER_TEMP/current-allowed-signers"
+          if ! grep -iv 'valid-before=' "$PROTECTED_SIGNERS_FILE" > "$CURRENT_SIGNERS_FILE"; then
+            echo "::error::RELEASE_ALLOWED_SIGNERS lists only retired keys."
+            exit 1
+          fi
+          git config --local gpg.ssh.allowedSignersFile "$CURRENT_SIGNERS_FILE"
           if ! git verify-tag "$TAG_NAME" 2>&1; then
             echo "::error::Tag '$TAG_NAME' is not signed by an allowed signer."
             echo "::error::Re-tag with: git tag -s $TAG_NAME -m '...' && git push --force-with-lease origin $TAG_NAME"

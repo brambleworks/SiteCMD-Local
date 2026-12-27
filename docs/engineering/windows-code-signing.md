@@ -59,7 +59,9 @@ signature on Windows.
 Get-AuthenticodeSignature .\sitecmd.exe | Format-List
 ```
 
-Expect `Status` to be `Valid` and `SignatureType` to be `Authenticode`. The
+Expect `Status` to be `Valid`, `SignatureType` to be `Authenticode`, and the
+subject of `SignerCertificate` to name `O=Brambleworks LLC`. A valid signature
+from another publisher isn't a SiteCMD release. The
 verifier requires the code signing EKU, the Public Trust marker, and exactly
 one Azure profile EKU. It matches the signer subject and profile EKU to the
 probe before running `sitecmd --version`. Azure keeps the profile EKU stable

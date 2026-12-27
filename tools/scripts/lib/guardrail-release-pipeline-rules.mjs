@@ -127,7 +127,7 @@ export function releasePipelineSafetyFailures(read) {
       tagGateJob.includes("${{ vars.RELEASE_ALLOWED_SIGNERS }}") &&
       tagGateJob.includes("normalize_signers .github/allowed-signers") &&
       tagGateJob.includes('cmp -s "$REVIEWED_SIGNERS_FILE" "$PROTECTED_SIGNERS_FILE"') &&
-      tagGateJob.includes('gpg.ssh.allowedSignersFile "$PROTECTED_SIGNERS_FILE"') &&
+      tagGateJob.includes('gpg.ssh.allowedSignersFile "$CURRENT_SIGNERS_FILE"') &&
       !tagGateJob.includes("allowedSignersFile .github/allowed-signers"),
     "release.yml tag-gate must verify with the protected release-tag-trust signer list and fail when it drifts from the reviewed .github/allowed-signers mirror.",
   );

@@ -69,9 +69,10 @@ admin@brambleworks.com ssh-ed25519 AAAA...current...
 ```
 
 Git checks `valid-before` against the signature's own timestamp, not the clock,
-so the retired key keeps verifying the tags it already signed and can authorize
-nothing dated later. Use the rotation date; tags predate it, the new key does
-not.
+so the retired key keeps verifying the tags it already signed. Use the rotation
+date; tags predate it, the new key does not. Whoever holds the key chooses that
+timestamp, so the tag gate ignores every entry with `valid-before`. If the key was
+exposed, delete its line instead.
 
 If the outgoing public key is no longer on disk, recover it from a tag it
 signed. The SSHSIG blob carries the signer's public key:
@@ -282,7 +283,8 @@ later tags until the run finishes. [GitHub Actions concurrency](https://docs.git
 2. **Preflight** uses `pnpm engine:fetch` to download and verify the module pinned
    in `engine.lock`. It runs dependency audits, repository guardrails, legal artifact
    checks, Rust tests, clippy, and formatting. It runs the `release-real` test
-   profile with the pinned module and the full workspace with the stand-in. In parallel, approve
+   profile with the pinned module and the full workspace with the stand-in. When its
+   **Updater signer dependency audit** step has passed, approve
    `release-updater-signing` for the updater-key probe and `release-publish` for
    the Worker OIDC probe. Platform builds wait for both probes to pass.
 3. **Candidate preparation** verifies the source version and binds the source

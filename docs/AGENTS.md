@@ -30,7 +30,7 @@ and accepted decisions only.
 - `engineering/entitlement-threat-model.md`, `engineering/security-review-cadence.md`,
   `engineering/naming-conventions.md`: threat model, review cadence, and naming.
 - `operations/releasing.md` and `operations/launch-smoke.md`: release environment setup,
-  who may create a release tag, approval stops and artifact deadlines, isolated signing, static Linux verification,
+  who may create a release tag, how a signing key is retired, approval stops and artifact deadlines, isolated signing, static Linux verification,
   what stops a release from publishing, the installer's minimum version, publication retries, and
   smoke runbooks.
   `operations/publication-checklist.md` is the historical record of the public cutover.

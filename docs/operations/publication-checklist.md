@@ -149,14 +149,15 @@ remote into a new directory on another trusted path, then run:
 ```bash
 git ls-remote --heads origin
 git ls-remote --tags origin
+git ls-remote origin 'refs/pull/*'
 git rev-list --all --count
 git log --all --show-signature --oneline --decorate
 node tools/scripts/check-publication-hygiene.mjs
 node tools/scripts/check-publication-history.mjs --all
 ```
 
-The remote must advertise only `main`, advertise no tags, and expose one signed
-root commit. The publication history and hygiene checks must pass. Independently
+The remote must advertise only `main`, advertise no tags and no pull-request refs,
+and expose one signed root commit. The publication history and hygiene checks must pass. Independently
 confirm that old releases, workflow artifacts, private pull-request material,
 and unwanted GitHub integrations are gone.
 
