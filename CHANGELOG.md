@@ -25,8 +25,33 @@ public repository history.
   that came with a repository is ignored. Run `sitecmd scan` once to replace a
   scan that an earlier version saved.
 - The CLI strips terminal controls from project files' text and SiteCMD's
-  answers, and breaks up GitHub Actions workflow commands in them. In Markdown
-  reports, a file name can't break out of its code formatting.
+  answers, and breaks up GitHub Actions and Azure Pipelines commands in them. This
+  covers error messages and JSON output too. In Markdown reports, a file name
+  can't break out of its code formatting.
+- The commands in `issues.md` and `issues.json` that verify a fix no longer
+  contain text that the scanned site chose.
+- Every Code Scan report and the gate summary name the committed folders and links
+  that Code Scan doesn't read, such as `vendor` or `build`.
+- Code Scan reports incomplete coverage when a project has more than 5,000 source
+  files or when Git can't read its index.
+- A Code Scan baseline no longer accepts a finding that is more severe than the
+  one it lists.
+- `sitecmd check --strict` stops if the scan it compares against was replaced or
+  removed.
+- `sitecmd audit --output`, `sitecmd gate --outputs`, and
+  `sitecmd engine info --save` don't write through a symbolic link in the
+  checkout.
+- The CLI ignores a repository that is hidden in an ordinary folder of another
+  repository. `sitecmd connect`, `sitecmd gate`, and `sitecmd connected --submit`
+  refuse a repository whose config names a different folder as its root.
+- An audit stops at its deadline or when you interrupt it, even while it's still
+  listing files.
+- Code Scan no longer reads `.local` dotenv files such as `.env.production.local`,
+  or Git's own files through a link.
+- Error messages mask SiteCMD's own tokens and AWS temporary access keys, and
+  leave out the query of a local URL.
+- The README and the npm page now say `npx @sitecmd/cli`. The npm package named
+  `sitecmd` belongs to another publisher.
 - A `.gitignore` rule no longer hides a file that is in Git's index from Code
   Scan.
 - Code Scan no longer follows a project's links to dependency files outside the
@@ -35,6 +60,11 @@ public repository history.
   you asked to connect.
 - `sitecmd gate`, `sitecmd connected --submit`, and `sitecmd deploy` stop if
   `SITECMD_CONNECT_ORIGIN` names a service other than the one built into the CLI.
+
+### Added
+
+- A Code Scan suppression can set `match.severity`, so it doesn't accept a finding
+  that is more severe than the one you reviewed.
 
 ### Changed
 

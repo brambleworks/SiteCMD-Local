@@ -12,24 +12,43 @@ use crate::core::safe_fs::read_bounded_file;
 const FILE_NAME: &str = "last-scan.json";
 const DIGEST_LENGTH: u64 = 64;
 const NOT_SAVED_HERE: &str = "Ignoring .sitecmd/last-scan.json because SiteCMD didn't save it in this folder on this computer. Run `sitecmd scan` to save a new one.";
+const REPLACED: &str = "A strict check compares against the scan that SiteCMD saved here last, but .sitecmd/last-scan.json was replaced or removed since. Run `sitecmd scan` to save a new one.";
 
 /// Read the saved scan. A copy from a clone counts as no scan, because its author chose what
 /// `fix` prints and whether `check` passes.
 pub(super) fn read(dir: &Path) -> Result<Option<String>, String> {
+    let (contents, recorded) = load(dir)?;
+    if contents.is_some() && !recorded {
+        static NOTICE: Once = Once::new();
+        NOTICE.call_once(|| eprintln!("{NOT_SAVED_HERE}"));
+    }
+    Ok(contents.filter(|_| recorded))
+}
+
+/// Refuse to go on when the scan that this CLI saved was replaced or removed. A strict check would
+/// otherwise accept every open issue as its first baseline.
+pub(super) fn require_unchanged(dir: &Path) -> Result<(), String> {
+    let (contents, recorded) = load(dir)?;
+    if contents.is_some() == recorded {
+        Ok(())
+    } else {
+        Err(REPLACED.into())
+    }
+}
+
+/// The file's contents, and whether SiteCMD recorded them. Without a file, whether it recorded any.
+fn load(dir: &Path) -> Result<(Option<String>, bool), String> {
     let limit = crate::constants::MAX_CLI_SCAN_BYTES;
-    let Some(contents) = super::read_optional_cli_artifact(dir, &dir.join(FILE_NAME), limit)?
-    else {
-        return Ok(None);
-    };
-    let recorded = storage(dir)
+    let contents = super::read_optional_cli_artifact(dir, &dir.join(FILE_NAME), limit)?;
+    let digest = storage(dir)
         .and_then(|storage| record_path(&storage, dir).ok())
         .and_then(|path| read_bounded_file(&path, DIGEST_LENGTH));
-    if recorded.is_some_and(|digest| digest == hex_digest(contents.as_bytes()).as_bytes()) {
-        return Ok(Some(contents));
-    }
-    static NOTICE: Once = Once::new();
-    NOTICE.call_once(|| eprintln!("{NOT_SAVED_HERE}"));
-    Ok(None)
+    let recorded = digest.is_some_and(|digest| {
+        contents
+            .as_ref()
+            .is_none_or(|contents| digest == hex_digest(contents.as_bytes()).as_bytes())
+    });
+    Ok((contents, recorded))
 }
 
 /// Save the scan and record its digest outside the project.
@@ -84,6 +103,24 @@ mod tests {
 
         std::fs::write(dir.join(FILE_NAME), "replaced by a pull").unwrap();
         assert_eq!(read(dir), Ok(None));
+    }
+
+    #[test]
+    fn a_strict_check_tells_a_replaced_scan_from_a_first_run() {
+        // Bug: A pulled last-scan.json counted as no scan, so the check took the new issues as
+        // its first baseline and passed.
+        let project = tempfile::tempdir().unwrap();
+        let dir = project.path();
+        assert_eq!(require_unchanged(dir), Ok(()));
+        std::fs::write(dir.join(FILE_NAME), "planted").unwrap();
+        assert!(require_unchanged(dir).is_err());
+
+        write(dir, "saved").unwrap();
+        assert_eq!(require_unchanged(dir), Ok(()));
+        std::fs::write(dir.join(FILE_NAME), "replaced by a pull").unwrap();
+        assert!(require_unchanged(dir).is_err());
+        std::fs::remove_file(dir.join(FILE_NAME)).unwrap();
+        assert!(require_unchanged(dir).is_err());
     }
 
     #[test]

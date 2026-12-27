@@ -45,6 +45,9 @@ pub struct CodeScanSuppressionMatch {
     pub rule: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
+    /// The worst severity that the entry accepts. Without it, the entry accepts any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -364,31 +367,21 @@ fn suppression_matches(
     issue: &CodeIssue,
     fingerprint: &str,
 ) -> bool {
-    suppression_matches_target(
-        suppression,
-        project_root,
-        &issue.check_id,
-        &issue.relative_path,
-        Some(fingerprint),
-    )
-}
-
-fn suppression_matches_target(
-    suppression: &PreparedSuppression,
-    project_root: &Path,
-    check_id: &str,
-    relative_path: &str,
-    fingerprint: Option<&str>,
-) -> bool {
     let matcher = &suppression.config.matcher;
-    matcher.rule.as_deref().is_none_or(|rule| rule == check_id)
+    matcher
+        .rule
+        .as_deref()
+        .is_none_or(|rule| rule == issue.check_id)
         && matcher
             .fingerprint
             .as_deref()
-            .is_none_or(|expected| fingerprint == Some(expected))
+            .is_none_or(|expected| fingerprint == expected)
+        && matcher
+            .severity
+            .is_none_or(|accepted| issue.severity.sort_rank() >= accepted.sort_rank())
         && suppression.path_matcher.as_ref().is_none_or(|paths| {
             paths
-                .matched_path_or_any_parents(project_root.join(relative_path), false)
+                .matched_path_or_any_parents(project_root.join(&issue.relative_path), false)
                 .is_ignore()
         })
 }
@@ -476,6 +469,28 @@ mod tests {
 
         assert_eq!(issue_fingerprint(&first), issue_fingerprint(&moved));
         assert_eq!(issue_fingerprint(&first), issue_fingerprint(&changed));
+    }
+
+    #[test]
+    fn a_suppression_with_a_severity_does_not_accept_a_worse_finding() {
+        // Bug: A new critical finding above the reviewed one took its place in the suppression.
+        let project = tempfile::tempdir().unwrap();
+        write_config(
+            project.path(),
+            r#"[{"match":{"path":"src/config.ts","severity":"medium"},"reason":"Reviewed"}]"#,
+        );
+        let ignored = |severity| {
+            let mut finding = issue("src/config.ts", 1);
+            finding.severity = severity;
+            let today = CalendarDate::parse("2026-08-19").unwrap();
+            apply_project_suppressions(project.path(), report(vec![finding]), today)
+                .unwrap()
+                .ignored_findings
+                .len()
+        };
+        assert_eq!(ignored(Severity::Critical), 0);
+        assert_eq!(ignored(Severity::Medium), 1);
+        assert_eq!(ignored(Severity::Low), 1);
     }
 
     #[test]

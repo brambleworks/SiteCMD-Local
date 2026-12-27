@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 use tempfile::TempDir;
 
 #[cfg(unix)]
@@ -11,7 +12,7 @@ fn audit_output_refuses_a_linked_destination() {
     std::fs::write(&target, "original").unwrap();
     std::os::unix::fs::symlink(&target, &output).unwrap();
 
-    let error = write_report(&output, "report").unwrap_err();
+    let error = write_report(&output, "report", Path::new(".")).unwrap_err();
     assert!(
         error.contains("symbolic link")
             && error.contains("--output")
@@ -29,11 +30,39 @@ fn absolute_audit_output_creates_directories_below_a_linked_parent() {
     let root = project.path().canonicalize().unwrap();
     std::os::unix::fs::symlink(outside.path(), root.join("reports")).unwrap();
 
-    write_report(&root.join("reports/nested/results.sarif"), "report").unwrap();
+    write_report(
+        &root.join("reports/nested/results.sarif"),
+        "report",
+        Path::new("."),
+    )
+    .unwrap();
     assert_eq!(
         std::fs::read_to_string(outside.path().join("nested/results.sarif")).unwrap(),
         "report"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_absolute_audit_output_inside_the_project_refuses_a_linked_parent() {
+    // Bug: A committed `reports` link moved the report out of the project when CI spelled the
+    // path as $GITHUB_WORKSPACE/reports/results.json.
+    let project = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let checkout = project.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    std::os::unix::fs::symlink(outside.path(), checkout.join("reports")).unwrap();
+    std::os::unix::fs::symlink(&checkout, project.path().join("alias")).unwrap();
+
+    for spelling in [&checkout, &project.path().join("alias")] {
+        let output = spelling.join("reports/nested/results.json");
+        let error = write_report(&output, "report", &checkout).unwrap_err();
+        assert!(error.contains("symbolic link"), "{error}");
+        let safe = spelling.join("safe/results.json");
+        write_report(&safe, "report", &checkout).unwrap();
+        assert_eq!(std::fs::read_to_string(&safe).unwrap(), "report");
+    }
+    assert!(!outside.path().join("nested").exists());
 }
 
 #[cfg(unix)]
@@ -45,10 +74,20 @@ fn relative_audit_output_refuses_a_linked_parent() {
     std::os::unix::fs::symlink(outside.path(), project.path().join("reports")).unwrap();
     let relative = project.path().strip_prefix(cwd).unwrap();
 
-    let error = write_report(&relative.join("reports/nested/results.sarif"), "report").unwrap_err();
+    let error = write_report(
+        &relative.join("reports/nested/results.sarif"),
+        "report",
+        Path::new("."),
+    )
+    .unwrap_err();
     assert!(error.contains("symbolic link"), "{error}");
     assert!(!outside.path().join("nested").exists());
-    write_report(&relative.join("safe/nested/results.sarif"), "report").unwrap();
+    write_report(
+        &relative.join("safe/nested/results.sarif"),
+        "report",
+        Path::new("."),
+    )
+    .unwrap();
     assert_eq!(
         std::fs::read_to_string(project.path().join("safe/nested/results.sarif")).unwrap(),
         "report"
@@ -67,11 +106,11 @@ fn audit_output_preserves_default_and_existing_file_permissions() {
     std::fs::write(&ordinary, "ordinary").unwrap();
     let mode = |path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
 
-    write_report(&report, "first").unwrap();
+    write_report(&report, "first", Path::new(".")).unwrap();
     assert_eq!(mode(&report), mode(&ordinary));
 
     std::fs::set_permissions(&report, std::fs::Permissions::from_mode(0o640)).unwrap();
-    write_report(&report, "second").unwrap();
+    write_report(&report, "second", Path::new(".")).unwrap();
     assert_eq!(mode(&report), 0o640);
     assert_eq!(std::fs::read_to_string(report).unwrap(), "second");
 }
@@ -85,7 +124,7 @@ fn audit_baseline_reads_a_regular_file_below_a_linked_parent() {
     std::fs::write(outside.path().join("previous.json"), empty_baseline()).unwrap();
     std::os::unix::fs::symlink(outside.path(), &parent).unwrap();
 
-    assert!(read_baseline_fingerprints(&parent.join("previous.json"))
+    assert!(read_baseline(&parent.join("previous.json"))
         .unwrap()
         .is_empty());
 }
@@ -104,23 +143,24 @@ fn empty_baseline() -> String {
 fn audit_baseline_accepts_json_reports_larger_than_the_http_body_limit() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("baseline.json");
-    let finding = serde_json::json!({
-        "fingerprint": format!("{}{}", crate::core::audit::fingerprints::PREFIX, "0".repeat(64)),
-        "checkId": "fixture.finding",
-        "relativePath": "src/app.js",
-        "description": "x".repeat(2048),
-    });
     let count = 5_000;
+    let finding = |ordinal| {
+        serde_json::json!({
+            "fingerprint": crate::core::audit::fingerprints::fingerprint("rule", "src/app.js", ordinal),
+            "severity": "low",
+            "description": "x".repeat(2048),
+        })
+    };
     let report = serde_json::json!({
         "fingerprintVersion": crate::core::audit::fingerprints::SARIF_KEY,
-        "issues": vec![finding.clone(); count / 2],
-        "ignoredFindings": vec![finding; count / 2],
+        "issues": (0..count / 2).map(finding).collect::<Vec<_>>(),
+        "ignoredFindings": (count / 2..count).map(finding).collect::<Vec<_>>(),
     });
     let contents = serde_json::to_string_pretty(&report).unwrap();
     assert!(contents.len() as u64 > crate::constants::MAX_BODY_SIZE);
     std::fs::write(&path, contents).unwrap();
 
-    assert_eq!(read_baseline_fingerprints(&path).unwrap().len(), count);
+    assert_eq!(read_baseline(&path).unwrap().len(), count);
 }
 
 #[test]
@@ -173,7 +213,7 @@ fn audit_baseline_refuses_a_linked_json_report() {
     std::fs::write(&target, empty_baseline()).unwrap();
     std::os::unix::fs::symlink(target, &baseline).unwrap();
 
-    let error = read_baseline_fingerprints(&baseline).unwrap_err();
+    let error = read_baseline(&baseline).unwrap_err();
     assert!(
         error.contains("symbolic link") && error.contains("--baseline"),
         "{error}"
@@ -183,7 +223,7 @@ fn audit_baseline_refuses_a_linked_json_report() {
 pub(super) fn run_audit(args: &AuditArgs) -> Result<AuditOutcome, String> {
     let outcome = run_with_interrupt(args, &crate::cli::engine::Interrupt::new())?;
     if let Some(path) = &args.output {
-        write_report(path, &outcome.rendered)?;
+        write_report(path, &outcome.rendered, Path::new("."))?;
     }
     Ok(outcome)
 }

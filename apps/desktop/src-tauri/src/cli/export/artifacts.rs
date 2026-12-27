@@ -24,17 +24,25 @@ pub(in crate::cli) fn write_file(dir: &Path, name: &str, contents: &str) -> Resu
         .map_err(|e| format!("failed to write {}: {}", path.display(), e))
 }
 
-pub(in crate::cli) fn write_report_file(path: &Path, contents: impl AsRef<str>) -> io::Result<()> {
+/// Write a file that a command-line option names. Links are followed only above the working
+/// directory and the project: a checkout's own links choose no place to write to.
+pub(in crate::cli) fn write_report_file(
+    path: &Path,
+    contents: impl AsRef<[u8]>,
+    project: Option<&Path>,
+) -> io::Result<()> {
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let dir = if path.is_absolute() {
+    let dir = if !path.is_absolute() {
+        open_report_parent(Path::new("."), parent)?
+    } else if let Some((base, below)) = below_checkout(parent, project) {
+        open_report_parent(base, below)?
+    } else {
         std::fs::create_dir_all(parent)?;
         Dir::open_ambient_dir(parent, cap_std::ambient_authority())?
-    } else {
-        open_relative_report_parent(parent)?
     };
     let permissions = match dir.symlink_metadata(name) {
         Ok(metadata) if metadata.is_symlink() => {
@@ -61,8 +69,29 @@ pub(in crate::cli) fn write_report_file(path: &Path, contents: impl AsRef<str>) 
     replace_file(&dir, name, contents, options, permissions, |_| Ok(()))
 }
 
-fn open_relative_report_parent(parent: &Path) -> io::Result<Dir> {
-    let mut dir = Dir::open_ambient_dir(".", cap_std::ambient_authority())?;
+/// Split an absolute path at the project or the working directory, however the path spells it.
+fn below_checkout<'a>(parent: &'a Path, project: Option<&Path>) -> Option<(&'a Path, &'a Path)> {
+    let bases: Vec<_> = [Some(Path::new(".")), project]
+        .into_iter()
+        .flatten()
+        .filter_map(|base| base.canonicalize().ok())
+        .collect();
+    let ancestors: Vec<_> = parent.ancestors().collect();
+    // Outermost first, because a link inside the checkout can point back to its top folder.
+    let base = ancestors.into_iter().rev().find(|ancestor| {
+        ancestor
+            .canonicalize()
+            .is_ok_and(|path| bases.contains(&path))
+    })?;
+    let below = parent.strip_prefix(base).ok()?;
+    below
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+        .then_some((base, below))
+}
+
+fn open_report_parent(base: &Path, parent: &Path) -> io::Result<Dir> {
+    let mut dir = Dir::open_ambient_dir(base, cap_std::ambient_authority())?;
     for component in parent.components() {
         let name = match component {
             Component::CurDir => continue,
@@ -112,15 +141,15 @@ mod tests {
 
         struct Contents<'a>(&'a Path);
 
-        impl AsRef<str> for Contents<'_> {
-            fn as_ref(&self) -> &str {
+        impl AsRef<[u8]> for Contents<'_> {
+            fn as_ref(&self) -> &[u8] {
                 let temp = std::fs::read_dir(self.0)
                     .unwrap()
                     .map(Result::unwrap)
                     .find(|entry| entry.file_name().to_string_lossy().starts_with(".sitecmd-"))
                     .unwrap();
                 assert_eq!(temp.metadata().unwrap().permissions().mode() & 0o777, 0o100);
-                "replacement"
+                b"replacement"
             }
         }
 
@@ -128,7 +157,7 @@ mod tests {
         let report = dir.path().join("report.json");
         std::fs::write(&report, "original").unwrap();
         std::fs::set_permissions(&report, std::fs::Permissions::from_mode(0o100)).unwrap();
-        write_report_file(&report, Contents(dir.path())).unwrap();
+        write_report_file(&report, Contents(dir.path()), None).unwrap();
     }
 
     #[test]

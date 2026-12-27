@@ -53,14 +53,14 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   a cached report for the confirmed predecessor.
 - **Audit.** `audit.rs` validates an optional baseline before `crate::core::audit`, applies
   suppressions, renders the chosen format, and reports whether `--fail-on` was crossed. Baseline
-  reads use the engine answer size limit. Baseline reads and absolute report paths may follow
-  parent directory links. Relative report paths stay below the working directory and refuse
-  linked parents. Both baseline reads and report writes refuse a linked file name. The report can't
-  replace the baseline file.
+  reads use the engine answer size limit. Baseline reads may follow parent directory links. Report
+  writes follow links only above the project and the working directory. Both refuse a linked file
+  name. The report can't replace the baseline file. `gate --outputs` and `engine info --save` use
+  the same writer.
 - **Check.** Installed pre-push hooks run when the work-tree root has a .sitecmd directory, and
   `--install` refuses a work tree without one. Strict local checks start a new baseline when a native
   artifact has no matching URL digest. A strict check names every new issue, even when the severity
-  gate fails.
+  gate fails. It stops when the scan that this CLI saved was replaced or removed.
   The severity gate uses `--fail-on` or the project config’s `fail_on` value.
 - **Fix.** For a local finding, `fix.rs` prints the engine module's prompt. For a hosted finding,
   it reads that one check's guide from the connected service when it runs; hosted reports save
@@ -78,7 +78,8 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   nor a publish watermark. Both resolve an abbreviated commit to a single full SHA before
   requesting a GitHub Actions witness. An authority mismatch points to the chosen workflow.
   The gate sends its candidate to Connect for comparison against the site's baseline.
-  Submit and gate report incomplete coverage to stderr before sending a snapshot.
+  Submit and gate report incomplete coverage to stderr before sending a snapshot. Both name the
+  committed paths that Code Scan skipped, the gate in its summary.
 - **Login.** A device code is approved in the dashboard and the token is stored for that origin.
   Interrupted saves remove only the bearer that the interrupted login revoked.
 - **Logout.** Revoke the tokens from every readable store and remove each matching local copy
@@ -127,6 +128,14 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `check_ignores_a_scan_that_came_with_the_repository` in `../../crates/cli/tests/local_scan.rs`.
 - `connect` refuses an approval for another site than the one it asked for. See
   `connect_approval_fields_cannot_inject_terminal_output_or_invalid_keys` in `connect_tests.rs`.
+- A baseline and a suppression with `match.severity` accept nothing more severe than they name,
+  because a fingerprint counts findings and a new one can take an accepted one's place. See
+  `a_baseline_does_not_accept_a_more_severe_finding` in `publication_regressions.rs` and
+  `a_suppression_with_a_severity_does_not_accept_a_worse_finding` in `audit_suppressions.rs`.
+- A verify command never contains a check ID, because a site chooses part of some IDs. See
+  `a_verify_hint_carries_no_shell_text_from_the_site` in `export.rs`.
+- The repository root that `connect`, `gate`, and `connected --submit` use must contain the folder
+  they started from. See `a_repository_cannot_name_another_folder_as_its_root` in `connect_repo.rs`.
 - An expired suppression outranks the audit baseline, so `--fail-on` counts its findings again. See
   `standin_an_expired_suppression_fails_the_threshold_despite_the_baseline` in `audit_tests.rs`.
 - Local scans cap HTTP response bodies with and without a declared length. See

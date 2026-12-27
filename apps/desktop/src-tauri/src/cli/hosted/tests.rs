@@ -671,7 +671,7 @@ async fn saves_hosted_groups_without_fix_guides() {
     let markdown = std::fs::read_to_string(config_dir.join("issues.md")).unwrap();
     assert!(markdown.contains("ID: security.headers~hsts | High"));
     assert!(markdown.contains("Occurrences: 4"));
-    let csp_verify = format!("curl -sI {TARGET} | grep -i csp");
+    let csp_verify = format!("curl -sI '{TARGET}' | grep -i content-security-policy");
     assert!(markdown.contains(&format!("Verify: {csp_verify}")));
     let rules = std::fs::read_to_string(config_dir.join("rules.md")).unwrap();
     assert!(rules.contains("## Security"));

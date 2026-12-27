@@ -40,7 +40,7 @@ pub(crate) fn dispatch_login(args: impl Iterator<Item = String>, logout: bool) -
             } else {
                 "Run `sitecmd login --help` for usage."
             };
-            eprintln!("Error: {error}\n{hint}");
+            super::print_error(format_args!("Error: {error}\n{hint}"));
             return ExitCode::from(2);
         }
     };
@@ -57,7 +57,7 @@ pub(crate) fn dispatch_login(args: impl Iterator<Item = String>, logout: bool) -
         }
         Err(error) => {
             if !error.is_empty() {
-                eprintln!("{error}");
+                super::print_error(&error);
             }
             ExitCode::from(login::failure_exit_code(&error))
         }

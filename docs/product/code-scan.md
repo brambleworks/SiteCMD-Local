@@ -13,8 +13,9 @@ sitecmd audit . --format github --fail-on high
 sitecmd audit . --inspect-local-databases
 ```
 
-Relative `--output` paths are resolved beneath the working directory and fail if
-a parent is a symbolic link. Use an absolute path to write outside the working
+Relative `--output` paths are resolved beneath the working directory. A report
+isn't written through a symbolic link inside the project or the working directory,
+however the path is spelled. Use an absolute path to write outside the working
 directory. Report paths must name a regular file or a new file.
 
 `--baseline` accepts a previous JSON audit report up to 64 MiB. The CLI validates
@@ -24,12 +25,33 @@ file, because the next run would then accept this run's new findings.
 ## Incomplete coverage
 
 When Code Scan can't read part of the project, for example a file over its
-size limit or a Git index lookup that failed, the report says so. JSON output
+size limit, source files past the first 5,000 or a Git index lookup that failed,
+the report says so. JSON output
 includes a `coverage` array with each affected project-relative path and the
 reason. The other formats show a warning with counts by reason.
 
 Code Scan follows Git on ignore rules: a `.gitignore` rule never hides a file that
 is in git's index.
+
+## Folders Code Scan doesn't read
+
+Code Scan skips these folders wherever they appear, because they normally hold
+dependencies, build output or editor settings:
+
+- `.git`, `.next`, `.open-next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.vercel`
+- `node_modules`, `vendor`, `dist`, `build`, `coverage`, `target`
+- `__pycache__`, `.venv`, `venv`
+- `.ddev`, `.docker`, `.idea`, `.vscode`, `.vagrant`
+- any folder whose name ends in `.disabled`
+
+It also skips Drupal and WordPress core and their uploaded files, `public/build`,
+`public/vendor`, nested repositories, submodules, and symbolic links.
+
+When any of these paths is in git's index, every report format names it, and the
+gate summary does too. JSON output has the count in
+`skippedScopes.committedPathsSkipped` and examples in
+`skippedScopes.committedSamples`. The scan still counts as complete, so review
+code that a pull request adds there yourself.
 
 ## How secrets are graded
 
@@ -98,13 +120,16 @@ to a file.
 
 Commit reviewed suppressions in `.sitecmd/config.json`. A suppression may match
 an exact canonical rule, a gitignore-style project-relative path, an occurrence
-fingerprint from JSON output, or a combination of those fields. Published
+fingerprint from JSON output, or a combination of those fields. Add `severity` to
+`match` to accept findings only up to that severity. An entry can't match on
+`severity` alone. Published
 fingerprints use rule, normalized path, and the finding's ordinal within that
 rule and file, ordered by line. They use the `sitecmd/v3:sha256:` prefix and the
 SARIF key `sitecmd/v3`; earlier baselines and suppressions must be regenerated.
 Unrelated line shifts preserve fingerprints. Baselines and suppressions compare
 per-rule, per-file counts, including line-less findings: growth reports extra
-findings and shrinkage reports stale entries. A suppression's `count` defaults
+findings and shrinkage reports stale entries. A baseline doesn't accept a finding
+that is more severe than the one it lists. A suppression's `count` defaults
 to 1 per matching rule and file; fingerprint entries always have count 1.
 Every entry requires a reason; `expires` is optional and uses `YYYY-MM-DD`.
 An entry last applies on its `expires` date. After that, `--fail-on` counts its
@@ -121,7 +146,8 @@ or delete the entry.
       {
         "match": {
           "path": "examples/**",
-          "rule": "code_scan.tls-verification-disabled"
+          "rule": "code_scan.tls-verification-disabled",
+          "severity": "high"
         },
         "reason": "The insecure client is an instructional fixture."
       }

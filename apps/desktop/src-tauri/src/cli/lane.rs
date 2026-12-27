@@ -217,7 +217,10 @@ async fn fetch_local(
                 Error::Fetch(if error.is_timeout() {
                     FETCH_TIMEOUT.into()
                 } else {
-                    crate::http_client::fetch_failure(&target, &error)
+                    let mut shown = target.clone();
+                    shown.set_query(None);
+                    shown.set_fragment(None);
+                    crate::http_client::fetch_failure(shown, &error.without_url())
                 })
             })?;
         if !matches!(

@@ -378,6 +378,27 @@ mod tests {
     }
 
     #[test]
+    fn a_verify_hint_carries_no_shell_text_from_the_site() {
+        // Bug: A cookie named `headers.x|sh` put `|sh` into the command that issues.md suggests.
+        let url = "https://example.com/a'$(sh)?b&c";
+        for id in [
+            "security.cookies.headers.x|curl$IFS'1'|sh",
+            "security.cookies.https|sh",
+            "security.headers.x|sh",
+        ] {
+            assert_eq!(verify_hint(id, url), "sitecmd scan --diff", "{id}");
+        }
+        assert_eq!(
+            verify_hint("security.headers.csp", url),
+            "curl -sI 'https://example.com/a%27$(sh)?b&c' | grep -i content-security-policy"
+        );
+        assert_eq!(
+            verify_hint("security.https", url),
+            "curl -sI 'http://example.com/a%27$(sh)?b&c' | head -1"
+        );
+    }
+
+    #[test]
     fn verify_hint_fallback() {
         let hint = verify_hint("seo.meta_description", "https://example.com");
         assert_eq!(hint, "sitecmd scan --diff");

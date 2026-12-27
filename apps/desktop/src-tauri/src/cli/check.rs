@@ -105,6 +105,10 @@ async fn run_check(args: CheckArgs) -> Result<u8, String> {
         return Ok(0);
     }
 
+    if args.strict {
+        super::saved_scan::require_unchanged(&sitecmd_dir)?;
+    }
+
     let target = lane::Target::resolve(&config.url, None)
         .await
         .map_err(|error| error.to_string())?;

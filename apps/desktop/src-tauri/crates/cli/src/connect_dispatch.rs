@@ -60,7 +60,9 @@ pub(crate) fn dispatch_connect(args: impl Iterator<Item = String>) -> ExitCode {
     let parsed = match parse_connect_args(args.into_iter()) {
         Ok(parsed) => parsed,
         Err(error) => {
-            eprintln!("Error: {error}\nRun `sitecmd connect --help` for usage.");
+            super::print_error(format_args!(
+                "Error: {error}\nRun `sitecmd connect --help` for usage."
+            ));
             return ExitCode::from(2);
         }
     };
@@ -70,7 +72,7 @@ pub(crate) fn dispatch_connect(args: impl Iterator<Item = String>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("{error}");
+            super::print_error(&error);
             ExitCode::from(connect::failure_exit_code(&error))
         }
     }

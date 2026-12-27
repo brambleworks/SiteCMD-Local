@@ -244,7 +244,7 @@ fn print_json(scan: &ScanResult) {
 
 fn scan_json(scan: &ScanResult) -> String {
     serde_json::to_value(scan)
-        .and_then(|value| serde_json::to_string_pretty(&value))
+        .and_then(|value| crate::terminal_text::json_pretty(&value))
         .unwrap_or_default()
 }
 
@@ -259,7 +259,7 @@ fn severity_label(s: &Severity) -> &'static str {
 
 pub fn print_text(result: &ScanResult) {
     eprintln!(); // clear progress line
-    println!("SiteCMD - {}", result.url);
+    println!("SiteCMD - {}", clean(&result.url));
     println!(
         "Open issues: {} ({} scan, {:.1}s)\n",
         severity_summary(open_counts(result)),
@@ -360,7 +360,7 @@ fn stack_line(summary: &str) -> String {
 fn diff_header(old: &ScanResult, new: &ScanResult) -> String {
     format!(
         "SiteCMD diff - {}\nPrevious open issues: {}\nOpen issues: {}\n\n",
-        new.url,
+        clean(&new.url),
         severity_summary(open_counts(old)),
         severity_summary(open_counts(new)),
     )

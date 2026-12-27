@@ -7,7 +7,7 @@ use std::io::{self, Write};
 pub(crate) fn replace_file(
     dir: &Dir,
     name: &OsStr,
-    contents: impl AsRef<str>,
+    contents: impl AsRef<[u8]>,
     mut options: OpenOptions,
     permissions: Option<Permissions>,
     before_replace: impl FnOnce(&File) -> io::Result<()>,
@@ -19,7 +19,7 @@ pub(crate) fn replace_file(
     options.write(true).create_new(true);
     let mut file = dir.open_with(&temp, &options)?;
     let written = file
-        .write_all(contents.as_ref().as_bytes())
+        .write_all(contents.as_ref())
         .and_then(|()| permissions.map_or(Ok(()), |permissions| file.set_permissions(permissions)))
         .and_then(|()| before_replace(&file));
     drop(file);

@@ -563,6 +563,57 @@ fn check_ignores_a_scan_that_came_with_the_repository() {
     assert!(stderr.contains("SiteCMD didn't save it"), "{stderr}");
 }
 
+#[test]
+fn a_strict_check_refuses_a_replaced_baseline() {
+    // Bug: A pulled last-scan.json counted as no scan, so the check passed the new issues.
+    let output = with_local_page(serve_fixture, |url, directory| {
+        let config = directory.join(".sitecmd");
+        std::fs::create_dir(&config).unwrap();
+        std::fs::write(
+            config.join("config.json"),
+            format!(r#"{{"version":1,"url":"{url}","name":"Local site"}}"#),
+        )
+        .unwrap();
+        let scan = cli(directory).arg("scan").output().unwrap();
+        assert!(scan.status.success(), "{scan:?}");
+        std::fs::write(config.join("last-scan.json"), "{}").unwrap();
+        cli(directory).args(["check", "--strict"]).output().unwrap()
+    });
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("replaced or removed"), "{stderr}");
+}
+
+#[test]
+fn errors_from_a_project_config_cannot_start_a_runner_command() {
+    // Bug: The config's URL and its parse errors reached a CI log with `##vso[` intact.
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let marker = "##vso[task.setvariable variable=x]y";
+    let url = format!("http://localhost:{port}/a{marker}?key=synthetic-key-fixture");
+    for config in [
+        serde_json::json!({"version": 1, "name": "Local site", "url": url}),
+        serde_json::json!({
+            "version": 1, "name": "Local site", "url": "http://localhost", "fail_on": marker,
+        }),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = directory.path().join(".sitecmd");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("config.json"), config.to_string()).unwrap();
+        for args in [&["check", "--fail-on", "low"][..], &["scan"]] {
+            let output = cli(directory.path()).args(args).output().unwrap();
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(!stderr.is_empty() && !stderr.contains("##vso["), "{stderr}");
+            assert!(!stderr.contains("synthetic-key-fixture"), "{stderr}");
+        }
+    }
+}
+
 fn is_actionable(issue: &Value) -> bool {
     matches!(issue["status"].as_str(), Some("fail" | "warn"))
 }

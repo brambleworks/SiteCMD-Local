@@ -101,9 +101,7 @@ fn fingerprints_survive_line_shifts_and_reject_old_baselines() {
     assert!(first.starts_with("sitecmd/v3:sha256:"));
     let baseline = root.path().join("old.json");
     std::fs::write(&baseline, r#"{"issues":[{"fingerprint":"sha256:abc"}]}"#).unwrap();
-    assert!(read_baseline_fingerprints(&baseline)
-        .unwrap_err()
-        .contains("regenerate"));
+    assert!(read_baseline(&baseline).unwrap_err().contains("regenerate"));
 }
 
 fn local_audit_summary_with_source_controls() -> String {
@@ -336,7 +334,7 @@ fn baseline_counts_report_growth_and_staleness_including_lineless_findings() {
         .unwrap(),
     )
     .unwrap();
-    let baseline = read_baseline_fingerprints(&baseline_path).unwrap();
+    let baseline = read_baseline(&baseline_path).unwrap();
     assert_eq!(baseline.len(), 2);
     for (count, known, stale) in [(3, 2, 0), (1, 1, 1), (0, 0, 2)] {
         let mut current = report.clone();
@@ -359,6 +357,39 @@ fn baseline_counts_report_growth_and_staleness_including_lineless_findings() {
         if count == 3 {
             assert_eq!(json["issues"][2]["inBaseline"], false);
         }
+    }
+}
+
+#[test]
+fn a_baseline_does_not_accept_a_more_severe_finding() {
+    // Bug: Fingerprints count findings by line, so a critical one placed above an accepted
+    // medium one took its fingerprint and passed --fail-on.
+    let (root, mut report) = fixture();
+    let mut accepted = report.issues.remove(0);
+    accepted.severity = Severity::Medium;
+    let render = |issues: Vec<CodeIssue>, baseline: &Baseline| -> serde_json::Value {
+        let mut report = report.clone();
+        report.issues = issues;
+        let audit = apply_project_suppressions(root.path(), report, fixture_date()).unwrap();
+        let engine = sitecmd_engine_host::load().unwrap();
+        let format = CodeScanReportFormat::Json;
+        let text = format_audit_report(&audit, engine.info(), root.path(), format, baseline, false);
+        serde_json::from_str(&text.unwrap()).unwrap()
+    };
+    let path = root.path().join("baseline.json");
+    let saved = render(vec![accepted.clone()], &Baseline::new());
+    std::fs::write(&path, saved.to_string()).unwrap();
+    let baseline = read_baseline(&path).unwrap();
+
+    for (severity, known) in [
+        (Severity::Critical, false),
+        (Severity::Medium, true),
+        (Severity::Low, true),
+    ] {
+        let mut finding = accepted.clone();
+        finding.severity = severity;
+        let json = render(vec![finding], &baseline);
+        assert_eq!(json["issues"][0]["inBaseline"], known, "{severity:?}");
     }
 }
 

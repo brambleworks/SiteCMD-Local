@@ -11,7 +11,9 @@ pub(crate) fn dispatch_audit(args: impl Iterator<Item = String>) -> ExitCode {
     match audit::parse_args(args) {
         Ok(audit_args) => run_audit(audit_args),
         Err(error) => {
-            eprintln!("Error: {error}\nRun `sitecmd audit --help` for usage.");
+            super::print_error(format_args!(
+                "Error: {error}\nRun `sitecmd audit --help` for usage."
+            ));
             ExitCode::from(2)
         }
     }
@@ -80,6 +82,7 @@ fn audit_until_interrupt(args: AuditArgs) -> (Result<AuditOutcome, String>, bool
 
 fn run_audit(args: AuditArgs) -> ExitCode {
     let output_path = args.output.clone();
+    let project = args.project_path.clone();
     let (outcome, interrupted) = audit_until_interrupt(args);
     if interrupted {
         return ExitCode::from(130);
@@ -87,8 +90,8 @@ fn run_audit(args: AuditArgs) -> ExitCode {
     match outcome {
         Ok(outcome) => {
             if let Some(path) = output_path {
-                if let Err(error) = audit::write_report(&path, &outcome.rendered) {
-                    eprintln!("Error: {error}");
+                if let Err(error) = audit::write_report(&path, &outcome.rendered, &project) {
+                    super::print_error(format_args!("Error: {error}"));
                     return ExitCode::from(2);
                 }
             } else {
@@ -101,7 +104,7 @@ fn run_audit(args: AuditArgs) -> ExitCode {
             }
         }
         Err(error) => {
-            eprintln!("Error: {error}");
+            super::print_error(format_args!("Error: {error}"));
             ExitCode::from(2)
         }
     }

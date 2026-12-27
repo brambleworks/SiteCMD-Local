@@ -278,7 +278,7 @@ pub(in crate::cli) fn local_diff_json(
     current: &ScanResult,
     previous: Option<&ScanResult>,
 ) -> Result<String, serde_json::Error> {
-    serde_json::to_string_pretty(&scan_view(
+    crate::terminal_text::json_pretty(&scan_view(
         &current.url,
         &current.mode,
         current.scan_type,
@@ -365,7 +365,7 @@ fn print_text(view: &View<'_>) {
         view.issues.iter().map(|issue| issue.severity),
     ));
     if let Some(diff) = &view.diff {
-        println!("SiteCMD diff - {}", view.url);
+        println!("SiteCMD diff - {}", clean(view.url));
         println!(
             "Previous open issues: {}",
             scan::severity_summary(diff.previous_counts)
@@ -394,7 +394,7 @@ fn print_text(view: &View<'_>) {
         return;
     }
 
-    println!("SiteCMD - {}", view.url);
+    println!("SiteCMD - {}", clean(view.url));
     println!("Open issues: {summary} ({} scan)\n", view.scan_type);
     print!("{}", scan::category_header());
     for category in &view.categories {
@@ -446,7 +446,7 @@ pub(super) fn finish(
     view.error = error.as_ref().map(|error| ErrorView { code: error.code() });
     let json = args
         .json
-        .then(|| serde_json::to_string_pretty(&view))
+        .then(|| crate::terminal_text::json_pretty(&view))
         .transpose()
         .map_err(|_| RequestFailed)?;
     if args.diff && baseline.is_none() && error.is_none() {

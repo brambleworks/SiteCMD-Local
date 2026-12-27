@@ -28,6 +28,23 @@ fn an_invalid_worker_count_reports_the_setting_and_exits_with_two() {
     assert!(!report.exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn engine_info_save_refuses_a_link() {
+    // Bug: A link that a checkout committed under the saved name was followed and overwritten.
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("profile");
+    std::fs::write(&target, "original").unwrap();
+    std::os::unix::fs::symlink(&target, directory.path().join("engine.wasm")).unwrap();
+    let output = Command::new(cli_binary())
+        .current_dir(directory.path())
+        .args(["engine", "info", "--save", "engine.wasm"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "original");
+}
+
 #[test]
 fn engine_info_save_writes_the_embedded_bytes() {
     // An engine export can differ from the module loaded by the CLI.

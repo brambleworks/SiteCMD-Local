@@ -53,7 +53,14 @@ impl CheckoutSuppressions {
 
 impl CheckoutAudit {
     pub(super) fn notice(&self) -> Option<String> {
-        self.suppressions.notice()
+        let committed = self.coverage_notes.committed_note.as_deref();
+        let notes: Vec<_> = self
+            .suppressions
+            .notice()
+            .into_iter()
+            .chain(committed.map(clean_gate_text))
+            .collect();
+        (!notes.is_empty()).then(|| notes.join("\n"))
     }
 
     pub(super) fn write_coverage_notice(
@@ -104,6 +111,7 @@ pub(super) async fn run_gate_with(
     stderr: &mut impl Write,
 ) -> Result<(u8, String), String> {
     let outputs = args.outputs.clone();
+    let project = args.project_path.clone();
     let outcome = gate(args, connect, stderr).await;
     if let Some(outputs) = &outputs {
         // The workflow reads the verdict here rather than from the summary
@@ -114,7 +122,8 @@ pub(super) async fn run_gate_with(
             Err(ConnectStop::Failed(_)) => None,
         };
         if let Some((verdict, new)) = signal {
-            std::fs::write(outputs, format!("verdict={verdict}\nnew={new}\n"))
+            let contents = format!("verdict={verdict}\nnew={new}\n");
+            super::export::write_report_file(outputs, contents, project.as_deref())
                 .map_err(|error| format!("Could not write the file named by --outputs: {error}"))?;
         }
     }
@@ -160,7 +169,7 @@ async fn gate(
         .await
         .map_err(|error| ConnectStop::refused(&error, ToString::to_string).ungraded())?;
     let mut summary = render_verdict(&verdict);
-    if let Some(notice) = audit.suppressions.notice() {
+    if let Some(notice) = audit.notice() {
         summary.push('\n');
         summary.push_str(&notice);
     }
@@ -489,6 +498,7 @@ mod tests {
         let (_repo, root, _head) = clean_checkout();
         let workspace = tempfile::tempdir().unwrap();
         let mut args = gate_args(workspace.path(), "SITECMD_TEST_GATE_OUTPUT_ERROR", root);
+        std::fs::write(workspace.path().join("synthetic-key-fixture"), "").unwrap();
         args.outputs = Some(workspace.path().join("synthetic-key-fixture/outputs"));
         let (origin, _captured) =
             respond_in_sequence(vec![(gate_verdict("pass", 0).to_string(), "200 OK")]).await;
@@ -498,6 +508,36 @@ mod tests {
             .unwrap_err();
         assert!(!error.contains("synthetic-key-fixture"));
         assert!(error.contains("--outputs"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn gate_refuses_a_linked_outputs_file() {
+        // Bug: A link committed under the workflow's --outputs name had its target overwritten.
+        let (_repo, root, _head) = clean_checkout();
+        let workspace = tempfile::tempdir().unwrap();
+        let target = workspace.path().join("profile");
+        std::fs::write(&target, "original").unwrap();
+        std::os::unix::fs::symlink(&target, workspace.path().join("outputs.txt")).unwrap();
+        let args = gate_args(workspace.path(), "SITECMD_TEST_GATE_LINKED_OUTPUTS", root);
+        let response = gate_verdict("pass", 0).to_string();
+        let (origin, _captured) = respond_in_sequence(vec![(response, "200 OK")]).await;
+
+        let error = run_gate_with(args, through(&origin), &mut std::io::sink())
+            .await
+            .unwrap_err();
+        assert!(error.contains("symbolic link"), "{error}");
+        assert_eq!(std::fs::read_to_string(target).unwrap(), "original");
+    }
+
+    #[test]
+    fn the_gate_summary_names_committed_paths_that_no_rule_read() {
+        // Bug: The gate passed code in a committed `build` folder without a word about it.
+        let (_repo, root, _head) = clean_checkout();
+        let mut audit = audit_checkout(&root).unwrap();
+        assert_eq!(audit.notice(), None);
+        audit.coverage_notes.committed_note = Some("skipped: app/```build".into());
+        assert_eq!(audit.notice().as_deref(), Some("skipped: app/`build"));
     }
 
     async fn assert_gate_refuses_malformed_response(variable_prefix: &str, response: Value) {

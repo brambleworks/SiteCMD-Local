@@ -11,12 +11,14 @@ pub(crate) fn dispatch_autofix(args: impl Iterator<Item = String>) -> ExitCode {
         Ok(command) => match autofix::run(command) {
             Ok(code) => ExitCode::from(code),
             Err(error) => {
-                eprintln!("Error: {error}");
+                super::print_error(format_args!("Error: {error}"));
                 ExitCode::from(2)
             }
         },
         Err(error) => {
-            eprintln!("Error: {error}\nRun `sitecmd autofix --help` for usage.");
+            super::print_error(format_args!(
+                "Error: {error}\nRun `sitecmd autofix --help` for usage."
+            ));
             ExitCode::from(2)
         }
     }
