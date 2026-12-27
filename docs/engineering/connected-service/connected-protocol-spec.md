@@ -1726,8 +1726,11 @@ exact ref constraint in the separate `ref` member.
 `POST /v1/sites/{site}/gate` evaluates a candidate's code fingerprints
 against the baseline and answers with the new identities and a verdict,
 persisting nothing; a repo guardrail fails the build if that module ever
-gains a write. The baseline leaves out findings that only an unattested CI upload
-reported, and such an upload can't overwrite trusted evidence. A verified-absent record does not count as prior art,
+gains a write. A signed-in person's code scan, an approved connection's, and an attested CI
+upload's set the baseline: its findings, its manifest digest, and the checks it
+ran. A personal token's code scan and an unattested CI upload set none of these.
+A token's clean scan can still mark a baseline finding as fixed, which takes it out
+of the baseline. An unattested CI upload can't change trusted evidence. A verified-absent record does not count as prior art,
 which is what makes a returning regression fail rather than merge. The
 credential reaches its own site's four CI doors - the deployment-ordering
 cursor read, the gate, deployment notification, and the CI submission door -
