@@ -28,7 +28,8 @@ package and into the launcher's `optionalDependencies`, and publishes with prove
 npm already has is skipped only when its published integrity matches the packed package, so a
 rerun repairs a partial publication and fails on different bytes. npm installs only the platform
 package whose `os` and `cpu` match, and the launcher has no install scripts and
-downloads nothing.
+downloads nothing. An archive that holds
+anything but files and folders stops the publish.
 
 ## Invariants
 

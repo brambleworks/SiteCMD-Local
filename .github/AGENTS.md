@@ -77,7 +77,8 @@ When the version input is omitted, the installer uses the version in the CLI cra
 The gate builds its scan candidate in memory.
 
 Release preflight and platform builds fetch the module pinned by `/engine.lock` with
-`pnpm engine:fetch`. Preflight runs nextest's `release-real` profile with the pinned module,
+`tools/scripts/fetch-engine.mjs`. Platform builds install no npm package, so no dev tool runs
+where the shipped binary is compiled. Preflight runs nextest's `release-real` profile with the pinned module,
 excluding `standin_` tests. It then runs the full workspace with the stand-in and the `ci`
 profile. The Linux legs install `musl-tools` and build static musl binaries on their native
 Ubuntu runners. The build checks `--version` without signing credentials. The separate platform
@@ -102,7 +103,7 @@ slice.
 
 The checkout-free publisher creates R2 objects conditionally. On an AWS CLI `PreconditionFailed`
 or `412` error it downloads the existing object and verifies its digest. It advances the release
-manifest with GitHub OIDC and creates the GitHub Release. On retry it verifies the digest of
+manifest with GitHub OIDC, unless clients already get a newer version, and creates the GitHub Release. On retry it verifies the digest of
 each existing GitHub checksum asset and attaches missing assets. The `publish-npm` job uses
 npm trusted publishing and skips an existing version only when its registry integrity matches
 the local pack.
@@ -144,6 +145,8 @@ the local pack.
 - `CODEOWNERS` covers release, dependency, network, and privacy boundaries, including the engine
   lock, cargo-deny policy, and Rust toolchain pin:
   `/tools/scripts/lib/guardrail-codeowners-rules.mjs`.
+- The release build job installs no npm package:
+  `/tools/scripts/lib/guardrail-release-pipeline-rules.mjs`.
 - The installers bound stalled downloads and pass `pnpm installer:check`.
 - The live protection and labels match the contracts: `pnpm protection:check:live` and
   `pnpm labels:check:live`, which a maintainer runs by hand; CI runs only the offline

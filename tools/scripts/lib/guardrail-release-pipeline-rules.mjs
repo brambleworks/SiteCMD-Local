@@ -152,17 +152,18 @@ export function releasePipelineSafetyFailures(read) {
     "release.yml must create a source- and workflow-bound immutable candidate, and read versioned changelog notes without exposing the signed-tag signature block.",
   );
 
-  const fetchStep = workflowStepIndex(buildJob, "run: pnpm engine:fetch");
+  const fetchStep = workflowStepIndex(buildJob, "run: node tools/scripts/fetch-engine.mjs");
   check(
     !/^ {4}environment:/m.test(buildJob) &&
       !/\bsecrets\b/.test(buildJob) &&
       buildJob.includes("Bind build to the release candidate") &&
+      !/\b(?:pnpm|npm|npx|yarn|corepack)\b/.test(buildJob + buildCliScript) &&
       fetchStep >= 0 &&
       fetchStep < workflowStepIndex(buildJob, "run: bash .github/scripts/release/build-cli.sh") &&
       /^unset SITECMD_ENGINE_UNPINNED$/m.test(buildCliScript.split("\nbuild_cli()", 1)[0]) &&
       buildCliScript.includes('GOT=$("$BIN" --version)') &&
       buildJob.includes("name: built-cli-${{ matrix.target }}"),
-    "release.yml CLI builds must fetch the pinned engine before compiling, bind the release candidate, and run the CLI version check without secrets.",
+    "release.yml CLI builds must fetch the pinned engine before compiling, bind the release candidate, install no npm package, and run the CLI version check without secrets.",
   );
   check(
     platformSignerJob.includes("needs: [prepare-candidate, build]") &&

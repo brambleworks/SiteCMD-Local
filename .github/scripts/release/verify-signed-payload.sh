@@ -37,3 +37,5 @@ verify_listed() {
   test "$(sha256_file "$1")" = "$expected"
 }
 verify_listed "$dir/$cli_archive"
+# install.sh reads the archive's own checksum file.
+test "$(tr -d '\r' < "$dir/$cli_archive.sha256" | awk '{ print $1 }')" = "$expected"

@@ -220,7 +220,9 @@ attestation names the workflow run that published the bytes. It is not a
 reproducible-build proof.
 
 Publication stops if a platform is missing, an existing immutable object has
-different bytes, or any expected hash or signature differs.
+different bytes, or any expected hash or signature differs. It also stops when
+clients already get a newer version, so a rerun of an old release can't move
+them back.
 
 ## External configuration
 

@@ -288,7 +288,7 @@ later tags until the run finishes. [GitHub Actions concurrency](https://docs.git
 3. **Candidate preparation** verifies the source version and binds the source
    commit, workflow hash, lockfile hashes, engine version and digest, changelog
    notes, and publication date into an immutable manifest.
-4. **Platform builds** fetch the pinned module, build the CLI for macOS
+4. **Platform builds** install no npm package. They fetch the pinned module, build the CLI for macOS
    universal, Linux x86_64, Linux arm64, and Windows x86_64, and run the
    binaries with `--version` on credential-free runners. Both Linux runners
    install `musl-tools` and build statically linked binaries for
@@ -303,14 +303,16 @@ later tags until the run finishes. [GitHub Actions concurrency](https://docs.git
    production key to the isolated signer. It signs each CLI archive
    and one release-wide `SHA256SUMS`. The decoded `SHA256SUMS.minisig` is
    the detached signature read by `minisign -V`.
-7. **Secretless verification** checks payload hashes, provenance, archive
-   signatures, CLI versions, platform signatures, and the embedded engine pin
-   in every archive, including both macOS architectures. The Linux jobs check
+7. **Secretless verification** checks payload hashes, each archive's own checksum
+   file, provenance, archive signatures, CLI versions, platform signatures, and
+   the embedded engine pin in every archive. It checks the Apple team and the pin
+   for both macOS architectures. The Linux jobs check
    the ELF headers for dynamic linking, then run `--version`, `engine info`,
    and `audit` against a small fixture in a digest-pinned Alpine container.
 8. **Publication** pauses for a second `release-publish` approval after every
    verifier passes. A checkout-free job hash-compares existing objects before
-   uploading to R2, advances the release manifest with an OIDC token, and
+   uploading to R2, advances the release manifest with an OIDC token unless
+   clients already get a newer version, and
    creates the GitHub Release with
    changelog notes, the engine version and digest, and the signed checksum
    manifest. It attests build provenance and checks every public object and
@@ -319,7 +321,8 @@ later tags until the run finishes. [GitHub Actions concurrency](https://docs.git
    verified binaries as platform packages, then publishes `@sitecmd/cli` through
    npm trusted publishing. On retry it skips an existing version only when
    the registry's `dist.integrity` matches the locally packed integrity. A
-   mismatch fails the job and identifies the package and version.
+   mismatch fails the job and identifies the package and version. The job refuses
+   an archive that holds a link or anything else that isn't a file or a folder.
 
 Each release artifact used downstream expires seven days after upload. The
 approval windows share those deadlines.

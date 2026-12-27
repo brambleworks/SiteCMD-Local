@@ -131,6 +131,16 @@ real secret or regulated data was committed, rotate it first and follow
 including GitHub Support when hidden pull-request refs or cached views must be
 purged.
 
+GitHub can keep serving a replaced commit to anyone who knows its ID, and the
+repository's activity page lists the IDs that a force-push replaced. So the rewrite
+alone doesn't make the old history private.
+
+- [ ] Before the visibility change, ask GitHub Support to remove the unreachable
+      commits, and wait for the confirmation.
+- [ ] Right after the visibility change, request the saved pre-rewrite `main`
+      commit without signing in. It must answer 404. If it doesn't, make the
+      repository private again.
+
 ## Verify the remote from a clean clone
 
 Do not use the rewritten working copy as final evidence. Clone the still-private

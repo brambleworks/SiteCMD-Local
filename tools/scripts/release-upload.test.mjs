@@ -126,3 +126,47 @@ it.each([
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+it.each([
+  ["1.9.0", 0, "a newer release"],
+  ["1.10.0", 0, "a rerun of the current release"],
+  ["1.10.0-rc.1", 0, "the final version after its release candidate"],
+  ["1.11.0", 1, "a rerun of an old release"],
+  ["null", 1, "an unreadable answer"],
+])("with clients on %s, exits %i for %s", (latest, status) => {
+  // Bug: rerunning an old release's job moved every client back to that version.
+  const advance = workflowJobSteps(readJobs(workflow))
+    .get("publish-release")
+    .find((step) => scalar(step.get("name")) === "Advance the production release manifest");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sitecmd-advance-"));
+  try {
+    fs.writeFileSync(
+      path.join(root, "curl"),
+      `#!/bin/sh
+case "$*" in
+  *POST*) echo post >> "$CALLS" ;;
+  *audience=*) echo '{"value":"test"}' ;;
+  *) echo "{\\"latest_version\\":\\"$LATEST\\"}" ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const calls = path.join(root, "calls");
+    const result = spawnSync("bash", ["-c", runCommand(advance)], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        PATH: `${root}${path.delimiter}${process.env.PATH}`,
+        CALLS: calls,
+        LATEST: latest,
+        VERSION: "1.10.0",
+        ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.invalid/?a=b",
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: "test",
+      },
+    });
+    expect(result.status, result.stderr).toBe(status);
+    expect(fs.existsSync(calls)).toBe(status === 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

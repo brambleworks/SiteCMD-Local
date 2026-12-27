@@ -50,6 +50,10 @@ stage_platform() {
   else
     tar -xzf "$dir/${archive}.tar.gz" -C "$extract"
   fi
+  if [ -n "$(find "$extract" ! -type f ! -type d)" ]; then
+    echo "::error::The $target archive holds something other than files and folders." >&2
+    return 1
+  fi
   local pkg_dir="$NPM_DIR/$pkg"
   install -m 0755 "$extract/$bin" "$pkg_dir/bin/$bin"
   cp "$extract/LICENSE" "$extract/NOTICE" "$extract/THIRD_PARTY_NOTICES" \

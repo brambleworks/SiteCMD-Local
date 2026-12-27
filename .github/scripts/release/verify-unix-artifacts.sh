@@ -12,10 +12,13 @@ if [ "$TARGET" = "darwin-universal" ]; then
   # Apple's check for non-app code consults online notarization tickets.
   codesign -vvvv -R="notarized" --check-notarization cli-check/sitecmd
   expected_team=$(jq -er '.signer_identity | strings | select(length > 0)' "$dir/fragment.json")
-  cli_team=$(codesign -dv --verbose=4 cli-check/sitecmd 2>&1 | \
-    awk -F= '/^TeamIdentifier=/{print $2}')
-  test -n "$cli_team"
-  test "$cli_team" = "$expected_team"
+  # Without --architecture, codesign shows only the signature of the runner's own slice.
+  for architecture in arm64 x86_64; do
+    cli_team=$(codesign -dv --verbose=4 --architecture "$architecture" cli-check/sitecmd 2>&1 | \
+      awk -F= '/^TeamIdentifier=/{print $2}')
+    test -n "$cli_team"
+    test "$cli_team" = "$expected_team"
+  done
 elif [[ "$TARGET" == linux-* ]]; then
   elf_headers=$(LC_ALL=C readelf -l -d cli-check/sitecmd)
   if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<<"$elf_headers"; then

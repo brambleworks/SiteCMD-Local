@@ -164,7 +164,7 @@ describe("CLI release notarization", () => {
       expect(result.status, result.stderr).toBe(1);
       expect(created.calls()).toContainEqual({
         name: "codesign",
-        args: ["-dv", "--verbose=4", "cli-check/sitecmd"],
+        args: ["-dv", "--verbose=4", "--architecture", "arm64", "cli-check/sitecmd"],
       });
     },
     SIGN_AND_VERIFY_TIMEOUT,
