@@ -31,7 +31,11 @@ export function cliDocumentationFailures(read, exists, commands) {
   ];
   for (const path of ["README.md", "packaging/npm/cli/README.md"]) {
     // Another publisher owns the npm package named sitecmd.
-    if (/\bnpx (?:--?\S+ )*sitecmd\b/.test(read(path)))
+    const names = read(path)
+      .split(/\bnpx /)
+      .slice(1)
+      .map((rest) => rest.split(" ").find((word) => !word.startsWith("-")) ?? "");
+    if (names.some((name) => /^sitecmd\b/.test(name)))
       failures.push(`${path} must run npx @sitecmd/cli, not npx sitecmd.`);
   }
   const documented = new Set();
