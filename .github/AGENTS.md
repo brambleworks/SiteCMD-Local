@@ -79,7 +79,7 @@ When the version input is omitted, the installer uses the version in the CLI cra
 The gate builds its scan candidate in memory.
 
 Release preflight and platform builds fetch the module pinned by `/engine.lock` with
-`tools/scripts/fetch-engine.mjs`. Platform builds install no npm package, so no dev tool runs
+`/tools/scripts/fetch-engine.mjs`. Platform builds install no npm package, so no dev tool runs
 where the shipped binary is compiled. Preflight runs nextest's `release-real` profile with the pinned module,
 excluding `standin_` tests. It then runs the full workspace with the stand-in and the `ci`
 profile. The Linux legs install `musl-tools` and build static musl binaries on their native
@@ -114,7 +114,7 @@ the local pack.
 
 - Every third-party action is pinned to a commit SHA with an exact version comment (vX.Y.Z), and Rust is
   installed with rustup: `/tools/scripts/lib/ci-step-pins.mjs`.
-- `taiki-e/install-action` runs with `fallback: none`, so it installs only tools it has a checksum for.
+- The `install-action` step runs with `fallback: none`, so it installs only tools it has a checksum for.
   The release builds `cargo-license` from crates.io instead: `/tools/scripts/lib/ci-step-pins.mjs`.
 - Runner labels are literal and versioned, never `-latest`: `/tools/scripts/lib/guardrail-workflow-pins.mjs`.
 - Linux release targets use musl and the Alpine smoke image pins its tag and SHA-256 digest.

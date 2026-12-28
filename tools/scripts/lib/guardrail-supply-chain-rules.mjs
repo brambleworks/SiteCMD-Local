@@ -11,7 +11,7 @@ const REVIEW_WARN_DAYS = 180;
 /** Parse overrides with their contiguous justification comments. */
 export function parseOverrideEntries(source) {
   const lines = source.split("\n");
-  const start = lines.findIndex((line) => /^overrides:\s*(?:#.*)?$/.test(line));
+  const start = lines.findIndex((line) => /^overrides:\s*(?:#|$)/.test(line));
   if (start === -1) return [];
 
   const entries = [];
@@ -28,7 +28,7 @@ export function parseOverrideEntries(source) {
       comments.push(line);
       continue;
     }
-    const match = /^\s+(["']?)([^"'\s]+?)\1:\s+(["']?)([^"'#]+?)\3\s*(?:#.*)?$/.exec(line);
+    const match = /^\s+(["']?)([^"'\s]+?)\1:\s+(["']?)([^"'#]+?)\3\s*(?:#|$)/.exec(line);
     entries.push({
       name: match?.[2],
       range: match?.[4],

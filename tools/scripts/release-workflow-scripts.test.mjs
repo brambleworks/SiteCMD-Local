@@ -378,7 +378,7 @@ esac
     ];
     expect(scripts.length).toBeGreaterThan(10);
     for (const script of scripts) {
-      expect(read(script), script).not.toMatch(/\|\s*(?:\\\n\s*)?e?grep\s+-\w*[qmL]/);
+      expect(read(script), script).not.toMatch(/\|[\s\\]*e?grep\s+-\w*[qmL]/);
     }
   });
 

@@ -8,7 +8,7 @@ const VALUE = `(?:${QUOTED}|${PLAIN}|${FLOW}|\\$\\{\\{.*\\}\\})`;
 const LINE = new RegExp(`^ *(?:- )?(?:${KEY}(?:\\s+${VALUE})?|(?<=- )${VALUE})${COMMENT}$`);
 // The text of a block starts to the right of its key, which can follow a dash.
 const BLOCK = new RegExp(`^( *(?:- )?)${KEY} (?:\\||\\|-|>-)$`);
-const PERMISSION = /^( *)([\w-]+):\s*(.*?)(?:\s+#.*)?$/;
+const PERMISSION = /^( *)([\w-]+):\s*(.*?)(?:\s+#|$)/;
 const EXPRESSION = /\$\{\{(?:'[^']*'|[^'}]|\}(?!\}))*\}\}/g;
 const FLOW_START = new RegExp(`^ *${KEY} *\\[$`);
 

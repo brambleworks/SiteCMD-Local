@@ -39,7 +39,7 @@ function functionSignature(code) {
 
 /** Each `instrument` attribute in Rust code without strings, with the function's parameters. */
 export function tracingInstrumentAttributes(code) {
-  return [...code.matchAll(/#\[\s*(?:tracing\s*::\s*)?instrument\b/g)].map(({ index }) => {
+  return [...code.matchAll(/#\[[\w\s:]*\binstrument\b/g)].map(({ index }) => {
     let end = index + 1;
     for (let depth = 0; end < code.length; end += 1) {
       if (code[end] === "[") depth += 1;

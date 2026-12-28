@@ -132,7 +132,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
   `check_ignores_a_scan_that_came_with_the_repository` in `../../crates/cli/tests/local_scan.rs`.
 - `connect` refuses an approval for another site than the one it asked for. See
   `connect_approval_fields_cannot_inject_terminal_output_or_invalid_keys` in `connect_tests.rs`.
-- A baseline and a suppression with `match.severity` accept nothing more severe than they name,
+- A baseline and a suppression that matches a `severity` accept nothing more severe than they name,
   because a fingerprint counts findings and a new one can take an accepted one's place. See
   `a_baseline_does_not_accept_a_more_severe_finding` in `publication_regressions.rs` and
   `a_suppression_with_a_severity_does_not_accept_a_worse_finding` in `audit_suppressions.rs`.
@@ -151,7 +151,7 @@ the scanned project's .sitecmd folder, talks to the connected service, and print
 - The repository root that `connect`, `gate`, and `connected --submit` use must contain the folder
   they started from and be its nearest folder with a `.git` entry. `check --install` applies the same
   rule. See `a_repository_cannot_name_another_folder_as_its_root` in `connect_repo.rs`.
-- The text report counts the suppressions without `match.severity`. See
+- The text report counts the suppressions that match no `severity`. See
   `a_suppression_without_a_severity_is_pointed_out` in `audit_tests.rs`.
 - A report path that enters the checkout through a link from outside gets the same checks as any other.
   See `an_absolute_audit_output_inside_the_project_refuses_a_linked_parent` in `audit_tests.rs`.

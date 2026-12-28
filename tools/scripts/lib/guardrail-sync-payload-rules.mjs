@@ -49,11 +49,11 @@ export function syncPayloadFailures(read, exists, listFiles) {
   const keyAttributes = attributeBlockAbove(fingerprint, "pub struct ProjectFingerprintKey");
   check(
     !/#\[derive\([^)]*Serialize[^)]*\)\]/.test(keyAttributes) &&
-      !/impl\s+(?:\w+\s*::\s*)*Serialize\s+for\s+ProjectFingerprintKey/.test(fingerprint),
+      !/impl\b[\w\s:]*\bSerialize\s+for\s+ProjectFingerprintKey/.test(fingerprint),
     `${FINGERPRINT} must never make ProjectFingerprintKey serializable: a key that can be serialized can be added to a payload by an edit that meant no harm, and the compiler refusing is stronger than a review catching it.`,
   );
   check(
-    !/impl\s+(?:\w+\s*::\s*)*Display\s+for\s+ProjectFingerprintKey/.test(fingerprint),
+    !/impl\b[\w\s:]*\bDisplay\s+for\s+ProjectFingerprintKey/.test(fingerprint),
     `${FINGERPRINT} must never give ProjectFingerprintKey a Display impl; the only ways out of the type are its two one-way digests.`,
   );
   check(
