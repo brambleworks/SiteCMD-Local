@@ -91,8 +91,11 @@ function signedAssets(root) {
   for (const [name, content] of [...assets]) {
     const file = path.join(root, name);
     writeFileSync(file, content);
-    minisign(["-S", "-s", secretFile, "-m", file, "-t", "sitecmd local engine v2.0.0"]);
-    assets.set(`${name}.minisig`, readFileSync(`${file}.minisig`));
+    // minisign 2 names a signature .minisig2 unless told otherwise.
+    const signature = `${file}.minisig`;
+    const comment = "sitecmd local engine v2.0.0";
+    minisign(["-S", "-s", secretFile, "-m", file, "-x", signature, "-t", comment]);
+    assets.set(`${name}.minisig`, readFileSync(signature));
   }
   vi.stubGlobal(
     "fetch",
@@ -371,7 +374,10 @@ function runLegalGenerator(root) {
   const generator = "generate-third-party-artifacts.mjs";
   mkdirSync(path.join(root, "tools", "scripts"), { recursive: true });
   mkdirSync(path.join(root, "apps", "desktop", "src-tauri"), { recursive: true });
-  copyFileSync(path.join(scripts, generator), path.join(root, "tools", "scripts", generator));
+  mkdirSync(path.join(root, "tools", "scripts", "lib"), { recursive: true });
+  for (const file of [generator, "lib/license-files.mjs"]) {
+    copyFileSync(path.join(scripts, file), path.join(root, "tools", "scripts", file));
+  }
   vi.stubEnv("PATH", `${root}${path.delimiter}${process.env.PATH}`);
   fakeCommand(
     root,

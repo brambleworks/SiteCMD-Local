@@ -47,6 +47,11 @@ outputs:
       How many findings were new against the baseline, 0 when the verdict is
       inactive.
     value: ${{ steps.gate.outputs.new }}
+  coverage:
+    description: >-
+      complete, or incomplete when Code Scan couldn't read every file that it analyzes. Empty
+      when the verdict is inactive.
+    value: ${{ steps.gate.outputs.coverage }}
 
 runs:
   using: composite
@@ -84,7 +89,11 @@ runs:
         rm -f "$verdict_path"
 
         strict_flag=()
-        if [ "$SITECMD_STRICT" = "true" ]; then strict_flag=(--strict); fi
+        case "$SITECMD_STRICT" in
+          true) strict_flag=(--strict) ;;
+          false | "") ;;
+          *) echo "::error::The strict input must be true or false."; exit 2 ;;
+        esac
 
         set +e
         summary=$(sitecmd gate \

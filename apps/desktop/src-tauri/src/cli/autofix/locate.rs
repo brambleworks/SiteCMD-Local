@@ -8,6 +8,7 @@ use sitecmd_protocol::sync::ProjectFingerprintKey;
 
 use super::brief::identities;
 use crate::connected_export::ExportSource;
+use crate::core::audit::escape_terminal_text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocateArgs {
@@ -57,12 +58,7 @@ pub fn run(args: &LocateArgs) -> Result<(u8, String), String> {
                 check_id == wanted || check_id.strip_prefix("code_scan.") == Some(wanted)
             })
         })
-        .map(|(check_id, identity, path, line)| {
-            format!(
-                "{check_id}\t{identity}\t{path}\t{}",
-                line.map_or_else(|| "-".to_string(), |line| line.to_string())
-            )
-        })
+        .map(|(check_id, identity, path, line)| row(&check_id, &identity, &path, line))
         .collect();
     Ok((
         0,
@@ -72,4 +68,28 @@ pub fn run(args: &LocateArgs) -> Result<(u8, String), String> {
             lines.join("\n")
         },
     ))
+}
+
+fn row(check_id: &str, identity: &str, path: &str, line: Option<u32>) -> String {
+    let line = line.map_or_else(|| "-".to_string(), |line| line.to_string());
+    format!(
+        "{check_id}\t{identity}\t{}\t{line}",
+        escape_terminal_text(path)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_file_name_cannot_add_columns_rows_or_terminal_controls() {
+        // Bug: A tab, a line break or an escape sequence in a file name reaches the output raw.
+        assert_eq!(
+            super::row("rule", "id", "a\tb\n\u{1b}[2J\u{202e}", None),
+            "rule\tid\ta\\tb\\n\\u{1b}[2J\t-"
+        );
+        assert_eq!(
+            super::row("rule", "id", "a.ts", Some(3)),
+            "rule\tid\ta.ts\t3"
+        );
+    }
 }

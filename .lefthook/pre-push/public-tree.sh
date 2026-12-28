@@ -1,6 +1,5 @@
 #!/bin/sh
 
-unset SITECMD_PUSH_REMOTE SITECMD_PUSH_URL
 # Keep the final newline so the comparison preserves every byte of the URL.
 configured_url=$(git remote get-url --push -- "$1" 2>/dev/null && printf '.')
 case $? in

@@ -11,6 +11,7 @@ use crate::core::engine_facts::hooks::inspect_hook_install;
 use crate::core::engine_facts::inventory::{FileOffers, NativeOffer};
 use crate::core::engine_facts::npm::npm_facts;
 use crate::core::project_listing::ProjectListing;
+use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
 use sitecmd_protocol::engine_abi::{
     AuditFailure, AuditHostFacts, AuditOptions, SessionBegin, Task,
 };
@@ -26,6 +27,7 @@ pub(super) struct SessionInputs<'a> {
     pub(super) files: Vec<NativeOffer<'a>>,
     pub(super) databases: OfferedDatabases,
     pub(super) remaining_text_bytes: u64,
+    pub(super) unread: Vec<CodeScanCoverageEntry>,
 }
 
 pub(super) fn session_request<'a>(
@@ -78,5 +80,6 @@ pub(super) fn session_request<'a>(
         files: files.native,
         databases: databases.offered,
         remaining_text_bytes: text_budget - databases.text_bytes,
+        unread: databases.unread,
     })
 }

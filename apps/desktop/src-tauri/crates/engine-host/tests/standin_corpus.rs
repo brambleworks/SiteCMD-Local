@@ -150,9 +150,18 @@ fn replay_audit(engine: &Engine, case: &AuditCase) {
             answer
         })
         .collect();
+    let mut step = session.resume(answers, &bodies).unwrap();
+    if let Step::Wants { wants } = &step {
+        assert!(
+            matches!(wants[..], [Want::AnalyzeFiles { .. }]),
+            "{wants:?}"
+        );
+        let analyzed = WantAnswer::AnalyzeFiles { files: Vec::new() };
+        step = session.resume(vec![analyzed], &[]).unwrap();
+    }
     let Step::Done {
         done: Done::Audit(report),
-    } = session.resume(answers, &bodies).unwrap()
+    } = step
     else {
         panic!("{}: missing audit report", case.name);
     };

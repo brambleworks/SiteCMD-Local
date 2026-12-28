@@ -231,6 +231,26 @@ it.each(["cargo-audit", "cargo-audit@latest", "cargo-audit@0.19"])(
   },
 );
 
+it.each(["", "          fallback: cargo-binstall", "          fallback: none"])(
+  "allows the install Action only without a fallback: %s",
+  (fallback) => {
+    // Bug: The release ran cargo-license from a prebuilt download that nothing had checked.
+    const file = directory + "/dependency-audit.yml";
+    const source = [
+      "on: workflow_dispatch",
+      "jobs:",
+      "  advisories:",
+      "    steps:",
+      "      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1",
+      "        with:",
+      "          tool: cargo-audit@0.22.1",
+      fallback,
+    ].join("\n");
+    const failures = fixture({ [file]: source }).filter((failure) => failure.includes("fallback"));
+    expect(failures).toHaveLength(fallback.endsWith("none") ? 0 : 1);
+  },
+);
+
 it.each([
   ["rust", "install the pinned Rust toolchain"],
   ["fetch", "run cargo fetch --locked for apps/desktop/src-tauri"],
@@ -764,6 +784,20 @@ it("rejects a CodeQL action in another workflow", () => {
 });
 
 it.each([
+  ["a job that runs repository code", "  codeql:\n", "  codeql:\n    permissions: write-all\n"],
+  ["another step", "      - uses: github/codeql-action/upload-sarif@", "      - run: ./x\n$&"],
+])("keeps the CodeQL upload token away from %s", (_, before, after) => {
+  // Bug: Analyzing Rust runs dependencies' build scripts beside a token that can dismiss alerts.
+  const source = read(ci)
+    .replace(before, after)
+    .replace(/(permissions: write-all[\s\S]*?) {4}permissions:\n {6}contents: read\n/, "$1");
+  expect(source).not.toBe(read(ci));
+  expect(fixture({ [ci]: source }).join("\n")).toContain(
+    "must only upload CodeQL results with security-events.",
+  );
+});
+
+it.each([
   ["manual.yml", "rust-coverage", "coverage"],
   ["module-pin.yml", "embedded-engine-pin", "verify-pin"],
   ["lefthook.yml", "public-tree", "public-tree"],
@@ -785,10 +819,12 @@ it.each([
 });
 
 it.each([
-  ["use_stdin: true", "use_stdin: false"],
-  [".lefthook/pre-push/public-tree.sh", ".lefthook/pre-push/other.sh"],
-])("rejects a changed public pre-push hook setting %s", (before, after) => {
-  expect(fixture({ "lefthook.yml": read("lefthook.yml").replace(before, after) })).toContain(
+  ["lefthook.yml", "rc: ./.lefthook/rc.sh", "rc: ./other.sh"],
+  ["lefthook.yml", "public-tree:", "other:"],
+  [".lefthook/rc.sh", "pre-push/public-tree.sh", "pre-push/other.sh"],
+  [".lefthook/rc.sh", "  exec sh", "  # exec sh"],
+])("rejects a changed public pre-push hook setting in %s: %s", (file, before, after) => {
+  expect(fixture({ [file]: read(file).replace(before, after) })).toContain(
     "Inventory check public-tree is missing a command in lefthook.yml job public-tree.",
   );
 });

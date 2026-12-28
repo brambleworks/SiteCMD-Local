@@ -467,3 +467,29 @@ async fn reset_during_gate_post_reports_transport_failed_instead_of_sigpipe() {
     // SAFETY: SIGPIPE is a valid signal and this test runs in a subprocess.
     assert_eq!(unsafe { libc::raise(libc::SIGPIPE) }, 0);
 }
+
+#[test]
+fn a_ci_command_stops_when_the_environment_names_another_service() {
+    // Bug: The CI token goes to the built-in address while SITECMD_CONNECT_ORIGIN names another.
+    let client =
+        ConnectedServiceClient::for_endpoint("https://connect.example.com", None, false).unwrap();
+    let check = |value: &str| client.refuse_another_origin(Some(value.into()));
+    for same in [
+        "",
+        "  ",
+        "https://connect.example.com",
+        "https://Connect.example.com/",
+    ] {
+        assert_eq!(check(same), Ok(()), "{same:?}");
+    }
+    assert_eq!(client.refuse_another_origin(None), Ok(()));
+    for other in [
+        "https://other.example.com",
+        "http://connect.example.com",
+        "connect",
+    ] {
+        let error = check(other).unwrap_err();
+        assert!(error.contains("https://connect.example.com"), "{error}");
+        assert!(error.contains("SITECMD_CONNECT_ORIGIN"), "{error}");
+    }
+}

@@ -24,11 +24,18 @@ access, and the Web Scan vocabulary.
 - `database_targets.rs` and `database_targets/`: local database discovery from dotenv files,
   used only with `--inspect-local-databases`.
 - `database_snapshot/`: read-only SQLite and PostgreSQL schema snapshots for offered targets.
-  SQLite inspects tables with a root b-tree page so virtual modules aren't required.
+  SQLite inspects tables with a root b-tree page and refuses virtual tables and views, so no module or
+  expression of the file's own runs outside a generated column.
 - `fix_templates/`: host support for template fixes: host detection, file writers, the
   package manifest reader, and symlink checks. `fixes.rs` adapts fix text and template requests
   to the module.
-- `git.rs`: hardened Git commands for tracked-file checks and checkout provenance.
+- `git.rs`: hardened Git commands for tracked-file checks and checkout provenance, and the hook and
+  top folders that `check --install` uses.
+- `git_reach.rs`: whether a checkout's own Git files would send Git to a network path. Git doesn't run in
+  such a checkout, or in one whose Git files can't be read. Git's own parser reads each config file, with
+  includes off, so this can't read a file differently than Git does. A relative path in a setting counts
+  from the Git folder and from the checkout's top folder, because Git uses both. On Windows, a link counts
+  as a network path.
 - `code_provenance.rs`: checkout identity at the audit boundary.
 - `scan_types.rs`: Web Scan results; it re-exports the protocol vocabulary.
 - `normalized_scan/code.rs`: builds the Code Scan coverage manifest from the rule inventory and the audit's coverage gaps.
@@ -48,7 +55,8 @@ access, and the Web Scan vocabulary.
 1. `list_project` walks the root, skipping the directories in the engine host's
    `walker_pruning`, and charges every visited entry against the traversal budget before applying
    scope, byte, and depth limits. It records unlisted file indices once for inventory and dependency
-   discovery.
+   discovery. It keeps the pruned folders, nested repositories, and links that are in Git's index,
+   so reports can name them. An audit stops the walk at its deadline or on an interrupt.
 2. `engine_facts::session_request` builds the `SessionBegin` request and the file offers. With
    `--inspect-local-databases` it charges dotenv bytes and 64 bytes per retained key against the
    shared text budget and offers local database targets. The engine reads example env files
@@ -57,7 +65,9 @@ access, and the Web Scan vocabulary.
    error.
 3. `audit/audit_session.rs` begins an `Audit` task and loops: each want is answered through
    `ProjectIo`, and `AnalyzeFiles` wants go to the module's per-file workers, until `Done`.
-   An oversized single-file worker answer returns a scan error with the file's coverage entry.
+   An oversized single-file worker answer returns a scan error with the file's coverage entry. The
+   module drops source files past `AUDIT_MAX_FILES` without reporting them, so the session records
+   them as coverage gaps.
 4. `audit/session_host/report.rs` checks the report against the module's rule inventory and builds the
    `CodeScanReport`, resolving coverage refusals to project-relative paths. JSON lists affected
    paths and refusal reasons, and the other report formats summarize the reasons. Formats and
@@ -89,10 +99,22 @@ access, and the Web Scan vocabulary.
 - `core` never references `crate::commands`: `/tools/scripts/lib/guardrail-core-layering-rules.mjs`.
 - No reqwest client is constructed here: `/tools/scripts/audit/forbid-adhoc-rust-patterns.sh`.
 - PostgreSQL inspection reaches only loopback hosts or local sockets, and remote targets are
-  refused: the tests in `database_targets.rs` and `engine_io_tests.rs`.
-- PostgreSQL startup and schema queries share `POSTGRES_INSPECTION_TIMEOUT` (30 seconds) or the
-  remaining audit time, whichever is shorter. `a_silent_postgres_server_times_out` in
-  `database_snapshot/postgres.rs` checks that expiry closes the socket under either deadline.
+  refused: the tests in `database_targets.rs` and `engine_io_tests.rs`. A host is compared exactly as
+  the driver gets it, `localhost` never reaches the resolver, and a socket can't be a link. Only the
+  host, port, user, password, database and TLS mode of a project's URL reach the server, without
+  control characters. See `a_connection_keeps_only_the_settings_it_needs`. The password goes only to
+  the first address that answers: `a_password_goes_only_to_the_first_server_that_answers` in
+  `database_snapshot/postgres.rs`.
+- Migration tables are read through `TABLESAMPLE`, which PostgreSQL refuses for a view, so no function
+  of another role runs: `postgres_live_runs_no_view_named_like_the_migration_table` in
+  `engine_io_tests.rs`.
+- Row security is off for PostgreSQL inspection, so a table with another role's policy ends the
+  inspection instead of running it: `postgres_live_runs_no_policy_of_another_role` in
+  `engine_io_tests.rs`.
+- One database's inspection ends after `DATABASE_INSPECTION_TIMEOUT` (30 seconds) or the remaining
+  audit time, whichever is shorter. `a_silent_postgres_server_times_out` in
+  `database_snapshot/postgres.rs` checks that expiry closes the socket, and
+  `a_query_stops_at_the_deadline` in `database_snapshot/sqlite_tests.rs` checks a running query.
 - SQLite resolves scoped paths through the opened project directory after refusing network and
   device prefixes. Discovery includes ignored databases beneath the project root and refuses
   oversized databases. Inspection opens the database and any adjacent WAL without following links,
@@ -104,12 +126,51 @@ access, and the Web Scan vocabulary.
   owner marker and exclusive lease to reclaim abandoned copies. Unix audits print one notice when
   other users can write to the temporary directory and the sticky bit is unset. See
   `sqlite_discovery_does_not_offer_an_oversized_database` in `engine_io_tests.rs`.
-  Tests in `database_snapshot/sqlite.rs` cover the combined WAL budget, growth compared
+  The inspection keeps at most `SQLITE_INSPECTION_MAX_TEXT_BYTES` of text.
+  Tests in `database_snapshot/sqlite_tests.rs` cover that limit, the combined WAL budget, growth compared
   with pre-copy metadata, and refusal of writes through the inspection connection. Path scope
   tests live in `database_targets.rs`.
-- Path-kind probes resolve links through the opened project directory. The
-  `path_classification_refuses_absolute_symlink_targets` test in `project_listing_tests.rs`
-  pins this boundary.
+- Path-kind probes and metadata offers resolve links through the opened project directory. The
+  `path_classification_refuses_absolute_symlink_targets` test in `project_listing_tests.rs` and
+  `a_metadata_link_with_an_absolute_target_is_not_offered` in `audit/metadata_offer_tests.rs`
+  pin this boundary. A link target must be spelled as on disk, because another spelling, such as a
+  Windows short name, can hide a private dotenv file.
+- An ignore rule applies only to files outside Git's index, as in Git. The walker enters an ignored
+  directory that holds tracked files and lists only those. The comparison ignores letter case and
+  Unicode form, as case-insensitive disks do. The index is read once, when something first asks for
+  it, and also answers the module's tracking requests. It's also read in a checkout that another user
+  owns. If Git can't read it, a notice says that every ignore rule applies, and the report has a
+  coverage gap for Git's index. Outside a Git repository, a notice says that matching files are
+  skipped. See `an_ignore_rule_does_not_hide_a_tracked_file`,
+  `an_index_with_another_spelling_still_counts_as_tracked`, and
+  `an_unreadable_index_is_a_coverage_gap` in `project_listing_tests.rs`.
+- Committed paths that the walk skips are named in every report format, folders and unfetched
+  submodules before links. JSON lists all of them in `committedPaths`, and the other formats name the
+  first 12. They leave coverage
+  complete, because an incomplete scan can't confirm a fix and many projects commit such a folder.
+  See `committed_paths_that_the_walk_skips_are_named` in `project_listing_tests.rs` and
+  `each_report_format_names_the_committed_paths_it_skipped` in `audit/report_format.rs`.
+- Once the module has asked for as many files as its limit allows, every other file but media is a
+  coverage gap. So is a source file that the module left out for its size. See
+  `files_past_the_source_limit_are_named` in `audit/unread_sources.rs`.
+- A source file that no rule analyzed, because it looks like a library or because of its name, is listed
+  in `skippedScopes` and leaves coverage complete. `audit/unread_sources.rs` repeats the module's lists
+  of source types and skipped names, so change both together. See
+  `every_source_file_that_the_module_leaves_out_is_in_the_report` in `audit/report_tests.rs`, which runs
+  with the stand-in and the pinned module.
+- A Git LFS pointer and a dotenv file that can't be read as text are coverage gaps. See
+  `a_git_lfs_pointer_is_not_the_file` and `a_dotenv_file_that_no_check_reads_is_a_coverage_gap` in
+  `engine_io_tests.rs`.
+- A backslash is part of a file's name everywhere but on Windows. See
+  `a_backslash_in_a_file_name_is_not_a_folder` in `project_listing_tests.rs`.
+- Fingerprints count a rule's findings in a file from the least severe to the worst, so a new and worse
+  finding can't take the place of one that a baseline or suppression accepts. See
+  `a_suppression_accepts_the_least_severe_findings_first` in `../cli/audit_suppressions.rs`.
+- SARIF locations are percent-encoded: `a_sarif_location_names_the_file_that_was_scanned` in
+  `audit/report_format.rs`.
+- Report formats that a person reads escape control characters and break up CI workflow commands.
+  Markdown formats write paths in a code span that the path can't close. See
+  `a_file_name_cannot_leave_its_code_span_or_start_a_workflow_command` in `audit/report_format.rs`.
 - An unavailable Git index is a host refusal for both path and file-offer tracking requests.
   See `git_index_read_failure_does_not_answer_untracked` in `engine_io_tests.rs`.
 - Checkout identity reads only HEAD. Provenance skips `git status` for a checkout that configures a
@@ -119,6 +180,15 @@ access, and the Web Scan vocabulary.
   reads a moved submodule commit as dirty. See `checkout_with_a_configured_filter_never_requests_status`,
   `untracked_source_is_dirty_when_status_hides_untracked`, and
   `a_clean_checkout_with_a_submodule_stays_clean` in `git_tests.rs`.
+- Hardened Git commands permit no transport, bundle address or credential helper, whatever the
+  repository's own config allows. A partial
+  clone with a missing object reads as not clean, and its tracked files can read as unavailable.
+  See `a_repository_cannot_allow_a_transport` in `git_tests.rs`.
+- `git` and `gh` are looked up only in the absolute folders of PATH, because they start in the checkout.
+  See `a_program_is_never_looked_up_in_the_checkout` in `git_tests.rs`.
+- Git uses a bare repository only where a command names it, so files planted in an ordinary folder
+  can't stand in for a repository. See `a_planted_bare_repository_is_not_used` in `git_tests.rs`.
+  Git before 2.38 doesn't have this setting.
 
 ## Testing
 

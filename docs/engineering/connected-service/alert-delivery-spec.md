@@ -120,7 +120,7 @@ down and recovery alerts. (3) An alert whose worst immediate cause is
 point of them (default 5) in the rolling hour; past it, the alert
 folds into a **summary**, one additional immediate email at most every
 55 minutes that says how many alerts no message has told since the
-last one and the worst severity, so a burst of critical findings is
+last one and the worst severity (a site in minimal mode gets neither), so a burst of critical findings is
 late by an hour at most. (4) Every other immediate alert draws from
 the site's daily wake-up budget (default 3 per rolling 24 hours); past
 it, the alert folds into the next digest and the hosted view, visibly
@@ -218,7 +218,8 @@ coverage health (exceptions by reason, `pending_reentry` routes,
 key-version warnings), and measurement trends worth a sentence. An
 empty digest is not sent; an optional "all quiet" heartbeat exists,
 off by default, for users who want the guardian to say "nothing
-happened" out loud. Delivery at a fixed hour, 14:00 UTC in v1.
+happened" out loud. A minimal-mode digest says only that updates are waiting: no
+alias, count, or finding. Delivery at a fixed hour, 14:00 UTC in v1.
 
 ## Notification modes and exact content
 
@@ -281,15 +282,19 @@ destination, ever**:
   notification-settings **association switch** to a different
   (possibly new, then verified) destination; the switch transaction
   writes the courtesy "this address will no longer
-  receive alerts for {alias}" note into the protocol's outbox
+  receive alerts for {alias}" note into the protocol's outbox. If the
+  site is in minimal mode before or after the switch, the note says
+  "one of your connected sites" in place of the alias. The row is
   (keyed by site and notification revision, so a crash cannot lose
   it; sends carry a deterministic provider idempotency key that
   deduplicates retries inside Resend's 24-hour window, and beyond
   that window delivery is honestly at-least-once - the protocol's
   wording, mirrored here) addressed to the previously
-  subscribed address, so alerts cannot be silently rerouted.
+  subscribed address, so alerts cannot be silently rerouted. The row keeps that
+  address when the destination is deleted, and a note that hits a daily cap is
+  sent the next UTC day.
 - Bounces and complaints arrive on a Resend webhook endpoint; either
-  suppresses the destination, surfaces in site state and the desktop
+  suppresses that address in every account, surfaces in site state and the desktop
   as a protection-health warning, and requires re-verification to
   resume. Suppression is visible; a guardian whose pager number is
   disconnected says so.
@@ -307,7 +312,8 @@ destination, ever**:
   **except the security lane and the always-instant causes** (a
   leaked-token notice must not wait behind a noisy day, and neither
   may a site going down); the caps are operational configuration with
-  disclosed defaults.
+  disclosed defaults. A critical alert that hits a cap goes into the next summary,
+  which is outside the caps. Other capped alerts wait for the digest.
 - **Every delivery class initiates through the protocol spec's
   attempt-and-claim machinery** - immediate alerts, digests, storm
   summaries, confirmation and re-verification mail, courtesy notes,
@@ -334,7 +340,7 @@ so eligibility, attempts, billing, and tests cannot drift apart:
 | Immediate alert                           | Verified                            | Never                               | Blocked by `immediate_disabled`                    | Capped, except the always-instant causes   |
 | Storm summary                             | Verified                            | Never                               | Blocked by `immediate_disabled`                    | Its own rule: at most one every 55 minutes |
 | Digest                                    | Verified                            | Never                               | Blocked by `digest_disabled`                       | Capped                                     |
-| Confirmation / re-verification            | Unverified by nature                | Only via the explicit resend action | Ignored                                            | Rate-limited per destination               |
+| Confirmation / re-verification            | Unverified by nature                | Only via the explicit resend action | Ignored                                            | Rate-limited per account and mailbox       |
 | Security notice (`token_found_in_public`) | Verified                            | Never                               | Ignored - unsubscribe must not hide a leaked token | Exempt                                     |
 | Courtesy note (association switch)        | Old address must have been verified | Never; skipped silently             | Ignored                                            | Capped                                     |
 | Fresh-link resend                         | Verified (current destination only) | Never                               | Blocked by `immediate_disabled`                    | Rate-limited per alert, destination        |
@@ -390,7 +396,9 @@ deliberately narrow:
   never left has no clock to start and no business staying
   redeemable - and when reconciliation consumes enough of the
   window that a late-delivered link arrives near-dead, the remedy
-  is the rate-limited fresh-link resend, never a longer clock. The
+  is the rate-limited fresh-link resend, never a longer clock. A link, its
+  resend, and an open view all end when the address is removed or the site sends
+  its alerts elsewhere. The
   TTL numbers themselves (24 hours, 72 hours, 30
   days; the public-surface table's rows) are unchanged - this rule
   defines when their clocks start. **Redemption is two steps, because the first request is
@@ -594,7 +602,8 @@ receipt's account binding already covers post-erase retries; nothing
 readable **through any ordinary path** outlives the tenant except
 the receipt the
 protocol already defines - stated in the protocol's five-clause
-staged contract, which this paragraph copies rather than tidies:
+staged contract, which this paragraph copies rather than tidies. Connect implements
+neither the delivery stream nor its keys yet:
 the protocol's
 per-account delivery stream retains encrypted projections for
 erased sites until its lock expires and the pruner runs (at most 90

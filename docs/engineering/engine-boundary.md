@@ -75,7 +75,9 @@ Every request comes from open code:
   `actions.githubusercontent.com` or `*.actions.githubusercontent.com`.
   The request carries GitHub Actions' request token and audience.
 
-The connection setup and OIDC requests carry no source code.
+The connection setup and OIDC requests carry no source code. Connection setup sends
+the site's address, the repository's name, its default branch, and the path of the
+workflow file that the person chose.
 
 [sitecmd.com/trust](https://sitecmd.com/trust) lists the hosts.
 

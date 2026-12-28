@@ -1,12 +1,17 @@
 use sitecmd_protocol::code_scan::{audit_issue_at, CodeIssue};
 use sitecmd_protocol::engine_abi::{
     AnalyzeFilesRequest, AuditFileKind, AuditFileRefusal, AuditIssue, AuditReport, Done, EntryKind,
-    ErrorCode, FileAnalysisResult, FileLocation, SessionBegin, SkippedScopes, Want, WantAnswer,
+    ErrorCode, FileAnalysisResult, FileAnalysisSource, FileLocation, SessionBegin, SkippedScopes,
+    Want, WantAnswer,
 };
 use sitecmd_protocol::time::UtcTimestamp;
 use sitecmd_protocol::vocab::{IssueConfidence, Severity};
 
 use super::{CHECK_ID, RULE, RULE_CATEGORY, TITLE};
+
+const SOURCES: [&str; 11] = [
+    "cjs", "go", "js", "jsx", "mjs", "php", "py", "rb", "rs", "ts", "tsx",
+];
 
 pub(super) struct PendingAudit {
     files: Vec<(String, FileLocation)>,
@@ -22,7 +27,10 @@ impl PendingAudit {
             .entries
             .into_iter()
             .filter(|entry| {
-                entry.kind == EntryKind::File && entry.path.as_str() != ".sitecmd/config.json"
+                let path = entry.path.as_str();
+                entry.kind == EntryKind::File
+                    && path != ".sitecmd/config.json"
+                    && !path.contains(".min.")
             })
             .map(|entry| (entry.path.as_str().into(), FileLocation::Listed(entry.path)))
             .collect();
@@ -69,6 +77,37 @@ impl PendingAudit {
                 FileLocation::Offer { id } => Want::OfferedFile { id: *id },
             })
             .collect()
+    }
+
+    /// The source files to analyze. The engine module leaves out what looks minified, too.
+    pub(super) fn sources(
+        &self,
+        answers: &[WantAnswer],
+        region: &[u8],
+    ) -> Result<Vec<FileAnalysisSource>, ErrorCode> {
+        let mut sources = Vec::new();
+        for ((path, location), answer) in self.files.iter().zip(answers) {
+            let WantAnswer::File { body } = answer else {
+                continue;
+            };
+            let bytes = body
+                .slice(region)
+                .map_err(|_| ErrorCode::InvalidBodyReference)?;
+            let source = path
+                .rsplit_once('.')
+                .is_some_and(|(_, kind)| SOURCES.contains(&kind));
+            if source
+                && bytes
+                    .split(|byte| *byte == b'\n')
+                    .all(|line| line.len() <= 2_000)
+            {
+                sources.push(FileAnalysisSource {
+                    location: location.clone(),
+                    path: path.clone(),
+                });
+            }
+        }
+        Ok(sources)
     }
 
     pub(super) fn finish(self, answers: Vec<WantAnswer>, region: &[u8]) -> Result<Done, ErrorCode> {

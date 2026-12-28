@@ -42,7 +42,7 @@ async fn fix_output(status: &'static str, body: Value) -> (String, Vec<String>) 
                     "severity": "high", "occurrences": 4}
             ]
         }});
-        std::fs::write(config.join("last-scan.json"), cache.to_string()).unwrap();
+        crate::cli::saved_scan::write(&config, &cache.to_string()).unwrap();
         Command::new(std::env::current_exe().unwrap())
             .current_dir(dir.path())
             .env("SITECMD_CONNECT_ORIGIN", &origin)

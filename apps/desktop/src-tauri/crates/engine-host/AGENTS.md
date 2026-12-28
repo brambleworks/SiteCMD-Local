@@ -23,7 +23,8 @@ synthetic module with the same ABI that tests and CI use in place of the real on
 - `src/workers.rs`: splits `analyze_files` work into batches across worker instances.
 - `src/walker_pruning.rs`: directory names and path prefixes that project walks skip.
 - `src/*_tests.rs`: unit tests, including hand-written WAT modules for refusal cases.
-- `standin/src/lib.rs` and `standin/src/audit.rs`: the stand-in's exports and its synthetic audit.
+- `standin/src/lib.rs` and `standin/src/audit.rs`: the stand-in's exports and its synthetic audit, which
+  asks for one round of file analysis and leaves out files that look minified, as the real module does.
 - `standin/corpus.json`: cases the stand-in answers; `tests/standin_corpus.rs` runs them.
 
 ## Entry points
@@ -84,6 +85,8 @@ synthetic module with the same ABI that tests and CI use in place of the real on
   16 MiB cap per file. `src/wants.rs` refuses a request before I/O when its file would exceed
   the remaining dependency allowance. See `a_dependency_file_over_16_mib_answers_too_large`
   and `listed_and_offered_dependencies_share_a_cumulative_read_budget` in `src/wants_tests.rs`.
+- A file with a NUL byte answers `NotText`, because the module would drop it without a word:
+  `a_nul_byte_answers_not_text` in `src/wants_tests.rs`.
 - The stand-in answers every case in `standin/corpus.json` the way the host expects, its local
   site answers carrying results only, with no score: `tests/standin_corpus.rs`.
 

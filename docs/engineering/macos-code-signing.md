@@ -95,14 +95,14 @@ notarization ticket.
 ```bash
 codesign --verify --strict ./sitecmd --all-architectures
 codesign -vvvv -R="notarized" --check-notarization ./sitecmd
-codesign -dv --verbose=4 ./sitecmd
 for arch in arm64 x86_64; do
+  codesign -dv --verbose=4 --architecture "$arch" ./sitecmd
   codesign --display --architecture "$arch" --entitlements - --xml ./sitecmd
 done
 ```
 
-Check that `TeamIdentifier` matches `APPLE_TEAM_ID` and each slice carries
-exactly the entitlement above. The release verifier requires both slices and
+Check that `TeamIdentifier` is `6ACNUQR5PK` (Brambleworks LLC) in both slices, and
+that each slice carries exactly the entitlement above. The release verifier requires both slices and
 checks their entitlements before executing the binary. It then checks the CLI
 version and loads the engine on Apple silicon and on the thinned Intel slice.
 

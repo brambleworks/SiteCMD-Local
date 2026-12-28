@@ -1,9 +1,10 @@
 //! Project-scoped I/O for audit wants.
 
-use crate::core::database_snapshot::{inspect_local_postgres_database, inspect_local_sqlite_file};
+use crate::core::database_snapshot::{
+    inspect_local_postgres_database, inspect_local_sqlite_file, inspection_deadline,
+};
 use crate::core::database_targets::Target;
 use crate::core::engine_facts::{path_presence, OfferedDatabases, OfferedFile};
-use crate::core::git::{tracked_files, tracked_native_files};
 use crate::core::project_listing::ProjectListing;
 use sitecmd_engine_host::wants::{HostIo, PathPresence};
 use sitecmd_protocol::engine_abi::{DatabaseTargetOffer, FileOfferId, RelPath, SchemaSnapshot};
@@ -43,21 +44,34 @@ impl<'a> ProjectIo<'a> {
     }
 }
 
+/// A checkout without its Git LFS objects holds a pointer in place of each file, so no check has
+/// seen the real one.
+fn refuse_lfs_pointer(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+    const MAX_POINTER_BYTES: usize = 1024;
+    if bytes.len() <= MAX_POINTER_BYTES
+        && bytes.starts_with(b"version https://git-lfs.github.com/spec/v1")
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
+
 impl HostIo for ProjectIo<'_> {
     fn read(&self, path: &RelPath, limit: u64) -> io::Result<Vec<u8>> {
         self.project
             .read_file(path, limit)
             .map_err(|error| io::Error::from(error.kind()))
+            .and_then(refuse_lfs_pointer)
     }
 
     fn git_tracked(&self, paths: &[RelPath]) -> io::Result<Vec<RelPath>> {
-        let names: Vec<_> = paths.iter().map(RelPath::as_str).collect();
-        let tracked = tracked_files(self.project.root(), &names)?;
-        Ok(paths
-            .iter()
-            .filter(|path| tracked.contains(path.as_str()))
-            .cloned()
-            .collect())
+        let mut tracked = Vec::new();
+        for path in paths {
+            if self.project.tracks(self.project.native_relative(path))? {
+                tracked.push(path.clone());
+            }
+        }
+        Ok(tracked)
     }
 
     fn read_offer(&self, id: FileOfferId, limit: u64) -> io::Result<Vec<u8>> {
@@ -65,28 +79,20 @@ impl HostIo for ProjectIo<'_> {
             .get(id as usize)
             .ok_or(io::ErrorKind::NotFound)?
             .read(self.project, limit)
+            .and_then(refuse_lfs_pointer)
     }
 
     fn git_tracked_offers(&self, ids: &[FileOfferId]) -> io::Result<Vec<FileOfferId>> {
-        let files: Vec<_> = ids
-            .iter()
-            .filter_map(|id| {
-                let path = self.offers.get(*id as usize)?.tracking_path()?;
-                Some((*id, path.as_os_str()))
-            })
-            .collect();
-        let names: Vec<_> = files.iter().map(|(_, name)| *name).collect();
-        let tracked = tracked_native_files(self.project.root(), &names)?;
-        Ok(files
-            .into_iter()
-            .filter_map(|(id, name)| {
-                #[cfg(windows)]
-                let name_bytes = name.to_string_lossy().replace('\\', "/").into_bytes();
-                #[cfg(not(windows))]
-                let name_bytes = name.as_encoded_bytes();
-                tracked.contains::<[u8]>(name_bytes.as_ref()).then_some(id)
-            })
-            .collect())
+        let mut tracked = Vec::new();
+        for id in ids {
+            let offer = self.offers.get(*id as usize);
+            if let Some(path) = offer.and_then(OfferedFile::tracking_path) {
+                if self.project.tracks(path)? {
+                    tracked.push(*id);
+                }
+            }
+        }
+        Ok(tracked)
     }
 
     fn path_presence(&self, path: &RelPath) -> PathPresence {
@@ -99,12 +105,13 @@ impl HostIo for ProjectIo<'_> {
         if target.engine() != offer.engine {
             return None;
         }
+        let deadline = inspection_deadline(self.deadline);
         match target {
             Target::Sqlite { relative_path, .. } => {
-                inspect_local_sqlite_file(self.project, relative_path, &databases.drizzle)
+                inspect_local_sqlite_file(self.project, relative_path, &databases.drizzle, deadline)
             }
             Target::Postgres(target) => {
-                inspect_local_postgres_database(target, &databases.drizzle, self.deadline)
+                inspect_local_postgres_database(target, &databases.drizzle, deadline)
             }
         }
     }

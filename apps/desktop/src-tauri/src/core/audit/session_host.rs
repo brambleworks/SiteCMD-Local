@@ -1,4 +1,5 @@
 use sitecmd_engine_host::wants::{self, HostIo, ReadBudget};
+use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
 use sitecmd_protocol::engine_abi::{
     AuditFailure, AuditFileOffer, AuditReport, BodyRef, SessionBegin, Want, WantAnswer,
 };
@@ -9,10 +10,20 @@ mod tests;
 #[cfg(test)]
 use sitecmd_protocol::engine_abi::{Done, Step};
 
+/// Files that no source rule read, by the reason that the module had.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    pub gaps: Vec<CodeScanCoverageEntry>,
+    pub libraries: Vec<String>,
+    pub by_name: Vec<String>,
+}
+
 #[derive(Debug)]
 pub struct SessionReport {
     pub report: AuditReport,
     pub files: Vec<AuditFileOffer>,
+    /// Files that went unread before or after the module could ask for them.
+    pub left_out: LeftOut,
 }
 
 pub(in crate::core) fn read_budget(remaining_text_bytes: u64) -> ReadBudget {

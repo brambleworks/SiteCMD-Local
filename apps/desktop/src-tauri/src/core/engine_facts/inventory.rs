@@ -1,5 +1,8 @@
-use crate::core::project_listing::{NativeFile, ProjectListing, MAX_METADATA_PROBE_ENTRIES};
+use crate::core::project_listing::{
+    native_path, NativeFile, ProjectListing, MAX_METADATA_PROBE_ENTRIES,
+};
 use crate::core::safe_fs::read_project_path;
+use cap_std::fs::Dir;
 use sitecmd_protocol::database_env::is_private_dotenv;
 use sitecmd_protocol::engine_abi::{
     AuditFailure, AuditFileKind, AuditFileOffer, AuditPathFact, AuditPathKind, DisplayPath,
@@ -9,6 +12,9 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+const PATH_TOO_LONG: &str =
+    "Code Scan stopped because the project holds a file whose path is longer than 4,096 bytes.";
 
 pub(in crate::core) enum NativeOffer<'a> {
     Inventory(&'a NativeFile),
@@ -62,8 +68,13 @@ impl<'a> FileOffers<'a> {
             if cancelled() {
                 return Err(AuditFailure::Cancelled);
             }
+            let display = native_path(&file.relative);
+            // A file that can't be named can't be reported as skipped either.
+            if DisplayPath::parse(&display).is_err() {
+                return Err(AuditFailure::AnalysisFailed(PATH_TOO_LONG.into()));
+            }
             self.add(
-                &offer_path(&file.relative),
+                &display,
                 AuditFileKind::Inventory {
                     walk_index,
                     ignored: file.ignored,
@@ -81,7 +92,7 @@ impl<'a> FileOffers<'a> {
             if let Some(display) = path
                 .strip_prefix(listing.root())
                 .ok()
-                .and_then(|path| DisplayPath::parse(&offer_path(path)).ok())
+                .and_then(|path| DisplayPath::parse(&native_path(path)).ok())
             {
                 self.paths.push(AuditPathFact {
                     path: display,
@@ -139,7 +150,7 @@ impl<'a> FileOffers<'a> {
                     return Err(AuditFailure::Cancelled);
                 }
                 if let Ok(relative) = child.strip_prefix(root) {
-                    if let Ok(display) = DisplayPath::parse(&offer_path(relative)) {
+                    if let Ok(display) = DisplayPath::parse(&native_path(relative)) {
                         self.probe_order.push(display);
                     }
                 }
@@ -195,13 +206,13 @@ impl<'a> FileOffers<'a> {
         let Ok(relative) = path.strip_prefix(listing.root()) else {
             return;
         };
-        if let Some(metadata) = metadata_target(listing.root(), relative)
+        if let Some(metadata) = metadata_target(listing, relative)
+            .and_then(|target| listing.directory().symlink_metadata(target))
             .ok()
-            .and_then(|target| listing.root().join(target).metadata().ok())
             .filter(|metadata| metadata.is_file())
         {
             self.add(
-                &offer_path(relative),
+                &native_path(relative),
                 AuditFileKind::Metadata {},
                 metadata.len(),
                 NativeOffer::Metadata(relative.to_owned()),
@@ -245,31 +256,37 @@ impl NativeOffer<'_> {
             Self::Metadata(path) => {
                 // An in-root link resolves to its target once; the target is then read
                 // without following any link, so a later swap fails instead of escaping.
-                let target = metadata_target(listing.root(), path)?;
+                let target = metadata_target(listing, path)?;
                 listing.read_relative_file(&target, limit)
             }
         }
     }
 }
 
-fn metadata_target(root: &Path, relative: &Path) -> io::Result<PathBuf> {
-    let target = root.join(relative).canonicalize()?;
-    let relative = target
-        .strip_prefix(root)
-        .map_err(|_| io::Error::from(io::ErrorKind::NotFound))?;
-    if relative
+/// Resolves a link through the opened project folder, so a target outside it, such as a
+/// network path, is refused before any lookup. Git's own files can hold a checkout token.
+fn metadata_target(listing: &ProjectListing, relative: &Path) -> io::Result<PathBuf> {
+    let target = listing.directory().canonicalize(relative)?;
+    let private = target
         .file_name()
-        .is_some_and(|name| is_private_dotenv(&name.to_string_lossy()))
-    {
+        .is_some_and(|name| is_private_dotenv(&name.to_string_lossy()));
+    let in_git = target.iter().any(|part| part.eq_ignore_ascii_case(".git"));
+    let link = target != relative;
+    if private || in_git || (link && !is_exact_spelling(listing.directory(), &target)?) {
         return Err(io::ErrorKind::NotFound.into());
     }
-    Ok(relative.to_owned())
+    Ok(target)
 }
 
-pub(super) fn offer_path(path: &Path) -> String {
-    if cfg!(windows) {
-        path.to_string_lossy().replace('\\', "/")
-    } else {
-        path.to_string_lossy().into_owned()
+/// A disk can open a file under another spelling, such as `ENV~1`, and that one hides the real name.
+fn is_exact_spelling(directory: &Dir, path: &Path) -> io::Result<bool> {
+    let mut folder = PathBuf::from(".");
+    for part in path {
+        let mut entries = directory.read_dir(&folder)?;
+        if !entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == part)) {
+            return Ok(false);
+        }
+        folder.push(part);
     }
+    Ok(true)
 }

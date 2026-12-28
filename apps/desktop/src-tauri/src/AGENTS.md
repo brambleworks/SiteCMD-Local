@@ -30,9 +30,12 @@ and outbound URL policy, credentials, and the client for the connected service. 
 - `network_policy.rs`: SSRF validation for scan targets, redirects, sitemaps, and callbacks.
 - `dns_resolver.rs`: the policy-checking resolver for direct HTTP connections.
 - `audit_log.rs`: inline best-effort JSONL appends for sensitive operations.
-- `app_identity.rs`: the per-user storage directory and owner-only file writes.
-- `constants.rs`: timeouts, limits, and tuning values.
-- `terminal_text.rs`: shared bidirectional control detection for terminal output.
+- `app_identity.rs`: the per-user storage directory and owner-only file writes. It ignores an empty or
+  relative `HOME`, `XDG_DATA_HOME`, `LOCALAPPDATA` or `APPDATA`, which would name a folder in the project.
+- `constants.rs`: timeouts, limits, and tuning values, including the time and text limits for one
+  local database inspection.
+- `terminal_text.rs`: shared cleaning of file and service text for terminal and CI log output, and
+  the JSON printer that escapes what a terminal or a CI runner would obey.
 - `time.rs`: the native clock helpers `now_utc` and `now_millis`.
 - `*_tests.rs` and `test_home.rs`: tests and home-directory fixtures.
 
@@ -47,8 +50,9 @@ in this repository do not depend on the runtime.
 Commands that reach the connected service go through `connected_service.rs`, which uses
 `http_client::credentialed_transport_for_url`, caps responses, and turns refusals into
 `ConnectedServiceError`. `ConnectedServiceClient::configured` uses the endpoint baked in at build
-time from `SITECMD_CONNECTED_ENDPOINT` (see `../build_config.rs`); `for_origin` targets an origin
-that a command or Action input names.
+time from `SITECMD_CONNECTED_ENDPOINT` (see `../build_config.rs`) and stops when
+`SITECMD_CONNECT_ORIGIN` names another service; `for_origin` targets an origin that a command or
+Action input names.
 
 Connected-service and GitHub Actions OIDC requests use the system proxy matcher
 that reqwest uses, including `NO_PROXY`. When it selects a proxy, the proxy resolves the

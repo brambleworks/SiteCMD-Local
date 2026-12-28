@@ -19,7 +19,7 @@ pub(crate) fn dispatch_rules(args: impl Iterator<Item = String>) -> ExitCode {
         sitecmd_runtime::cli::rules::render(json, env!("CARGO_PKG_VERSION"))
     })
     .unwrap_or_else(|error| {
-        eprintln!("{error}");
+        super::print_error(error);
         ExitCode::from(2)
     })
 }

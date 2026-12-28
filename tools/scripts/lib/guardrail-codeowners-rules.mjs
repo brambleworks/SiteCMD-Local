@@ -26,17 +26,24 @@ const REQUIRED_PATTERNS = [
 
 export function codeOwnerSafetyFailures(read) {
   const source = read(".github/CODEOWNERS");
-  const ownedPatterns = new Set(
-    source
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith("#"))
-      .map((line) => line.split(/\s+/)[0]),
-  );
+  const entries = source
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"))
+    .map((line) => line.split(/\s+/));
+  const ownedPatterns = new Set(entries.map(([pattern]) => pattern));
   const missing = REQUIRED_PATTERNS.filter((pattern) => !ownedPatterns.has(pattern));
-  return missing.length === 0
-    ? []
-    : [
-        `CODEOWNERS must protect every release, dependency, network and privacy boundary: ${missing.join(", ")}`,
-      ];
+  const failures = [];
+  if (missing.length > 0) {
+    failures.push(
+      `CODEOWNERS must protect every release, dependency, network and privacy boundary: ${missing.join(", ")}`,
+    );
+  }
+  // GitHub takes the last line that matches, so one line without this owner can undo the others.
+  for (const [pattern, ...owners] of entries) {
+    if (owners.join(" ") !== "@brambleworks") {
+      failures.push(`CODEOWNERS must give ${pattern} to @brambleworks.`);
+    }
+  }
+  return failures;
 }

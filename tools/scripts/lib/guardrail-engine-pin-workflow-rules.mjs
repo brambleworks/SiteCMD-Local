@@ -1,4 +1,4 @@
-import { conditionOf } from "./ci-step-pins.mjs";
+import { conditionOf, requiredStep } from "./ci-step-pins.mjs";
 import { MACOS_ENTITLEMENT_CHECK, MACOS_ENTITLEMENTS } from "./guardrail-macos-signing-rules.mjs";
 import { unconditionalWorkflowStep } from "./guardrail-text-utils.mjs";
 import { isPinnedWorkflowImage, RUNNER_IMAGES } from "./guardrail-workflow-pins.mjs";
@@ -310,7 +310,7 @@ export function releaseRunnerBaselineFailures(read, { releaseWorkflow = true } =
       if (
         !steps.some(
           (step) =>
-            unconditionalWorkflowStep(step) &&
+            requiredStep(step) &&
             runCommand(step) === "node tools/scripts/cli-smoke.mjs --standin" &&
             scalar(children(step.get("env")).get("SITECMD_CLI_BINARY")) === binary,
         )

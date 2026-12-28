@@ -19,7 +19,8 @@ use crate::core::audit::{connected_audit_at, coverage_notes, CoverageNotes};
 use crate::core::code_provenance::CodeCheckoutProvenance;
 use crate::core::normalized_scan::code_coverage;
 
-use super::{connect_repo, hosted::report::clean, settle, ConnectStop};
+use super::{connect_repo, settle, ConnectStop};
+use crate::terminal_text::clean_service_text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateArgs {
@@ -52,7 +53,14 @@ impl CheckoutSuppressions {
 
 impl CheckoutAudit {
     pub(super) fn notice(&self) -> Option<String> {
-        self.suppressions.notice()
+        let skipped = self.coverage_notes.skipped_note.as_deref();
+        let notes: Vec<_> = self
+            .suppressions
+            .notice()
+            .into_iter()
+            .chain(skipped.map(clean_gate_text))
+            .collect();
+        (!notes.is_empty()).then(|| notes.join("\n"))
     }
 
     pub(super) fn write_coverage_notice(
@@ -103,17 +111,27 @@ pub(super) async fn run_gate_with(
     stderr: &mut impl Write,
 ) -> Result<(u8, String), String> {
     let outputs = args.outputs.clone();
+    let project = args.project_path.clone();
     let outcome = gate(args, connect, stderr).await;
     if let Some(outputs) = &outputs {
         // The workflow reads the verdict here rather than from the summary
         // printed for people, and a gate that could not run names none.
         let signal = match &outcome {
-            Ok(graded) => Some((if graded.failed { "fail" } else { "pass" }, graded.new)),
-            Err(ConnectStop::AccountInactive { .. }) => Some(("inactive", 0)),
+            Ok(graded) => Some((
+                if graded.failed { "fail" } else { "pass" },
+                graded.new,
+                if graded.complete {
+                    "complete"
+                } else {
+                    "incomplete"
+                },
+            )),
+            Err(ConnectStop::AccountInactive { .. }) => Some(("inactive", 0, "")),
             Err(ConnectStop::Failed(_)) => None,
         };
-        if let Some((verdict, new)) = signal {
-            std::fs::write(outputs, format!("verdict={verdict}\nnew={new}\n"))
+        if let Some((verdict, new, coverage)) = signal {
+            let contents = format!("verdict={verdict}\nnew={new}\ncoverage={coverage}\n");
+            super::export::write_report_file(outputs, contents, project.as_deref())
                 .map_err(|error| format!("Could not write the file named by --outputs: {error}"))?;
         }
     }
@@ -127,6 +145,7 @@ pub(super) async fn run_gate_with(
 struct Graded {
     failed: bool,
     new: u32,
+    complete: bool,
     summary: String,
 }
 
@@ -142,6 +161,7 @@ async fn gate(
     let snapshot = build_candidate_snapshot(&connection, &audit, None)?;
     let client = connect(token.trim())?;
     audit.write_coverage_notice(&snapshot.coverage, stderr)?;
+    let complete = snapshot.coverage.complete;
     let verdict = client
         .gate(
             &connection.site_id,
@@ -159,13 +179,14 @@ async fn gate(
         .await
         .map_err(|error| ConnectStop::refused(&error, ToString::to_string).ungraded())?;
     let mut summary = render_verdict(&verdict);
-    if let Some(notice) = audit.suppressions.notice() {
+    if let Some(notice) = audit.notice() {
         summary.push('\n');
         summary.push_str(&notice);
     }
     Ok(Graded {
         failed: verdict.failed(),
         new: verdict.counts.new,
+        complete,
         summary,
     })
 }
@@ -274,7 +295,7 @@ pub(super) fn build_candidate_snapshot(
 }
 
 fn clean_gate_text(text: &str) -> String {
-    let mut text = clean(text);
+    let mut text = clean_service_text(text);
     let mut previous_was_backtick = false;
     text.retain(|ch| {
         let is_backtick = ch == '`';
@@ -459,9 +480,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_graded_gate_writes_its_verdict_and_new_count_for_the_workflow() {
+    async fn a_graded_gate_writes_its_result_and_coverage_for_the_workflow() {
+        // Bug: No output told a workflow that the gate passed without reading every file.
         let (_repo, root, _head) = clean_checkout();
-        for (verdict, new, code) in [("fail", 2, 1), ("pass", 0, 0)] {
+        for (verdict, new, code, coverage) in
+            [("fail", 2, 1, "complete"), ("pass", 0, 0, "incomplete")]
+        {
+            if coverage == "incomplete" {
+                std::fs::write(root.join("unread.ts"), "let a = 1;\0").unwrap();
+            }
             let workspace = tempfile::tempdir().expect("workspace");
             let args = gate_args(
                 workspace.path(),
@@ -478,7 +505,7 @@ mod tests {
             assert_eq!(exit, code, "{verdict}");
             assert_eq!(
                 written_outputs(workspace.path()).as_deref(),
-                Some(format!("verdict={verdict}\nnew={new}\n").as_str())
+                Some(format!("verdict={verdict}\nnew={new}\ncoverage={coverage}\n").as_str())
             );
         }
     }
@@ -488,6 +515,7 @@ mod tests {
         let (_repo, root, _head) = clean_checkout();
         let workspace = tempfile::tempdir().unwrap();
         let mut args = gate_args(workspace.path(), "SITECMD_TEST_GATE_OUTPUT_ERROR", root);
+        std::fs::write(workspace.path().join("synthetic-key-fixture"), "").unwrap();
         args.outputs = Some(workspace.path().join("synthetic-key-fixture/outputs"));
         let (origin, _captured) =
             respond_in_sequence(vec![(gate_verdict("pass", 0).to_string(), "200 OK")]).await;
@@ -497,6 +525,36 @@ mod tests {
             .unwrap_err();
         assert!(!error.contains("synthetic-key-fixture"));
         assert!(error.contains("--outputs"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn gate_refuses_a_linked_outputs_file() {
+        // Bug: A link committed under the workflow's --outputs name had its target overwritten.
+        let (_repo, root, _head) = clean_checkout();
+        let workspace = tempfile::tempdir().unwrap();
+        let target = workspace.path().join("profile");
+        std::fs::write(&target, "original").unwrap();
+        std::os::unix::fs::symlink(&target, workspace.path().join("outputs.txt")).unwrap();
+        let args = gate_args(workspace.path(), "SITECMD_TEST_GATE_LINKED_OUTPUTS", root);
+        let response = gate_verdict("pass", 0).to_string();
+        let (origin, _captured) = respond_in_sequence(vec![(response, "200 OK")]).await;
+
+        let error = run_gate_with(args, through(&origin), &mut std::io::sink())
+            .await
+            .unwrap_err();
+        assert!(error.contains("symbolic link"), "{error}");
+        assert_eq!(std::fs::read_to_string(target).unwrap(), "original");
+    }
+
+    #[test]
+    fn the_gate_summary_names_committed_paths_that_no_rule_read() {
+        // Bug: The gate passed code in a committed `build` folder without a word about it.
+        let (_repo, root, _head) = clean_checkout();
+        let mut audit = audit_checkout(&root).unwrap();
+        assert_eq!(audit.notice(), None);
+        audit.coverage_notes.skipped_note = Some("skipped: app/```build".into());
+        assert_eq!(audit.notice().as_deref(), Some("skipped: app/`build"));
     }
 
     async fn assert_gate_refuses_malformed_response(variable_prefix: &str, response: Value) {
@@ -560,7 +618,7 @@ mod tests {
                 "identity": "id\u{7}entity",
                 "warned_because": "uncer\ntain``",
             }],
-            "warnings": ["ok\n::error file=x::spoof"],
+            "warnings": ["ok\n::error file=x::spoof ##[error]spoof"],
         });
         let (origin, _captured) = respond_in_sequence(vec![(response.to_string(), "200 OK")]).await;
 
@@ -572,6 +630,7 @@ mod tests {
         let has_workflow_command = summary
             .lines()
             .any(|line| line.trim_start().starts_with("::"));
+        let has_workflow_command = has_workflow_command || summary.contains("##[");
         let has_code_fence = summary.contains("```");
         assert_eq!(
             (has_workflow_command, has_code_fence),
@@ -583,7 +642,7 @@ mod tests {
             concat!(
                 "PASS: 1 new finding(s), 0 at or above high, 1 warned\n",
                 "  low check`id identity (warned: uncertain`)\n",
-                "  note: ok::error file=x::spoof"
+                "  note: ok: :error file=x: :spoof ## [error]spoof"
             )
         );
     }
@@ -690,7 +749,7 @@ mod tests {
         // as a pass; nothing was graded, so nothing was new.
         assert_eq!(
             written_outputs(workspace.path()).as_deref(),
-            Some("verdict=inactive\nnew=0\n")
+            Some("verdict=inactive\nnew=0\ncoverage=\n")
         );
         let requests = captured.await.expect("capture");
         assert_eq!(requests.len(), 1, "{requests:?}");

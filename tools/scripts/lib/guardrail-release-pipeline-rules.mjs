@@ -127,7 +127,7 @@ export function releasePipelineSafetyFailures(read) {
       tagGateJob.includes("${{ vars.RELEASE_ALLOWED_SIGNERS }}") &&
       tagGateJob.includes("normalize_signers .github/allowed-signers") &&
       tagGateJob.includes('cmp -s "$REVIEWED_SIGNERS_FILE" "$PROTECTED_SIGNERS_FILE"') &&
-      tagGateJob.includes('gpg.ssh.allowedSignersFile "$PROTECTED_SIGNERS_FILE"') &&
+      tagGateJob.includes('gpg.ssh.allowedSignersFile "$CURRENT_SIGNERS_FILE"') &&
       !tagGateJob.includes("allowedSignersFile .github/allowed-signers"),
     "release.yml tag-gate must verify with the protected release-tag-trust signer list and fail when it drifts from the reviewed .github/allowed-signers mirror.",
   );
@@ -152,17 +152,17 @@ export function releasePipelineSafetyFailures(read) {
     "release.yml must create a source- and workflow-bound immutable candidate, and read versioned changelog notes without exposing the signed-tag signature block.",
   );
 
-  const fetchStep = workflowStepIndex(buildJob, "run: pnpm engine:fetch");
+  const fetchStep = workflowStepIndex(buildJob, "run: node tools/scripts/fetch-engine.mjs");
   check(
     !/^ {4}environment:/m.test(buildJob) &&
-      !/\bsecrets\b/.test(buildJob) &&
+      !/\b(?:secrets|pnpm|npm|npx|yarn|corepack)\b/.test(buildJob + buildCliScript) &&
       buildJob.includes("Bind build to the release candidate") &&
       fetchStep >= 0 &&
       fetchStep < workflowStepIndex(buildJob, "run: bash .github/scripts/release/build-cli.sh") &&
       /^unset SITECMD_ENGINE_UNPINNED$/m.test(buildCliScript.split("\nbuild_cli()", 1)[0]) &&
       buildCliScript.includes('GOT=$("$BIN" --version)') &&
       buildJob.includes("name: built-cli-${{ matrix.target }}"),
-    "release.yml CLI builds must fetch the pinned engine before compiling, bind the release candidate, and run the CLI version check without secrets.",
+    "release.yml CLI builds must fetch the pinned engine before compiling, bind the release candidate, install no npm package, and run the CLI version check without secrets.",
   );
   check(
     platformSignerJob.includes("needs: [prepare-candidate, build]") &&
@@ -379,7 +379,7 @@ export function releasePipelineSafetyFailures(read) {
   );
 
   check(
-    buildJob.includes("tool: cargo-license") &&
+    buildJob.includes("cargo install cargo-license --version 0.7.0 --locked") &&
       buildCliScript.includes("cargo license --manifest-path") &&
       buildCliScript.includes('"$GITHUB_WORKSPACE/THIRD_PARTY_DEPENDENCIES.json"') &&
       buildCliScript.includes('"$GITHUB_WORKSPACE/THIRD_PARTY_LICENSES.txt"') &&

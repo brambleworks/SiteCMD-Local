@@ -1,5 +1,8 @@
 //! Hardened Git commands for project files and checkout provenance.
+use crate::core::git_reach::{leads_to_network, nested_repository_leads_to_network};
+use std::borrow::Cow;
 use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -10,6 +13,7 @@ use std::time::{Duration, Instant};
 // this module and has no constants.rs equivalent.
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_GIT_OUTPUT_BYTES: usize = 1024 * 1024;
+const MAX_GIT_INDEX_BYTES: usize = 64 * 1024 * 1024;
 
 /// Command-line overrides applied to every git spawn. A registered project
 /// tree may carry a hostile `.git/config`, so hooks, fsmonitor, and external
@@ -27,6 +31,17 @@ const GIT_HARDENING_ARGS: &[&str] = &[
     "diff.external=",
     "-c",
     "protocol.allow=never",
+    // A fetch that Git starts on its own reads this address before it opens a transport.
+    "-c",
+    "fetch.bundleURI=",
+    "-c",
+    "credential.helper=",
+    // A folder that holds the files of a bare repository isn't a repository. Git 2.38 and later.
+    "-c",
+    "safe.bareRepository=explicit",
+    // `GIT_ALLOW_PROTOCOL` below permits a transport of this name, so it must not resolve.
+    "-c",
+    "alias.remote-none=",
 ];
 
 /// An empty config file for `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM`. Git
@@ -39,9 +54,8 @@ const GIT_NULL_CONFIG_FILE: &str = "/dev/null";
 
 /// The only variables a git child may inherit. Everything else, including
 /// every `GIT_*`, `SSH_*`, `LD_PRELOAD`, and shell hook variable, is dropped.
-/// PATH is required to locate git; the rest keep git's own startup working.
+/// These keep git's own startup working. PATH is set apart, by `program_path`.
 const GIT_INHERITED_ENV: &[&str] = &[
-    "PATH",
     "HOME",
     "USERPROFILE",
     "HOMEDRIVE",
@@ -52,8 +66,13 @@ const GIT_INHERITED_ENV: &[&str] = &[
     "TMPDIR",
 ];
 
-/// Variables set explicitly on every git child.
+/// Variables set explicitly on every git child. `GIT_ALLOW_PROTOCOL` lists the only
+/// permitted transports and outranks a repository's own `protocol.<name>.allow`,
+/// which `protocol.allow=never` alone does not. `GIT_NO_LAZY_FETCH` stops a partial
+/// clone from fetching a missing object; Git before 2.45 may ignore it.
 const GIT_FIXED_ENV: &[(&str, &str)] = &[
+    ("GIT_ALLOW_PROTOCOL", "none"),
+    ("GIT_NO_LAZY_FETCH", "1"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_CONFIG_GLOBAL", GIT_NULL_CONFIG_FILE),
     ("GIT_CONFIG_SYSTEM", GIT_NULL_CONFIG_FILE),
@@ -62,15 +81,49 @@ const GIT_FIXED_ENV: &[(&str, &str)] = &[
     ("LC_ALL", "C"),
 ];
 
-fn git_command(dir: &Path) -> Command {
-    let mut command = Command::new("git");
-    command.current_dir(dir);
-    command
+/// PATH for a program that starts in a checkout.
+pub(crate) fn program_path() -> OsString {
+    absolute_folders(&std::env::var_os("PATH").unwrap_or_default())
 }
 
-fn hardened_git_command(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Command {
-    let mut command = git_command(dir);
-    command.env_clear();
+/// An empty or relative folder in PATH would find the checkout's own program. PATH can't end up
+/// empty either, because that means the working directory.
+fn absolute_folders(path: &OsStr) -> OsString {
+    let folders = std::env::split_paths(path).filter(|folder| folder.is_absolute());
+    let path = std::env::join_paths(folders).unwrap_or_default();
+    if path.is_empty() {
+        return "/usr/bin:/bin".into();
+    }
+    path
+}
+
+/// Every Git command starts here. `None` when the checkout would send Git to a network path.
+fn git_command(dir: &Path) -> Option<Command> {
+    if leads_to_network(dir) {
+        return None;
+    }
+    let mut command = Command::new("git");
+    command.current_dir(dir).env("PATH", program_path());
+    Some(command)
+}
+
+fn hardened_git_command(dir: &Path, args: &[impl AsRef<OsStr>]) -> Option<Command> {
+    Some(harden(git_command(dir)?, args))
+}
+
+/// Reads one config file with Git's own parser and follows none of its includes. The repository
+/// around the file isn't checked yet, so Git is told of one that can't exist.
+pub(super) fn config_entries(file: &Path) -> Option<Vec<u8>> {
+    let mut command = Command::new("git");
+    command.current_dir(file.parent()?);
+    let args = ["config", "--null", "--no-includes", "--list", "--file"];
+    let mut command = harden(command, &args);
+    command.arg(file).env("GIT_DIR", file.join("none"));
+    bounded_git_stdout(command, MAX_GIT_OUTPUT_BYTES)
+}
+
+fn harden(mut command: Command, args: &[impl AsRef<OsStr>]) -> Command {
+    command.env_clear().env("PATH", program_path());
     for key in GIT_INHERITED_ENV {
         if let Some(value) = std::env::var_os(key) {
             command.env(key, value);
@@ -83,67 +136,156 @@ fn hardened_git_command(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Com
     command
 }
 
-/// Indexed paths among the candidates.
-pub(crate) fn tracked_files(dir: &Path, paths: &[&str]) -> std::io::Result<HashSet<String>> {
-    let paths: Vec<_> = paths.iter().map(std::ffi::OsStr::new).collect();
-    tracked_native_files(dir, &paths)?
-        .into_iter()
-        .map(|path| String::from_utf8(path).map_err(|_| std::io::ErrorKind::InvalidData.into()))
-        .collect()
+/// True when Git's index holds a path that a case-insensitive disk opens in place of this file in
+/// the folder: another spelling of the file, or of a folder above it that also holds the project's
+/// files, or a submodule or link in place of such a folder. `None` when Git can't read the index.
+pub(crate) fn has_other_spelling(dir: &Path, path: &str) -> Option<bool> {
+    let real = dir.canonicalize().ok()?;
+    let Some(top) = checkout_top(&real) else {
+        return Some(false);
+    };
+    let file = real.strip_prefix(top).ok()?.join(path);
+    let depth = file.components().count() - Path::new(path).components().count();
+    let wanted = folded_path(&index_path(&file));
+    let folder = &wanted[..wanted.len() - folded_path(path.as_bytes()).len()];
+    let wanted: Vec<_> = wanted.split('/').collect();
+    let mut git = index_command(dir)?;
+    git.args(["--full-name", ":/"]);
+    let index = bounded_git_stdout(git, MAX_GIT_INDEX_BYTES)?;
+    let (mut held, mut misplaced, mut folders) = (false, false, HashSet::<Vec<&[u8]>>::new());
+    for indexed in index.split(|byte| *byte == 0).filter(|p| !p.is_empty()) {
+        let folded = folded_path(indexed);
+        let names: Vec<_> = folded.split('/').collect();
+        let above = wanted.iter().take(names.len());
+        if names.len() <= wanted.len() && names.iter().zip(above).all(|(a, b)| opens(a, b)) {
+            held = true;
+            misplaced |= !indexed.ends_with(path.as_bytes()) || !wanted.starts_with(&names);
+        }
+        if folded.starts_with(folder) {
+            let parts = indexed.splitn(depth + 1, |byte| *byte == b'/');
+            folders.insert(parts.take(depth).collect());
+        }
+    }
+    Some(misplaced || (held && folders.len() > 1))
 }
 
-pub(super) fn tracked_native_files(
-    dir: &Path,
-    paths: &[&std::ffi::OsStr],
-) -> std::io::Result<HashSet<Vec<u8>>> {
-    if paths.is_empty() {
-        return Ok(HashSet::new());
+/// Whether a folded name can open the wanted one. Windows ignores dots and spaces at the end of a
+/// name, and also opens `.sitecmd` as `SITECM~1`, which keeps the first two letters.
+fn opens(name: &str, wanted: &str) -> bool {
+    if name == wanted || name.trim_end_matches(['.', ' ']) == wanted {
+        return true;
     }
-    let mut args = ["--literal-pathspecs", "ls-files", "--cached", "-z", "--"]
-        .map(std::ffi::OsStr::new)
-        .to_vec();
-    args.extend_from_slice(paths);
-    let output = run_git_bytes(dir, &args)
-        .ok_or_else(|| std::io::Error::other("Git index could not be read"))?;
-    Ok(output
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect())
+    let Some((start, end)) = name.rsplit_once('~') else {
+        return false;
+    };
+    let letters = wanted.chars().filter(|letter| !matches!(letter, '.' | ' '));
+    let mut pairs = start.chars().zip(letters).take(2);
+    !start.is_empty()
+        && end.starts_with(|first: char| first.is_ascii_digit())
+        && pairs.all(|(a, b)| a == b || !b.is_ascii_alphanumeric())
+}
+
+/// Every indexed path below the folder, folded and sorted.
+pub(super) fn index_paths(dir: &Path) -> Option<Vec<String>> {
+    let output = bounded_git_stdout(index_command(dir)?, MAX_GIT_INDEX_BYTES)?;
+    let paths = output.split(|byte| *byte == 0);
+    let mut paths: Vec<_> = paths.filter(|p| !p.is_empty()).map(folded_path).collect();
+    paths.sort_unstable();
+    Some(paths)
+}
+
+/// Git refuses a checkout that another user owns, as in a container. The hardened settings run
+/// nothing from the repository, and a listed path only adds files to the audit.
+fn index_command(dir: &Path) -> Option<Command> {
+    let args = ["-c", "safe.directory=*", "ls-files", "--cached", "-z"];
+    hardened_git_command(dir, &args)
+}
+
+/// The index can spell a path in another letter case or Unicode form than the file on disk. Each
+/// character is folded alone, because lowercasing a whole word ends it in another sigma.
+pub(crate) fn folded_path(path: &[u8]) -> String {
+    let folded: String = String::from_utf8_lossy(path)
+        .chars()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect();
+    sitecmd_protocol::url_path::nfkc(&folded)
+}
+
+/// A relative path as Git's index spells it.
+pub(super) fn index_path(path: &Path) -> Cow<'_, [u8]> {
+    if cfg!(windows) {
+        Cow::Owned(path.to_string_lossy().replace('\\', "/").into_bytes())
+    } else {
+        Cow::Borrowed(path.as_os_str().as_encoded_bytes())
+    }
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> Option<String> {
     String::from_utf8(run_git_bytes(dir, args)?).ok()
 }
 
-fn run_git_bytes(dir: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> Option<Vec<u8>> {
-    bounded_git_stdout(hardened_git_command(dir, args))
+fn run_git_bytes(dir: &Path, args: &[impl AsRef<OsStr>]) -> Option<Vec<u8>> {
+    bounded_git_stdout(hardened_git_command(dir, args)?, MAX_GIT_OUTPUT_BYTES)
 }
 
 pub(crate) fn hooks_dir(dir: &Path) -> Result<std::path::PathBuf, String> {
+    rev_parse_path(dir, &["--git-path", "hooks"])?
+        .ok_or("Not a git repository. Run `sitecmd check --install` from within a git repo.".into())
+}
+
+/// The top folder of the working tree, where Git starts a pre-push hook.
+pub(crate) fn top_dir(dir: &Path) -> Result<std::path::PathBuf, String> {
+    let top = rev_parse_path(dir, &["--show-toplevel"])?
+        .ok_or("Run `sitecmd check --install` from a working tree, not a bare repository.")?;
+    if !is_checkout_top(&top, dir) {
+        return Err("This repository's config names another folder as its working tree.".into());
+    }
+    Ok(top)
+}
+
+/// The nearest folder at or above this one that holds a `.git` entry.
+pub(crate) fn checkout_top(dir: &Path) -> Option<&Path> {
+    dir.ancestors()
+        .find(|dir| dir.join(".git").symlink_metadata().is_ok())
+}
+
+/// A repository's own config can name any folder as its work tree, so compare it with the real one.
+pub(crate) fn is_checkout_top(top: &Path, start: &Path) -> bool {
+    start.canonicalize().is_ok_and(|start| {
+        let nearest = checkout_top(&start);
+        nearest.is_some_and(|nearest| top.canonicalize().is_ok_and(|top| top == nearest))
+    })
+}
+
+fn rev_parse_path(dir: &Path, args: &[&str]) -> Result<Option<std::path::PathBuf>, String> {
     // rev-parse only resolves a path and needs the same configuration as git push.
-    let mut command = git_command(dir);
-    command.args(["rev-parse", "--git-path", "hooks"]);
-    let output = bounded_git_stdout(command)
-        .ok_or("Not a git repository. Run `sitecmd check --install` from within a git repo.")?;
+    let output = git_command(dir).and_then(|mut command| {
+        command.args(["-c", "safe.bareRepository=explicit", "rev-parse"]);
+        command.args(args);
+        bounded_git_stdout(command, MAX_GIT_OUTPUT_BYTES)
+    });
+    let Some(output) = output else {
+        return Ok(None);
+    };
     let path = output.strip_suffix(b"\n").unwrap_or(&output);
     #[cfg(unix)]
     let path = {
         use std::os::unix::ffi::OsStrExt;
-        Path::new(std::ffi::OsStr::from_bytes(path))
+        Path::new(OsStr::from_bytes(path))
     };
     #[cfg(not(unix))]
     let path = Path::new(
         std::str::from_utf8(path.strip_suffix(b"\r").unwrap_or(path))
-            .map_err(|_| "Invalid Git hooks directory.")?,
+            .map_err(|_| "Git returned an invalid path.")?,
     );
     if path.as_os_str().is_empty() {
-        return Err("Git returned an empty hooks directory.".into());
+        return Err("Git returned an empty path.".into());
     }
-    Ok(dir.join(path))
+    Ok(Some(dir.join(path)))
 }
 
-fn bounded_git_stdout(mut command: Command) -> Option<Vec<u8>> {
+fn bounded_git_stdout(mut command: Command, limit: usize) -> Option<Vec<u8>> {
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -161,7 +303,7 @@ fn bounded_git_stdout(mut command: Command) -> Option<Vec<u8>> {
             match stdout.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    let remaining = MAX_GIT_OUTPUT_BYTES.saturating_sub(output.len());
+                    let remaining = limit.saturating_sub(output.len());
                     if n > remaining {
                         exceeded_limit = true;
                     }
@@ -226,7 +368,8 @@ pub(crate) fn run_git_command(
     args: &[&str],
     timeout: Duration,
 ) -> Result<GitRun, String> {
-    let mut command = hardened_git_command(dir, args);
+    let mut command = hardened_git_command(dir, args)
+        .ok_or("the checkout's Git files name a network path or can't be read")?;
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -325,7 +468,10 @@ pub(crate) fn resolve_commit_prefix(dir: &Path, prefix: &str) -> Option<String> 
 pub fn checkout_head_and_clean(project_path: &str) -> Option<(String, bool)> {
     let dir = Path::new(project_path);
     let head = checkout_head(dir)?;
-    Some((head, worktree_is_clean(dir, run_git)))
+    // Only Windows signs in to a server that a path names.
+    let safe =
+        !cfg!(windows) || top_dir(dir).is_ok_and(|top| !nested_repository_leads_to_network(&top));
+    Some((head, safe && worktree_is_clean(dir, run_git)))
 }
 
 fn worktree_is_clean(dir: &Path, run: impl Fn(&Path, &[&str]) -> Option<String>) -> bool {

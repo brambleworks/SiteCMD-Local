@@ -271,7 +271,30 @@ impl ConnectedServiceClient {
         let endpoint = CONNECTED_ENDPOINT.ok_or_else(|| {
             "no connected-service endpoint is configured in this build".to_string()
         })?;
-        Self::for_endpoint(endpoint, Some(token), false)
+        let client = Self::for_endpoint(endpoint, Some(token), false)?;
+        client.refuse_another_origin(std::env::var_os("SITECMD_CONNECT_ORIGIN"))?;
+        Ok(client)
+    }
+
+    /// The CI commands send their token only to the build's own endpoint, so a variable that names
+    /// another service must stop them.
+    fn refuse_another_origin(&self, named: Option<std::ffi::OsString>) -> Result<(), String> {
+        let named = named.map(|value| value.into_string());
+        let same = match &named {
+            None => true,
+            Some(Ok(value)) => {
+                value.trim().is_empty()
+                    || Self::for_endpoint(value, None, false)
+                        .is_ok_and(|client| client.origin() == self.origin())
+            }
+            Some(Err(_)) => false,
+        };
+        same.then_some(()).ok_or_else(|| {
+            format!(
+                "This command sends its CI token only to {}, and SITECMD_CONNECT_ORIGIN names another address. Unset the variable for this command.",
+                self.origin()
+            )
+        })
     }
 
     /// A client for the origin the Action's `connect-origin` input names,

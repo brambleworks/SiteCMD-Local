@@ -18,6 +18,8 @@ pub(super) fn has_git_entry(dir: &Dir) -> bool {
 /// Directory-scoped `.gitignore` chain with deepest-match precedence.
 /// Negated patterns restore ignored paths.
 pub(super) struct GitignoreChain<'a> {
+    /// The directory itself is ignored, and no rule below it can restore a path.
+    ignored: bool,
     matcher: Option<Gitignore>,
     parent: Option<&'a GitignoreChain<'a>>,
 }
@@ -26,6 +28,7 @@ impl<'a> GitignoreChain<'a> {
     /// Chain root for the scan root directory, loading `root/.gitignore`.
     pub(super) fn for_root(dir: &Dir) -> GitignoreChain<'static> {
         GitignoreChain {
+            ignored: false,
             matcher: load_dir_gitignore(Path::new(""), dir),
             parent: None,
         }
@@ -35,15 +38,24 @@ impl<'a> GitignoreChain<'a> {
     /// directory's own `.gitignore` when present.
     pub(super) fn enter(&'a self, relative: &Path, dir: &Dir) -> GitignoreChain<'a> {
         GitignoreChain {
+            ignored: self.is_ignored(relative, true),
             matcher: load_dir_gitignore(relative, dir),
             parent: Some(self),
         }
+    }
+
+    /// True for a directory that the walker enters only for its tracked files.
+    pub(super) fn in_ignored_directory(&self) -> bool {
+        self.ignored
     }
 
     /// True when the project-relative path is excluded by the nearest `.gitignore`
     /// rule. Gitignored paths are, by the project's own declaration, build
     /// output / codegen / third-party working trees - not first-party source.
     pub(super) fn is_ignored(&self, relative: &Path, is_dir: bool) -> bool {
+        if self.ignored {
+            return true;
+        }
         let mut node = Some(self);
         while let Some(scope) = node {
             if let Some(matcher) = &scope.matcher {

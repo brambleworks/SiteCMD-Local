@@ -93,13 +93,24 @@ describe("maintained CLI documentation", () => {
     const withSecrets =
       "${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}";
     expect(scalar(gate.get("if"))).toBe(withSecrets);
-    expect(scalar(setup.get("if"))).toBe(withSecrets);
+    // Bug: The job passed for a pull request from a fork without checking anything.
+    expect(setup.has("if")).toBe(false);
+    const fork = steps.find((step) => runCommand(step)?.startsWith("sitecmd audit"));
+    expect(runCommand(fork)).toBe("sitecmd audit . --format github --fail-on high");
+    expect(scalar(fork.get("if"))).toBe(
+      "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}",
+    );
+    expect(fork.has("env")).toBe(false);
     expect(scalar(submit.get("if"))).toBe(
       "${{ !cancelled() && github.event_name == 'push' && steps.install.outcome == 'success' }}",
     );
     expect(runCommand(submit)).toContain('--commit "$GITHUB_SHA"');
-    expect(gate.has("continue-on-error")).toBe(false);
+    for (const step of [gate, fork]) expect(step.has("continue-on-error")).toBe(false);
     expect(job.has("continue-on-error")).toBe(false);
+    // Bug: A slower run for an older commit could finish last and replace the newer findings.
+    expect(example).toMatch(
+      /\nconcurrency:\n {2}group: sitecmd-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: true\n/,
+    );
     for (const step of [gate, submit]) {
       const secrets = children(step.get("env"));
       for (const name of ["SITECMD_CI_TOKEN", "SITECMD_CONNECTION"]) {

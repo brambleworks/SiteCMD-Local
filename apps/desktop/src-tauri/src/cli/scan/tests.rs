@@ -96,6 +96,17 @@ fn human_output_lists_open_issues_at_all_four_severities() {
 }
 
 #[test]
+fn printed_paths_and_addresses_leave_out_escapes_and_queries() {
+    // Bug: A folder name's escape sequences reached the terminal, and a redirect's token reached
+    // the CI log.
+    let snippet = claude_snippet(std::path::Path::new("a\u{1b}[2Jb/.sitecmd"));
+    assert!(!snippet.contains('\u{1b}'), "{snippet:?}");
+    let mut page = scan(vec![]);
+    page.url = "http://localhost:3000/a?token=synthetic#b".into();
+    assert!(diff_header(&page, &page).starts_with("SiteCMD diff - http://localhost:3000/a\n"));
+}
+
+#[test]
 fn the_category_table_prints_labels_in_order() {
     // The terminal prints a Rust variant name as a category.
     let mut result = scan(vec![]);
@@ -253,7 +264,7 @@ fn filtered_scan_preserves_the_complete_baseline() {
 fn diff_cache_with_retired_categories_explains_how_to_refresh() {
     // Diff refuses an old category without telling the user how to refresh the cache.
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("last-scan.json"), serde_json::json!({
+    crate::cli::saved_scan::write(dir.path(), &serde_json::json!({
         "url": "https://example.com", "mode": "live", "scanType": "health",
         "categories": [{"category": "compliance", "issuesTotal": 1,
             "issuesCritical": 0, "issuesHigh": 1, "issuesMedium": 0, "issuesLow": 0, "issuesPassed": 0}],
@@ -287,4 +298,13 @@ fn local_titles_and_stack_summaries_cannot_write_terminal_controls() {
         "  HIGH fixture - beforeafter"
     );
     assert_eq!(stack_line(text), "Stack: beforeafter");
+
+    // Bug: The parse error of a crafted cache repeats its escape sequences.
+    let dir = tempfile::tempdir().unwrap();
+    let cache = r#"{"mode":"live","scanType":"\u001b[2J\u202e"}"#;
+    crate::cli::saved_scan::write(dir.path(), cache).unwrap();
+    let url = url::Url::parse("http://127.0.0.1/").unwrap();
+    let error = load_diff_baseline(dir.path(), &url).unwrap_err();
+    assert!(error.contains("unknown variant"), "{error}");
+    assert!(!error.contains(['\u{1b}', '\u{202e}']), "{error:?}");
 }

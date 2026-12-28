@@ -50,6 +50,10 @@ fn host_file_order_prefers_the_project_root_then_lexical_paths() {
             skipped_scopes: SkippedScopes::default(),
             entries: Vec::new(),
             omitted: HashSet::new(),
+            unread_folders: Vec::new(),
+            unread_links: Vec::new(),
+            index: Default::default(),
+            stop: &|| false,
         };
         walker.record(PendingEntry::Dir("a".into()));
         for index in 0..order.len() {
@@ -220,7 +224,11 @@ fn a_losing_directory_cannot_list_children_under_the_winning_file() {
         skipped_paths: 0,
         skipped_scopes: SkippedScopes::default(),
         omitted: HashSet::new(),
+        unread_folders: Vec::new(),
+        unread_links: Vec::new(),
         entries: Vec::new(),
+        index: Default::default(),
+        stop: &|| false,
     };
     for entry in entries {
         walker.record(entry);
@@ -403,6 +411,236 @@ fn listing_is_sorted_and_keeps_the_existing_scope() {
         .wire()
         .get(&RelPath::parse("ignored").unwrap())
         .is_none());
+}
+
+#[test]
+fn an_ignore_rule_does_not_hide_a_tracked_file() {
+    // Bug: A pull request adds an ignore rule, and the gate passes committed code unseen.
+    let root = tempdir().unwrap();
+    let path = root.path();
+    fs::write(
+        path.join(".gitignore"),
+        "out/\ngenerated/\nlegacy.ts\nlocal.ts\n",
+    )
+    .unwrap();
+    for dir in ["out/api", "out/cache", "generated"] {
+        fs::create_dir_all(path.join(dir)).unwrap();
+    }
+    let tracked = ["legacy.ts", "out/api/route.ts"];
+    let untracked = [
+        "local.ts",
+        "out/api/chunk.js",
+        "out/cache/a.js",
+        "out/b.js",
+        "generated/c.js",
+    ];
+    for file in tracked.iter().chain(&untracked) {
+        fs::write(path.join(file), "x").unwrap();
+    }
+    for args in [
+        &["init", "--quiet"][..],
+        &["add", "--force", tracked[0], tracked[1]],
+    ] {
+        let git = std::process::Command::new("git")
+            .current_dir(path)
+            .args(args)
+            .status();
+        assert!(git.unwrap().success());
+    }
+
+    let listing = list_project(path).unwrap();
+    let files: Vec<_> = listing
+        .wire()
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == EntryKind::File)
+        .map(|entry| (entry.path.as_str(), entry.ignored))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            (".gitignore", false),
+            ("legacy.ts", false),
+            ("local.ts", true),
+            ("out/api/route.ts", false)
+        ]
+    );
+    assert_eq!(listing.audit_skipped_scopes().gitignored_directories, 2);
+    assert!(listing.is_omitted(&listing.root().join("out/api/chunk.js")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_lookup_follows_no_link_out_of_the_project() {
+    // Bug: The npm dependency probe looked files up by full path, so a linked folder told whether
+    // a file outside the project exists.
+    let project = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    for folder in [project.path().join("real"), outside.path().to_owned()] {
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("package.json"), "{}").unwrap();
+    }
+    std::os::unix::fs::symlink(outside.path(), project.path().join("linked")).unwrap();
+    let listing = list_project(project.path()).unwrap();
+    assert!(listing
+        .regular_file(Path::new("real/package.json"))
+        .is_some());
+    assert!(listing
+        .regular_file(Path::new("linked/package.json"))
+        .is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn committed_paths_that_the_walk_skips_are_named() {
+    // Bug: A pull request puts a route in app/build or behind a link, and nothing says that no
+    // rule read it.
+    use std::os::unix::fs::symlink;
+
+    let root = tempdir().unwrap();
+    let path = root.path();
+    let git = |dir: &Path, args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        let command = command.current_dir(dir).args([
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+        ]);
+        assert!(command.args(args).output().unwrap().status.success());
+    };
+    for file in [
+        "app/build/route.ts",
+        "app/route.ts",
+        "node_modules/untracked.js",
+        "notes.txt",
+        "sub/lib.ts",
+        "web/core/index.php",
+    ] {
+        fs::create_dir_all(path.join(file).parent().unwrap()).unwrap();
+        fs::write(path.join(file), "x").unwrap();
+    }
+    symlink("route.ts", path.join("app/same.ts")).unwrap();
+    symlink("notes.txt", path.join("admin.php")).unwrap();
+    symlink("app", path.join("alias")).unwrap();
+    symlink("app/build", path.join("api")).unwrap();
+    git(path, &["init", "--quiet"]);
+    git(&path.join("sub"), &["init", "--quiet"]);
+    git(&path.join("sub"), &["add", "."]);
+    git(&path.join("sub"), &["commit", "--quiet", "-m", "Add"]);
+    fs::write(path.join(".git/info/exclude"), "node_modules\n").unwrap();
+    git(path, &["add", "."]);
+    // A submodule that nobody fetched is an empty folder.
+    git(
+        path,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000,e69de29bb2d1d6434b8b29ae775ad8c2e48c5391,theme",
+        ],
+    );
+    fs::create_dir(path.join("theme")).unwrap();
+    fs::create_dir(path.join("empty")).unwrap();
+    symlink("notes.txt", path.join("untracked.php")).unwrap();
+
+    let listing = list_project(path).unwrap();
+    assert_eq!(
+        listing.unread_committed(),
+        [
+            "sub",
+            "theme",
+            "app/build",
+            "web/core",
+            "admin.php",
+            "alias",
+            "api",
+            "app/same.ts"
+        ]
+    );
+    assert!(!listing.index_unavailable());
+}
+
+#[test]
+fn an_unreadable_index_is_a_coverage_gap() {
+    // Bug: An index over the size limit let an ignore rule hide committed code, and the scan
+    // still counted as complete.
+    let root = tempdir().unwrap();
+    fs::write(root.path().join(".gitignore"), "ignored.ts\n").unwrap();
+    fs::write(root.path().join("ignored.ts"), "x").unwrap();
+    assert!(!list_project(root.path()).unwrap().index_unavailable());
+
+    // Git refuses a `.git` file that names no repository.
+    fs::write(root.path().join(".git"), "gitdir: missing\n").unwrap();
+    assert!(list_project(root.path()).unwrap().index_unavailable());
+}
+
+#[test]
+fn the_walk_stops_when_the_audit_does() {
+    // Bug: A slow ignore file held the walk far past the audit deadline and an interrupt.
+    let root = tempdir().unwrap();
+    for name in ["a.ts", "b.ts", "c.ts"] {
+        fs::write(root.path().join(name), "x").unwrap();
+    }
+    let asked = std::cell::Cell::new(0);
+    let stop = || {
+        asked.set(asked.get() + 1);
+        asked.get() == 2
+    };
+    assert!(matches!(
+        list_project_until(root.path(), &stop),
+        Err(ListingError::Stopped)
+    ));
+    assert_eq!(asked.get(), 2);
+}
+
+#[test]
+fn an_index_with_another_spelling_still_counts_as_tracked() {
+    // Bug: On a case-insensitive disk, two index spellings share one folder, and the listing finds
+    // only one of them in the index, so an ignore rule hides the files under the other.
+    let root = tempdir().unwrap();
+    let path = root.path();
+    fs::write(path.join(".gitignore"), "caf\u{e9}/\n").unwrap();
+    fs::create_dir(path.join("caf\u{e9}")).unwrap();
+    fs::write(path.join("caf\u{e9}/route.ts"), "x").unwrap();
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        assert!(command
+            .current_dir(path)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success());
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "core.precomposeunicode", "false"]);
+    git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "100644,e69de29bb2d1d6434b8b29ae775ad8c2e48c5391,Cafe\u{301}/route.ts",
+    ]);
+
+    let listing = list_project(path).unwrap();
+    let ignored: Vec<_> = listing
+        .wire()
+        .entries
+        .iter()
+        .filter(|entry| entry.path.as_str().ends_with("route.ts"))
+        .map(|entry| entry.ignored)
+        .collect();
+    assert_eq!(ignored, [false]);
+    // The engine asks about a file by its name on disk.
+    assert!(listing.tracks(Path::new("caf\u{e9}/route.ts")).unwrap());
+    assert!(!listing.tracks(Path::new("caf\u{e9}/other.ts")).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backslash_in_a_file_name_is_not_a_folder() {
+    // Bug: A finding in `src\a.ts` was reported in `src/a.ts`, which no rule had flagged.
+    assert_eq!(native_path(Path::new("src\\a.ts")), "src\\a.ts");
 }
 
 #[cfg(unix)]

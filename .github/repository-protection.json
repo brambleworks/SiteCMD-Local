@@ -55,6 +55,14 @@
         "refNameExclude": [],
         "ruleTypes": ["deletion", "non_fast_forward", "update"]
       },
+      "tagCreationRuleset": {
+        "name": "restrict-release-tag-creation",
+        "target": "tag",
+        "refNameInclude": ["refs/tags/v*"],
+        "refNameExclude": [],
+        "ruleTypes": ["creation"],
+        "bypassActors": ["OrganizationAdmin:always"]
+      },
       "mergeMethods": ["squash"],
       "squashCommit": { "title": "PR_TITLE", "message": "PR_BODY" }
     },

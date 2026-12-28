@@ -4,7 +4,8 @@
 
 use std::io::{self, BufRead, Write};
 
-use crate::cli::{write_config, CliConfig};
+use crate::cli::{shown_path, write_config, CliConfig};
+use crate::terminal_text::clean;
 
 pub struct InitArgs {
     pub url: Option<String>,
@@ -17,10 +18,9 @@ pub fn run(args: InitArgs) -> Result<(), String> {
     let cwd =
         std::env::current_dir().map_err(|e| format!("failed to get current directory: {}", e))?;
 
-    if cwd.join(".sitecmd").is_dir() {
-        return Err(
-            "Project already initialized. A .sitecmd/ directory already exists.".to_string(),
-        );
+    // A committed link can name a network path, so nothing here follows one.
+    if cwd.join(".sitecmd").symlink_metadata().is_ok() {
+        return Err("Project already initialized. A .sitecmd/ directory already exists.".into());
     }
 
     let manifest = crate::core::fix_templates::package_manifest::package_json(&cwd);
@@ -36,7 +36,10 @@ pub fn run(args: InitArgs) -> Result<(), String> {
 
     write_gitignore(&sitecmd_dir)?;
 
-    print_summary(&url, &name, framework.as_deref(), &sitecmd_dir);
+    print!(
+        "{}",
+        summary(&url, &name, framework.as_deref(), &sitecmd_dir)
+    );
 
     Ok(())
 }
@@ -45,7 +48,7 @@ fn resolve_url(args: &InitArgs, manifest: Option<&serde_json::Value>) -> Result<
     let suggestion = args
         .url
         .clone()
-        .or_else(|| manifest_string(manifest, "homepage").map(str::to_owned));
+        .or_else(|| manifest_string(manifest, "homepage"));
 
     if args.yes {
         match suggestion {
@@ -57,11 +60,9 @@ fn resolve_url(args: &InitArgs, manifest: Option<&serde_json::Value>) -> Result<
     prompt_url(suggestion.as_deref())
 }
 
-fn manifest_string<'a>(manifest: Option<&'a serde_json::Value>, field: &str) -> Option<&'a str> {
-    manifest?
-        .get(field)?
-        .as_str()
-        .filter(|value| !value.is_empty())
+/// A package.json value, without characters that could change what a prompt shows.
+fn manifest_string(manifest: Option<&serde_json::Value>, field: &str) -> Option<String> {
+    Some(clean(manifest?.get(field)?.as_str()?)).filter(|value| !value.is_empty())
 }
 
 fn prompt_url(suggestion: Option<&str>) -> Result<String, String> {
@@ -129,14 +130,11 @@ fn resolve_name(
     }
 
     // Detect from package.json `name` field or directory name
-    let detected = manifest_string(manifest, "name")
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            cwd.file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("my-site")
-                .to_string()
-        });
+    let detected = manifest_string(manifest, "name").unwrap_or_else(|| {
+        cwd.file_name()
+            .and_then(|n| n.to_str())
+            .map_or_else(|| "my-site".into(), clean)
+    });
 
     if args.yes {
         return detected;
@@ -163,20 +161,19 @@ fn detect_framework(cwd: &std::path::Path, manifest: Option<&serde_json::Value>)
         return Some(framework);
     }
 
-    if cwd.join("Cargo.toml").exists() {
-        return Some("Rust".to_string());
-    }
-    if cwd.join("requirements.txt").exists() || cwd.join("pyproject.toml").exists() {
-        return Some("Python".to_string());
-    }
-    if cwd.join("go.mod").exists() {
-        return Some("Go".to_string());
-    }
-    if cwd.join("Gemfile").exists() {
-        return Some("Ruby".to_string());
-    }
-
-    None
+    [
+        ("Cargo.toml", "Rust"),
+        ("requirements.txt", "Python"),
+        ("pyproject.toml", "Python"),
+        ("go.mod", "Go"),
+        ("Gemfile", "Ruby"),
+    ]
+    .into_iter()
+    .find(|(manifest, _)| {
+        let manifest = cwd.join(manifest).symlink_metadata();
+        manifest.is_ok_and(|manifest| manifest.is_file())
+    })
+    .map(|(_, framework)| framework.to_string())
 }
 
 fn detect_framework_from_package_json(parsed: &serde_json::Value) -> Option<String> {
@@ -220,20 +217,19 @@ fn write_gitignore(sitecmd_dir: &std::path::Path) -> Result<(), String> {
     super::export::write_file(sitecmd_dir, ".gitignore", content)
 }
 
-fn print_summary(url: &str, name: &str, framework: Option<&str>, sitecmd_dir: &std::path::Path) {
-    println!();
-    println!("Initialized SiteCMD project");
-    println!("  Name:    {}", name);
-    println!("  URL:     {}", url);
-    if let Some(fw) = framework {
-        println!("  Stack:   {}", fw);
-    }
-    println!("  Config:  {}", sitecmd_dir.join("config.json").display());
-    println!();
-    println!("Next steps:");
-    println!("  sitecmd scan        Run a Web Scan");
-    println!("  sitecmd check       Check for issues inline");
-    println!("  sitecmd watch       Watch for changes to open issues");
+fn summary(
+    url: &str,
+    name: &str,
+    framework: Option<&str>,
+    sitecmd_dir: &std::path::Path,
+) -> String {
+    let stack = framework.map_or(String::new(), |stack| format!("  Stack:   {stack}\n"));
+    format!(
+        "\nInitialized SiteCMD project\n  Name:    {}\n  URL:     {}\n{stack}  Config:  {}\n\nNext steps:\n  sitecmd scan        Run a Web Scan\n  sitecmd check       Check for issues inline\n  sitecmd watch       Watch for changes to open issues\n",
+        clean(name),
+        clean(url),
+        shown_path(&sitecmd_dir.join("config.json")),
+    )
 }
 
 fn read_line() -> io::Result<String> {
@@ -307,6 +303,24 @@ mod tests {
     }
 
     #[test]
+    fn the_summary_cannot_drive_the_terminal() {
+        // Bug: The folder's own name reached the terminal with its escape sequences.
+        let folder = std::path::Path::new("a\u{1b}]0;title\u{7}b");
+        let text = summary("https://a.test/\u{1b}[2J", "n\u{202e}", None, folder);
+        assert!(!text.contains(['\u{1b}', '\u{7}', '\u{202e}']), "{text:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_manifest_names_no_framework() {
+        // Bug: `exists` followed a committed link, which reaches a network path on Windows.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("real"), "").unwrap();
+        std::os::unix::fs::symlink("real", dir.path().join("go.mod")).unwrap();
+        assert_eq!(detect_framework(dir.path(), None), None);
+    }
+
+    #[test]
     fn detect_framework_go_project() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("go.mod"), "module example.com/test").unwrap();
@@ -358,6 +372,23 @@ mod tests {
             resolve_url(&args, Some(&manifest)).unwrap(),
             "https://example.com"
         );
+    }
+
+    #[test]
+    fn package_metadata_cannot_change_what_a_prompt_shows() {
+        // Bug: A cloned package.json hides the real URL and name from the person who confirms them.
+        let manifest = serde_json::json!({
+            "name": "my\u{1b}[2K\u{202e}-site", "homepage": "https://a.example/\u{1b}[2K\rb"
+        });
+        let args = InitArgs {
+            url: None,
+            name: None,
+            yes: true,
+        };
+        let url = resolve_url(&args, Some(&manifest)).unwrap();
+        assert_eq!(url, "https://a.example/[2Kb");
+        let name = resolve_name(&args, std::path::Path::new("/"), Some(&manifest));
+        assert_eq!(name, "my[2K-site");
     }
 
     #[test]

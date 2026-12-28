@@ -59,6 +59,6 @@ pub fn write_hosted_artifact(config: &Path, check: &str) -> String {
         "severity":"medium","occurrences":1}}]}}
     }}"#
     );
-    std::fs::write(config.join("last-scan.json"), &artifact).unwrap();
+    super::saved_scan::save(config.parent().unwrap(), config, &artifact);
     artifact
 }

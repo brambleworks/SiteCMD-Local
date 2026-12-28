@@ -369,6 +369,32 @@ esac
     }
   });
 
+  it("never pipes into a grep that stops at its first match", () => {
+    // Bug: With pipefail, the command before the pipe can die once grep stops reading, so the
+    // signer's check for links could miss one.
+    const scripts = [
+      ...fs.globSync(".github/**/*.{sh,yml}", { cwd: ROOT }),
+      ...fs.globSync(".lefthook/**/*.sh", { cwd: ROOT }),
+    ];
+    expect(scripts.length).toBeGreaterThan(10);
+    for (const script of scripts) {
+      expect(read(script), script).not.toMatch(/\|[\s\\]*e?grep\s+-\w*[qmL]/);
+    }
+  });
+
+  it.each([".github/workflows/release.yml", `${SCRIPT_DIR}/stage-signer-inputs.sh`])(
+    "refuses a release file name with a second line in %s",
+    (script) => {
+      // Bug: grep checked each line alone, so one safe line let the whole name through.
+      const check = read(script).match(/safe_name\(\) \{[^}]*\}/)[0];
+      const accepts = (name) =>
+        spawnSync("bash", ["-c", `${check}\nsafe_name "$1"`, "bash", name]).status === 0;
+      expect(accepts("sitecmd-cli_1.0.0_linux-x86_64.tar.gz")).toBe(true);
+      expect(accepts("../../evil\nsafe")).toBe(false);
+      expect(accepts("../evil")).toBe(false);
+    },
+  );
+
   it("keeps GitHub expressions and platform line endings out of shell code", () => {
     for (const script of SCRIPT_STEPS.keys()) {
       const source = read(`${SCRIPT_DIR}/${script}`);

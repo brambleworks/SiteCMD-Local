@@ -116,9 +116,25 @@ describe("release pipeline probe and CRLF rules", () => {
     expect(failures.join("\n")).toContain("fetch the pinned engine before compiling");
   });
 
+  it.each([
+    ["the dev tools", "pnpm install --frozen-lockfile --ignore-scripts"],
+    ["a package script", "pnpm engine:fetch"],
+    ["a package runner", "npx prettier"],
+  ])("rejects %s in the release build job", (_scenario, command) => {
+    // A dev tool that ships a program named `node` could change the source before it is compiled.
+    const failures = run((file, source) => {
+      if (file !== cliReleaseWorkflow) return source;
+      const start = source.indexOf("\n  build:");
+      const step = "      - name: Fetch the pinned engine\n";
+      const added = `      - run: ${command}\n${step}`;
+      return source.slice(0, start) + mustMutate(source.slice(start), step, added);
+    });
+    expect(failures.join("\n")).toContain("install no npm package");
+  });
+
   it("rejects a fetch deferred until after the release build", () => {
     // The build can start before the pinned module exists.
-    const fetch = "        run: pnpm engine:fetch";
+    const fetch = "        run: node tools/scripts/fetch-engine.mjs";
     const build = "        run: bash .github/scripts/release/build-cli.sh";
     const failures = run((file, source) => {
       if (file !== cliReleaseWorkflow) return source;

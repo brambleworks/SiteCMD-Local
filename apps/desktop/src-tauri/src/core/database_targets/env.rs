@@ -75,8 +75,10 @@ pub(super) fn is_remote_mysql_target(value: &str) -> bool {
     url::Url::parse(&format!("mysql://{address}"))
         .ok()
         .is_some_and(|url| {
-            url.host_str()
-                .is_some_and(|host| !is_local_db_host(host) && !is_container_service_host(host))
+            url.host_str().is_some_and(|host| {
+                let address = host.trim_matches(['[', ']']);
+                !is_local_db_host(address) && !is_container_service_host(host)
+            })
         })
 }
 

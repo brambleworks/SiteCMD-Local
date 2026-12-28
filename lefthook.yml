@@ -40,8 +40,5 @@ commit-msg:
 pre-push:
   commands:
     public-tree:
-      use_stdin: true
-      run: >-
-        sh .lefthook/pre-push/public-tree.sh
-        "${SITECMD_PUSH_REMOTE?Run pnpm exec lefthook install to refresh Git hooks}"
-        "${SITECMD_PUSH_URL?Run pnpm exec lefthook install to refresh Git hooks}"
+      # .lefthook/rc.sh runs this check before Lefthook starts. Only an outdated hook gets here.
+      run: echo "Run pnpm exec lefthook install to refresh Git hooks" >&2; exit 1

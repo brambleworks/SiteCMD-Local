@@ -4,7 +4,7 @@ use super::SessionReport;
 use crate::core::project_listing::ProjectListing;
 use sitecmd_engine_host::redact_evidence;
 use sitecmd_protocol::code_scan::{CodeIssue, CodeScanCoverageEntry, CodeScanReport};
-use sitecmd_protocol::engine_abi::{AuditFailure, AuditIssue, EngineInfo, FileLocation};
+use sitecmd_protocol::engine_abi::{AuditFailure, AuditIssue, EngineInfo, FileLocation, Refusal};
 use sitecmd_protocol::identity::code_producer_rule_id;
 use sitecmd_protocol::skipped_scopes::CodeScanSkippedScopes;
 use sitecmd_protocol::time::UtcTimestamp;
@@ -19,7 +19,16 @@ pub(in crate::core) fn native_report(
     now_ms: i64,
     rules: &EngineInfo,
 ) -> Result<CodeScanReport, AuditFailure> {
-    let SessionReport { report, files } = result;
+    let SessionReport {
+        report,
+        files,
+        left_out,
+    } = result;
+    let index = listing.index_unavailable().then(|| CodeScanCoverageEntry {
+        relative_path: ".git/index".into(),
+        reason: Refusal::Unavailable,
+    });
+    let host_refusals = left_out.gaps.into_iter().chain(index).map(Ok);
     let root = listing.root();
     let relative_path = |location: &FileLocation| {
         Ok(match location {
@@ -34,6 +43,11 @@ pub(in crate::core) fn native_report(
         }
         .to_owned())
     };
+    let mut skipped_scopes =
+        CodeScanSkippedScopes::from_module(report.skipped_scopes, relative_path)?;
+    skipped_scopes.committed_paths = listing.unread_committed().to_vec();
+    skipped_scopes.library_files = left_out.libraries;
+    skipped_scopes.sources_skipped_by_name = left_out.by_name;
     Ok(CodeScanReport {
         checked_at: UtcTimestamp::from_timestamp_millis(now_ms)
             .ok_or(AuditFailure::InvalidInput)?
@@ -62,7 +76,7 @@ pub(in crate::core) fn native_report(
                 if issue.check_id != rule.check_id {
                     return Err(AuditFailure::AnalysisFailed(INCONSISTENT_CODE_RULE.into()));
                 }
-                native_issue(issue, relative.replace('\\', "/"), absolute)
+                native_issue(issue, relative, absolute)
             })
             .collect::<Result<_, AuditFailure>>()?,
         coverage: report
@@ -70,14 +84,13 @@ pub(in crate::core) fn native_report(
             .into_iter()
             .map(|entry| {
                 Ok(CodeScanCoverageEntry {
-                    relative_path: relative_path(&entry.path)?.replace('\\', "/"),
+                    relative_path: relative_path(&entry.path)?,
                     reason: entry.reason,
                 })
             })
+            .chain(host_refusals)
             .collect::<Result<_, AuditFailure>>()?,
-        skipped_scopes: CodeScanSkippedScopes::from_module(report.skipped_scopes, |location| {
-            relative_path(location).map(|path| path.replace('\\', "/"))
-        })?,
+        skipped_scopes,
     })
 }
 

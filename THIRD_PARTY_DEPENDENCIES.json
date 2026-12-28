@@ -318,48 +318,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "async-broadcast",
-      "version": "0.7.2",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/smol-rs/async-broadcast",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "e4705ddab847449a2cdcb3c88b005ea10330aa249d9148ca2eef9c84c5d29895"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "24e5860bf589d8501643e6ea51ffb3df66db2867492b09033d486183efbfa970"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "async-channel",
-      "version": "2.5.0",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/async-channel",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "async-compression",
       "version": "0.4.41",
       "license": "MIT OR Apache-2.0",
@@ -369,153 +327,6 @@
         "cli-rust"
       ],
       "licenseFiles": []
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "async-executor",
-      "version": "1.14.1",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/async-executor",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "async-io",
-      "version": "2.6.0",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/async-io",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "async-lock",
-      "version": "3.4.2",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/async-lock",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "async-process",
-      "version": "2.5.0",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/async-process",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "async-recursion",
-      "version": "1.1.1",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/dcchut/async-recursion",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "async-signal",
-      "version": "0.2.14",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/async-signal",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "async-task",
-      "version": "4.7.1",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/async-task",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
     },
     {
       "ecosystem": "cargo",
@@ -629,7 +440,7 @@
     {
       "ecosystem": "cargo",
       "name": "bitflags",
-      "version": "2.13.1",
+      "version": "2.13.2",
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/bitflags/bitflags",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -707,27 +518,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "blocking",
-      "version": "1.6.2",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/blocking",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
     },
@@ -1139,27 +929,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "concurrent-queue",
-      "version": "2.5.0",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/concurrent-queue",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "const-oid",
       "version": "0.10.2",
       "license": "Apache-2.0 OR MIT",
@@ -1308,7 +1077,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-assembler-x64-meta",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": null,
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1320,7 +1089,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-assembler-x64",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": null,
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1332,7 +1101,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-bforest",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1349,7 +1118,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-bitset",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1361,7 +1130,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-codegen-meta",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1378,7 +1147,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-codegen-shared",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1395,7 +1164,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-codegen",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1412,7 +1181,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-control",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1429,7 +1198,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-entity",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1446,7 +1215,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-frontend",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1463,7 +1232,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-isle",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime/tree/main/cranelift/isle",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1475,7 +1244,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-native",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1492,7 +1261,7 @@
     {
       "ecosystem": "cargo",
       "name": "cranelift-srcgen",
-      "version": "0.135.11",
+      "version": "0.135.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -1751,48 +1520,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "enumflags2_derive",
-      "version": "0.7.12",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/meithecatte/enumflags2",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "73663aa1887e9ff1fc094f9b6fc2c06c6a9faa5d24833c8e31490afb565c9039"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "d13669f0eaff9b7015bff0d8637297213b53d9f239826636c07a15633acf7052"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "enumflags2",
-      "version": "0.7.12",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/meithecatte/enumflags2",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "5d5050b4897d9f5b5e7055fca74329a98183620f45d803f9bed81d9e24956968"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "2e3edd2716fb15616e867bd53f724f0906732242e9ae76bb1faad1d88f7eeebd"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "env_filter",
       "version": "2.0.0",
       "license": "MIT OR Apache-2.0",
@@ -1872,48 +1599,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "8764a597675778ddfd4e25f81b08a05dbcf089ac05662df7613fe67f150e3aa2"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "event-listener-strategy",
-      "version": "0.5.4",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/event-listener-strategy",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "event-listener",
-      "version": "5.4.2",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/event-listener",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
     },
@@ -2187,31 +1872,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "futures-lite",
-      "version": "2.6.1",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/futures-lite",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        },
-        {
-          "name": "LICENSE-THIRD-PARTY",
-          "sha256": "6226d0632e2e1a80c23597e964da9812ae193c535fe058154afb034e94167aa5"
         }
       ]
     },
@@ -2498,27 +2158,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "hermit-abi",
-      "version": "0.5.2",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/hermit-os/hermit-rs",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
     },
@@ -3331,7 +2970,7 @@
     {
       "ecosystem": "cargo",
       "name": "libc",
-      "version": "0.2.189",
+      "version": "0.2.192",
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/rust-lang/libc",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3976,31 +3615,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "parking",
-      "version": "2.2.1",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/parking",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        },
-        {
-          "name": "LICENSE-THIRD-PARTY",
-          "sha256": "9a6d7a3c1b8edcc706c4b6c37f8dae9a77f02c7f9051df603f975db136b55419"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "pastey",
       "version": "0.1.1",
       "license": "MIT OR Apache-2.0",
@@ -4132,27 +3746,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "piper",
-      "version": "0.2.5",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/smol-rs/piper",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "pkg-config",
       "version": "0.3.34",
       "license": "MIT OR Apache-2.0",
@@ -4169,27 +3762,6 @@
         {
           "name": "LICENSE-MIT",
           "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "polling",
-      "version": "3.11.0",
-      "license": "Apache-2.0 OR MIT",
-      "repository": "https://github.com/smol-rs/polling",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
     },
@@ -4317,27 +3889,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "proc-macro-crate",
-      "version": "3.5.0",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/bkchr/proc-macro-crate",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "proc-macro2",
       "version": "1.0.107",
       "license": "MIT OR Apache-2.0",
@@ -4360,7 +3911,7 @@
     {
       "ecosystem": "cargo",
       "name": "pulley-interpreter",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime/tree/main/pulley",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4372,7 +3923,7 @@
     {
       "ecosystem": "cargo",
       "name": "pulley-macros",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime/tree/main/pulley/macros",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4928,9 +4479,9 @@
     {
       "ecosystem": "cargo",
       "name": "secret-service",
-      "version": "5.2.0",
+      "version": "6.0.0",
       "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/hwchen/secret-service-rs.git",
+      "repository": "https://github.com/open-source-cooperative/secret-service-rs.git",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scopes": [
         "cli-rust"
@@ -5807,69 +5358,6 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "toml_datetime",
-      "version": "1.1.1+spec-1.1.0",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/toml-rs/toml",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "toml_edit",
-      "version": "0.25.13+spec-1.1.0",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/toml-rs/toml",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "toml_parser",
-      "version": "1.1.3+spec-1.1.0",
-      "license": "MIT OR Apache-2.0",
-      "repository": "https://github.com/toml-rs/toml",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE-APACHE",
-          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
-        },
-        {
-          "name": "LICENSE-MIT",
-          "sha256": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
       "name": "tower-http",
       "version": "0.6.11",
       "license": "MIT",
@@ -6627,7 +6115,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-environ",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6644,7 +6132,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-component-util",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6656,7 +6144,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-core",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": null,
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6668,7 +6156,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-cranelift",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6685,7 +6173,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-jit-icache-coherence",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6697,7 +6185,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-unwinder",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6714,7 +6202,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime-internal-versioned-export-macros",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -6726,7 +6214,7 @@
     {
       "ecosystem": "cargo",
       "name": "wasmtime",
-      "version": "48.0.11",
+      "version": "48.0.12",
       "license": "Apache-2.0 WITH LLVM-exception",
       "repository": "https://github.com/bytecodealliance/wasmtime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7163,6 +6651,27 @@
     {
       "ecosystem": "cargo",
       "name": "windows-link",
+      "version": "0.101.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/microsoft/windows-rs",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scopes": [
+        "cli-rust"
+      ],
+      "licenseFiles": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-link",
       "version": "0.2.1",
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/microsoft/windows-rs",
@@ -7248,6 +6757,27 @@
       "ecosystem": "cargo",
       "name": "windows-strings",
       "version": "0.5.1",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/microsoft/windows-rs",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scopes": [
+        "cli-rust"
+      ],
+      "licenseFiles": [
+        {
+          "name": "license-apache-2.0",
+          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+        },
+        {
+          "name": "license-mit",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "windows-sys",
+      "version": "0.101.0",
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/microsoft/windows-rs",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7504,7 +7034,7 @@
     {
       "ecosystem": "cargo",
       "name": "zbus_macros",
-      "version": "5.19.0",
+      "version": "6.9.0",
       "license": "MIT",
       "repository": "https://github.com/z-galaxy/zbus/",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7520,8 +7050,8 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "zbus_names",
-      "version": "4.3.4",
+      "name": "zbus_utils",
+      "version": "6.2.0",
       "license": "MIT",
       "repository": "https://github.com/z-galaxy/zbus/",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7538,7 +7068,7 @@
     {
       "ecosystem": "cargo",
       "name": "zbus-secret-service-keyring-store",
-      "version": "1.0.1",
+      "version": "2.0.0",
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/open-source-cooperative/zbus-secret-service-keyring-store.git",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7559,7 +7089,7 @@
     {
       "ecosystem": "cargo",
       "name": "zbus",
-      "version": "5.19.0",
+      "version": "6.9.0",
       "license": "MIT",
       "repository": "https://github.com/z-galaxy/zbus/",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7576,7 +7106,7 @@
     {
       "ecosystem": "cargo",
       "name": "zcheapstr",
-      "version": "1.1.0",
+      "version": "1.4.0",
       "license": "MIT",
       "repository": "https://github.com/z-galaxy/zcheapstr/",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7715,10 +7245,10 @@
     },
     {
       "ecosystem": "cargo",
-      "name": "zvariant_derive",
-      "version": "5.15.0",
+      "name": "zocket",
+      "version": "0.2.2",
       "license": "MIT",
-      "repository": "https://github.com/z-galaxy/zbus/",
+      "repository": "https://github.com/z-galaxy/zocket",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scopes": [
         "cli-rust"
@@ -7726,16 +7256,16 @@
       "licenseFiles": [
         {
           "name": "LICENSE",
-          "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+          "sha256": "b4c00db7dba80e6f08a72c5343bb560a21318f561b742fff9597ba168e3f8171"
         }
       ]
     },
     {
       "ecosystem": "cargo",
-      "name": "zvariant_utils",
-      "version": "4.2.0",
+      "name": "zruntime",
+      "version": "0.2.5",
       "license": "MIT",
-      "repository": "https://github.com/z-galaxy/zbus/",
+      "repository": "https://github.com/z-galaxy/zruntime",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scopes": [
         "cli-rust"
@@ -7743,24 +7273,7 @@
       "licenseFiles": [
         {
           "name": "LICENSE",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ]
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "zvariant",
-      "version": "5.15.0",
-      "license": "MIT",
-      "repository": "https://github.com/z-galaxy/zbus/",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "scopes": [
-        "cli-rust"
-      ],
-      "licenseFiles": [
-        {
-          "name": "LICENSE",
-          "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+          "sha256": "ec2e030f7cd75edbe3e981d10b458a100a90a6c6056334538ab933f8db71654e"
         }
       ]
     }

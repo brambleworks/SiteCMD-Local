@@ -5,6 +5,27 @@ mod cli_binary;
 use cli_binary::cli_binary;
 
 #[test]
+fn an_audit_outside_a_repository_says_that_ignore_rules_hide_files() {
+    // Bug: Without Git's index, a folder's own .gitignore hid code and only JSON output said so.
+    let notice = "This folder isn't in a Git repository, so Code Scan skips every file that a .gitignore rule matches.\n";
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("package.json"), "{}").unwrap();
+    std::fs::create_dir(directory.path().join("hidden")).unwrap();
+    std::fs::write(directory.path().join("hidden/a.js"), "let a;").unwrap();
+    for (rules, expected) in [("other/", ""), ("hidden/", notice)] {
+        std::fs::write(directory.path().join(".gitignore"), rules).unwrap();
+        let output = Command::new(cli_binary())
+            .arg("audit")
+            .arg(directory.path())
+            .env_remove("RUST_LOG")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(String::from_utf8(output.stderr).unwrap(), expected);
+    }
+}
+
+#[test]
 fn an_invalid_worker_count_reports_the_setting_and_exits_with_two() {
     // Bug: A malformed worker setting can look like a broken engine and leave a report.
     let directory = tempfile::tempdir().unwrap();
@@ -26,6 +47,23 @@ fn an_invalid_worker_count_reports_the_setting_and_exits_with_two() {
     );
     assert!(output.stdout.is_empty());
     assert!(!report.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn engine_info_save_refuses_a_link() {
+    // Bug: A link that a checkout committed under the saved name was followed and overwritten.
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("profile");
+    std::fs::write(&target, "original").unwrap();
+    std::os::unix::fs::symlink(&target, directory.path().join("engine.wasm")).unwrap();
+    let output = Command::new(cli_binary())
+        .current_dir(directory.path())
+        .args(["engine", "info", "--save", "engine.wasm"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "original");
 }
 
 #[test]

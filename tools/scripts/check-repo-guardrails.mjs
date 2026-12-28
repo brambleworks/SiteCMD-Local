@@ -42,6 +42,7 @@ import { displayImplLogReentrancyFailures } from "./lib/guardrail-rust-display-l
 import { checkGuardrailScriptLineBudgets } from "./lib/guardrail-script-budgets.mjs";
 import { agentGuidanceFailures } from "./lib/guardrail-agent-guidance-rules.mjs";
 import { workflowSafetyFailures } from "./lib/guardrail-workflow-rules.mjs";
+import { workflowLayoutFailures } from "./lib/guardrail-workflow-layout-rules.mjs";
 import { workflowPinFailures } from "./lib/guardrail-workflow-pins.mjs";
 import { codeOwnerSafetyFailures } from "./lib/guardrail-codeowners-rules.mjs";
 import { runtimeBoundaryFailures } from "./lib/guardrail-runtime-boundary-rules.mjs";
@@ -135,6 +136,7 @@ export function repoGuardrailFailures({ root, read, exists, listFiles }) {
     workflowFailures.length === 0,
     `Workflow quality guardrails failed: ${workflowFailures.join("; ")}`,
   );
+  failures.push(...workflowLayoutFailures(read, listFiles));
   failures.push(...ciWorkflowFailures(read, listFiles, { exported }));
   failures.push(...workflowPinFailures(read, listFiles));
   failures.push(...codeOwnerSafetyFailures(read));

@@ -294,6 +294,63 @@ describe("release payload scripts", { timeout: 20_000 }, () => {
     expect(fs.readFileSync(calls, "utf8").match(/^publish /gm) ?? []).toHaveLength(0);
   });
 
+  it("refuses to publish an archive that holds a link", () => {
+    // Bug: the script copied through a link, so npm could get a file from the runner.
+    const root = createPackagedPayload();
+    const archive = path.join(root, "payload", TARGETS[0], archiveFor(TARGETS[0]));
+    const files = path.join(root, "archive-files");
+    fs.rmSync(path.join(files, "NOTICE"));
+    fs.symlinkSync("/etc/hosts", path.join(files, "NOTICE"));
+    expect(spawnSync("tar", ["-czf", archive, "-C", files, "."]).status).toBe(0);
+    fs.rmSync(path.join(root, "payload", TARGETS[0], "SHA256SUMS"));
+    writeChecksums(path.join(root, "payload", TARGETS[0]));
+    const calls = path.join(root, "npm-calls");
+    writeFakeNpm(root);
+    const result = run("publish-npm-packages.sh", root, {
+      VERSION,
+      PATH: `${root}${path.delimiter}${process.env.PATH}`,
+      RUNNER_TEMP: root,
+      NPM_CALLS: calls,
+      NPM_VIEW: '{"error":{"code":"E404"}}',
+      NPM_VIEW_STATUS: "1",
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("holds something other than files and folders");
+    expect(fs.existsSync(calls)).toBe(false);
+  });
+
+  it.each([
+    ["arm64 x86_64", 0],
+    ["arm64", 1],
+    ["x86_64", 1],
+  ])("checks the signer of every macOS slice (ours: %s)", (ours, status) => {
+    // Bug: codesign showed only the runner's own slice, so the other could carry another signer.
+    const root = createPackagedPayload();
+    fs.writeFileSync(
+      path.join(root, "payload", TARGETS[0], "fragment.json"),
+      JSON.stringify({ cli_archive: archiveFor(TARGETS[0]), signer_identity: "OURTEAM" }),
+    );
+    const tools = {
+      lipo: 'printf "x86_64 arm64\\n"',
+      plutil: `printf '%s\\n' '{"com.apple.security.cs.allow-unsigned-executable-memory": true}'`,
+      codesign: `case "$*" in
+  -dv*--architecture*) case " $OURS " in *" $4 "*) t=OURTEAM ;; *) t=OTHER ;; esac ;;
+  *) case " $OURS " in *" arm64 "*) t=OURTEAM ;; *) t=OTHER ;; esac ;;
+esac
+echo "TeamIdentifier=$t" >&2`,
+    };
+    for (const [name, body] of Object.entries(tools)) {
+      fs.writeFileSync(path.join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+    }
+    const result = run("verify-unix-artifacts.sh", root, {
+      PATH: `${root}${path.delimiter}${process.env.PATH}`,
+      TARGET: TARGETS[0],
+      EXPECTED_VERSION: VERSION,
+      OURS: ours,
+    });
+    expect(result.status, result.stderr).toBe(status);
+  });
+
   it("stages exactly the four CLI archives with their checksum sidecars", () => {
     // A missing or unexpected payload can enter the CLI signing plan.
     const payload = createUnsignedPayload();
@@ -400,5 +457,21 @@ describe("release payload scripts", { timeout: 20_000 }, () => {
       );
       fs.unlinkSync(log);
     }
+  });
+
+  it("refuses a checksum sidecar that names other bytes", () => {
+    // Bug: nobody compared the .sha256 file with the archive, and install.sh relies on it.
+    const payload = createUnsignedPayload();
+    const archive = archiveFor(LINUX_ARM);
+    const dir = path.join(payload.root, "unsigned", `unsigned-platform-${LINUX_ARM}`);
+    fs.writeFileSync(path.join(dir, `${archive}.sha256`), `${sha256("other")}  ${archive}\n`);
+    fs.rmSync(path.join(dir, "SHA256SUMS"));
+    writeChecksums(dir);
+    stage(payload);
+    sign(payload.root);
+    expect(record(payload).status).toBe(0);
+    prepareVerifier(payload.root);
+    expect(verify(payload, LINUX_ARM).status).not.toBe(0);
+    expect(verify(payload, TARGETS[0]).status).toBe(0);
   });
 });

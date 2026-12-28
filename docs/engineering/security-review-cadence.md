@@ -69,7 +69,6 @@ The release pipeline must prove:
 - isolated updater signing with no production private key in product builds
 - secretless verification before publication
 - dependency, secret, source-policy, and CLI quality gates
-- post-build scanning that rejects leaked key material
 
 After the workflow is green, execute the maintained release smoke test with the
 exact signed artifacts. Automation is evidence for approval, not a substitute

@@ -27,6 +27,7 @@ mod local_redirects;
 pub mod login;
 mod output;
 pub mod rules;
+pub mod saved_scan;
 pub mod scan;
 pub mod watch;
 
@@ -41,6 +42,7 @@ use crate::connected_service::{
     inactive_output, is_account_inactive, ConnectedServiceError, ACCOUNT_INACTIVE_GATE_NOTICE,
     ACCOUNT_INACTIVE_NOTICE, ACCOUNT_INACTIVE_RESULT_NOTICE,
 };
+use crate::core::audit::escape_terminal_text;
 
 pub use audit_suppressions::CodeScanConfig;
 
@@ -207,47 +209,134 @@ impl CliConfig {
 /// Returns the path to the `.sitecmd/` directory if found, or `None`.
 pub fn find_config_dir() -> Option<PathBuf> {
     let start = std::env::current_dir().ok()?;
-    let mut current: &Path = &start;
-    loop {
-        let candidate = current.join(".sitecmd");
+    #[cfg(unix)]
+    let last = None;
+    #[cfg(not(unix))]
+    let last = Some(last_searched_folder(&start));
+    config_dir_above(&start, last)
+}
+
+/// A path as a message shows it. A checkout chooses its folder names, and Git allows control
+/// characters in them.
+pub(crate) fn shown_path(path: &Path) -> String {
+    crate::terminal_text::clean(&path.display().to_string())
+}
+
+fn config_dir_above(start: &Path, last: Option<&Path>) -> Option<PathBuf> {
+    for folder in start.ancestors() {
+        let candidate = folder.join(".sitecmd");
         if let Ok(metadata) = std::fs::symlink_metadata(&candidate) {
             if metadata.is_symlink() {
                 return None;
             }
-            if metadata.is_dir() {
+            if metadata.is_dir() && trusted_owner(&metadata, start) {
                 return Some(candidate);
             }
         }
-        current = current.parent()?;
+        if last == Some(folder) {
+            break;
+        }
     }
+    None
+}
+
+/// Where the search ends without an owner to compare: the top folder of a repository that Git
+/// itself accepts, which it does by its owner, or else the starting folder.
+#[cfg(any(test, not(unix)))]
+fn last_searched_folder(start: &Path) -> &Path {
+    let accepted = crate::core::git::top_dir(start).is_ok();
+    crate::core::git::checkout_top(start)
+        .filter(|_| accepted)
+        .unwrap_or(start)
+}
+
+/// Another user can plant `.sitecmd/` in a shared ancestor such as `/tmp`. Accept a folder
+/// that belongs to this user, or to the owner of the starting directory, as in a mounted
+/// CI checkout.
+#[cfg(unix)]
+fn trusted_owner(folder: &std::fs::Metadata, start: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions.
+    let user = unsafe { libc::geteuid() };
+    folder.uid() == user || std::fs::metadata(start).is_ok_and(|start| start.uid() == folder.uid())
+}
+
+#[cfg(not(unix))]
+fn trusted_owner(_: &std::fs::Metadata, _: &Path) -> bool {
+    true
 }
 
 /// Read and parse `config.json` from a `.sitecmd/` directory.
 pub fn read_config(sitecmd_dir: &Path) -> Result<CliConfig, String> {
+    read_optional_config(sitecmd_dir)?.ok_or_else(|| {
+        format!(
+            "{} does not exist",
+            sitecmd_dir.join("config.json").display()
+        )
+    })
+}
+
+fn read_optional_config(sitecmd_dir: &Path) -> Result<Option<CliConfig>, String> {
     let path = sitecmd_dir.join("config.json");
-    let contents = read_cli_artifact(sitecmd_dir, &path, crate::constants::MAX_CLI_CONFIG_BYTES)?;
+    let limit = crate::constants::MAX_CLI_CONFIG_BYTES;
+    let Some(contents) = read_optional_cli_artifact(sitecmd_dir, &path, limit)? else {
+        return Ok(None);
+    };
     let config: CliConfig = serde_json::from_str(&contents)
-        .map_err(|e| format!("failed to parse {}: {}", path.display(), e))?;
+        .map_err(|e| escape_terminal_text(&format!("failed to parse {}: {}", path.display(), e)))?;
     if config.version != CONFIG_VERSION {
         return Err(format!(
             "unsupported .sitecmd/config.json version {}; expected {}",
             config.version, CONFIG_VERSION
         ));
     }
-    Ok(config)
+    Ok(Some(config))
 }
 
-fn read_cli_artifact(root: &Path, path: &Path, max_bytes: u64) -> Result<String, String> {
-    read_optional_cli_artifact(root, path, max_bytes)?
-        .ok_or_else(|| format!("{} does not exist", path.display()))
+/// The site that `--url` or `--env` names, or the one that the project config names.
+fn resolve_site(
+    url: Option<&str>,
+    env_name: Option<&str>,
+    default_env: Option<&str>,
+) -> Result<String, String> {
+    if let Some(url) = url {
+        if env_name.is_some() {
+            return Err(
+                "--url cannot be combined with --env. Pass the one that names the site to scan."
+                    .into(),
+            );
+        }
+        return Ok(url.into());
+    }
+    let sitecmd_dir =
+        find_config_dir().ok_or("No URL provided. Use --url or run `sitecmd init` first.")?;
+    configured_site(read_config(&sitecmd_dir)?, env_name, default_env)
 }
 
-fn read_last_scan(dir: &Path) -> Result<Option<String>, String> {
-    read_optional_cli_artifact(
-        dir,
-        &dir.join("last-scan.json"),
-        crate::constants::MAX_CLI_SCAN_BYTES,
-    )
+fn configured_site(
+    config: CliConfig,
+    env_name: Option<&str>,
+    default_env: Option<&str>,
+) -> Result<String, String> {
+    if let Some(url) = env_name
+        .or(default_env)
+        .and_then(|name| config.environments.get(name))
+    {
+        return Ok(url.clone());
+    }
+    if env_name.is_none() {
+        return Ok(config.url);
+    }
+    let mut names: Vec<_> = config
+        .environments
+        .keys()
+        .map(|name| escape_terminal_text(name))
+        .collect();
+    names.sort();
+    Err(format!(
+        "--env must name an environment in .sitecmd/config.json. Available names: {}",
+        names.join(", ")
+    ))
 }
 
 fn read_optional_cli_artifact(
@@ -300,8 +389,88 @@ pub fn write_config(sitecmd_dir: &Path, config: &CliConfig) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
-    use super::{read_config, CliConfig};
+    use super::{configured_site, read_config, resolve_site, CliConfig};
     use crate::connected_service::{ConnectedServiceError, ACCOUNT_INACTIVE_NOTICE};
+
+    #[cfg(unix)]
+    #[test]
+    fn config_folder_of_another_user_is_not_trusted() {
+        let filesystem_root = std::path::Path::new("/");
+        let home = tempfile::tempdir().unwrap();
+        let roots = std::fs::symlink_metadata(filesystem_root).unwrap();
+        let mine = std::fs::symlink_metadata(home.path()).unwrap();
+        assert!(super::trusted_owner(&mine, filesystem_root));
+        assert!(super::trusted_owner(&roots, filesystem_root));
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(!super::trusted_owner(&roots, home.path()));
+        }
+    }
+
+    #[test]
+    fn a_search_without_owners_stays_in_the_repository() {
+        // Bug: On Windows, a .sitecmd that another user made in the root of a drive chose the site
+        // for every project without its own.
+        let shared = tempfile::tempdir().unwrap();
+        let repository = shared.path().join("repository");
+        let folder = repository.join("app");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir(shared.path().join(".sitecmd")).unwrap();
+        let found =
+            |start| super::config_dir_above(start, Some(super::last_searched_folder(start)));
+        assert_eq!(found(&folder), None);
+
+        let git = std::process::Command::new("git")
+            .current_dir(&repository)
+            .args(["init", "--quiet"])
+            .status();
+        assert!(git.unwrap().success());
+        assert_eq!(found(&folder), None);
+        std::fs::create_dir(repository.join(".sitecmd")).unwrap();
+        assert_eq!(found(&folder), Some(repository.join(".sitecmd")));
+    }
+
+    #[test]
+    fn config_errors_do_not_print_terminal_controls() {
+        // Bug: A cloned config writes escape sequences through a parse error or an environment name.
+        let dir = tempfile::tempdir().unwrap();
+        let config = r#"{"version":1,"url":"https://example.com","name":"x","fail_on":"\u001b]52;c;x\u0007\u202e"}"#;
+        std::fs::write(dir.path().join("config.json"), config).unwrap();
+        let parse = read_config(dir.path()).unwrap_err();
+        assert!(parse.contains("unknown variant"), "{parse}");
+
+        let mut config = CliConfig::new("https://example.com", "x");
+        config
+            .environments
+            .insert("a\u{1b}[2J\u{202e}".into(), String::new());
+        let names = configured_site(config, Some("missing"), None).unwrap_err();
+        assert!(names.contains("Available names: a"), "{names}");
+        for error in [parse, names] {
+            assert!(
+                !error.contains(['\u{1b}', '\u{7}', '\u{202e}']),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_site_comes_from_one_flag_or_from_the_config() {
+        // Bug: `--url` with `--env` scans the URL and drops the environment without a word.
+        let both = resolve_site(Some("https://a.example"), Some("production"), None);
+        assert!(both.unwrap_err().contains("cannot be combined with --env"));
+
+        let site = |env_name, default_env| {
+            let mut config = CliConfig::new("https://example.com", "x");
+            config
+                .environments
+                .insert("local".into(), "http://localhost:3000".into());
+            configured_site(config, env_name, default_env).unwrap()
+        };
+        assert_eq!(site(None, None), "https://example.com");
+        assert_eq!(site(None, Some("local")), "http://localhost:3000");
+        assert_eq!(site(None, Some("absent")), "https://example.com");
+        assert_eq!(site(Some("local"), None), "http://localhost:3000");
+    }
 
     #[test]
     fn config_does_not_publish_a_second_scan_focus() {

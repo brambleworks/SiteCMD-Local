@@ -408,7 +408,8 @@ fn answer_file(
     if len != size {
         return Err(Refusal::Unavailable);
     }
-    if std::str::from_utf8(&bytes).is_err() {
+    // The module drops a source file that holds a NUL byte, and says nothing.
+    if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
         return Err(Refusal::NotText);
     }
     *remaining -= len;

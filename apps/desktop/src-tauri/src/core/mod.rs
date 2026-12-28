@@ -11,6 +11,7 @@ mod filesystem;
 pub mod fix_templates;
 pub(crate) mod fixes;
 pub mod git;
+mod git_reach;
 pub mod localhost;
 pub(crate) mod normalized_scan;
 pub mod project_listing;

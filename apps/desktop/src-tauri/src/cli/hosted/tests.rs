@@ -207,6 +207,16 @@ async fn run_test(
     run_with(client, &Url::parse(TARGET).unwrap(), args, dir, clock).await
 }
 
+#[test]
+fn a_hosted_scan_never_falls_back_to_a_folder_the_search_refused() {
+    // Bug: Another user's .sitecmd in the working directory is read and written after all.
+    let start = tempfile::tempdir().unwrap();
+    let dir = start.path().join(".sitecmd");
+    assert_eq!(new_config_dir(&dir), Some(dir.clone()));
+    std::fs::create_dir(&dir).unwrap();
+    assert_eq!(new_config_dir(&dir), None);
+}
+
 #[tokio::test]
 async fn a_revoked_token_reads_as_signed_out() {
     // Bug: An expired or revoked bearer is treated as a service outage.
@@ -661,7 +671,7 @@ async fn saves_hosted_groups_without_fix_guides() {
     let markdown = std::fs::read_to_string(config_dir.join("issues.md")).unwrap();
     assert!(markdown.contains("ID: security.headers~hsts | High"));
     assert!(markdown.contains("Occurrences: 4"));
-    let csp_verify = format!("curl -sI {TARGET} | grep -i csp");
+    let csp_verify = format!("curl -sI '{TARGET}' | grep -i content-security-policy");
     assert!(markdown.contains(&format!("Verify: {csp_verify}")));
     let rules = std::fs::read_to_string(config_dir.join("rules.md")).unwrap();
     assert!(rules.contains("## Security"));

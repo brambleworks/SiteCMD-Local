@@ -2,6 +2,8 @@ use std::process::Command;
 
 #[path = "support/cli_binary.rs"]
 mod cli_binary;
+#[path = "support/saved_scan.rs"]
+mod saved_scan;
 use cli_binary::cli_binary;
 
 const OPTION_VALUE_FIXTURE: &str =
@@ -127,14 +129,14 @@ fn runtime_option_validation_does_not_echo_the_supplied_secret() {
     let directory = tempfile::tempdir().unwrap();
     let dot_dir = directory.path().join(".sitecmd");
     write_config(&dot_dir, &CliConfig::new("https://example.com", "Fixture")).unwrap();
-    std::fs::write(
-        dot_dir.join("last-scan.json"),
+    saved_scan::save(
+        directory.path(),
+        &dot_dir,
         r#"{"url":"https://example.com","mode":"predeploy","scanType":"health",
             "categories":[],"durationMs":1,"timestamp":"2026-11-14T00:00:00Z",
             "issues":[{"checkId":"security.csp","category":"security","title":"CSP",
             "description":"","status":"fail","severity":"high"}]}"#,
-    )
-    .unwrap();
+    );
 
     for (args, flag) in [
         (&["fix"][..], "--type"),
@@ -142,7 +144,7 @@ fn runtime_option_validation_does_not_echo_the_supplied_secret() {
         (&["scan"][..], "--env"),
         (&["watch"][..], "--env"),
     ] {
-        let output = Command::new(cli_binary())
+        let output = saved_scan::use_home(&mut Command::new(cli_binary()), directory.path())
             .current_dir(directory.path())
             .args(args)
             .arg(flag)
@@ -160,7 +162,7 @@ fn runtime_option_validation_does_not_echo_the_supplied_secret() {
         (&["audit", "."][..], "--output"),
         (&["engine", "info"][..], "--save"),
     ] {
-        let output = Command::new(cli_binary())
+        let output = saved_scan::use_home(&mut Command::new(cli_binary()), directory.path())
             .current_dir(directory.path())
             .args(args)
             .arg(flag)

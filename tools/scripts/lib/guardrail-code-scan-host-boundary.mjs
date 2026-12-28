@@ -17,6 +17,7 @@ const factModules = [
   "engine_facts",
   "engine_io",
   "git",
+  "git_reach",
   "project_listing",
   "safe_fs",
   "scan_scope",
@@ -63,7 +64,10 @@ const fileExternalRoots = new Map([
       "ts_rs::TS",
     ],
   ],
-  [`${native}/database_targets.rs`, ["tokio_postgres::config::Host", "tokio_postgres::Config"]],
+  [
+    `${native}/database_targets.rs`,
+    ["tokio_postgres::config::Host", "tokio_postgres::config::SslMode", "tokio_postgres::Config"],
+  ],
   [
     `${native}/database_snapshot/postgres.rs`,
     [
@@ -181,6 +185,9 @@ function hasOnlyFactImports(source, file) {
     "Default",
     "str",
     "Box",
+    "char",
+    "i64",
+    "u8",
     "u32",
     "usize",
   ]);
@@ -299,9 +306,10 @@ export function codeScanHostBoundaryFailures(read, listFiles) {
           "",
         );
       }
-      for (const module of ["engine_io", "git"]) {
+      for (const module of ["engine_io", "git", "database_snapshot/sqlite"]) {
         if (path === `${native}/${module}.rs`) {
-          code = code.replace(`#[cfg(test)]\n#[path = "${module}_tests.rs"]\nmod tests;`, "");
+          const tests = `${module.split("/").at(-1)}_tests.rs`;
+          code = code.replace(`#[cfg(test)]\n#[path = "${tests}"]\nmod tests;`, "");
         }
       }
       return [path, stripNonCode(code, path)];

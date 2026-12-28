@@ -3,7 +3,7 @@
 use super::audit::{self, audit_session, session_host, AuditOptions};
 use super::engine_facts::{self, OfferedFile, SessionInputs};
 use super::engine_io::ProjectIo;
-use super::project_listing::ProjectListing;
+use super::project_listing::{list_project, ProjectListing};
 use crate::constants::CODE_SCAN_MAX_TEXT_BYTES;
 use sitecmd_engine_host::{wants::ReadBudget, Interrupt};
 use sitecmd_protocol::code_scan::{CodeScanError, CodeScanReport};
@@ -105,7 +105,16 @@ pub fn read_bounded_file(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
 }
 
 pub fn tracked_files(root: &Path, paths: &[&str]) -> HashSet<String> {
-    super::git::tracked_files(root, paths).unwrap_or_else(|error| panic!("{error}"))
+    let listing = list_project(root).unwrap_or_else(|error| panic!("{error}"));
+    let tracked = |path: &&&str| {
+        let tracked = listing.tracks(Path::new(path));
+        tracked.unwrap_or_else(|error| panic!("{error}"))
+    };
+    paths
+        .iter()
+        .filter(tracked)
+        .map(ToString::to_string)
+        .collect()
 }
 
 pub trait ProjectListingExt {
@@ -232,7 +241,7 @@ impl<'a> ScopeIo<'a> {
 
     pub fn source_path(&self, location: &FileLocation) -> Option<PathBuf> {
         let relative = match location {
-            FileLocation::Listed(path) => self.listing.native_relative(path)?,
+            FileLocation::Listed(path) => self.listing.native_relative(path),
             FileLocation::Offer { id } => match self.inputs.files.get(*id as usize)? {
                 OfferedFile::Inventory(file) => file.relative.as_path(),
                 _ => return None,

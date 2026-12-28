@@ -12,6 +12,14 @@ import {
 
 const INVENTORY = ".github/ci-inventory.json";
 
+const PRE_PUSH_START = `
+if [ "\${0##*/}" = pre-push ]; then
+  set +x
+  # Lefthook skips its jobs when the checked-out branch has nothing to push, whatever Git is pushing.
+  exec sh .lefthook/pre-push/public-tree.sh "$1" "$2"
+fi
+`;
+
 function jobCommands(steps) {
   return new Set(
     steps
@@ -28,10 +36,10 @@ function inventoryHomes(steps, read, exported) {
   const manualJobs = readJobs(workflowFields(read(`.github/workflows/manual.yml`)));
   const hooks = workflowFields(read("lefthook.yml"));
   const commands = children(children(hooks.get("pre-push")).get("commands"));
-  const publicTree = children(commands.get("public-tree"));
   const hookCommands =
-    scalar(publicTree.get("use_stdin")) === "true" &&
-    scalar(publicTree.get("run"))?.startsWith("sh .lefthook/pre-push/public-tree.sh ")
+    scalar(hooks.get("rc")) === "./.lefthook/rc.sh" &&
+    commands.has("public-tree") &&
+    read(".lefthook/rc.sh").endsWith(PRE_PUSH_START)
       ? read(".lefthook/pre-push/public-tree.sh")
           .split("\n")
           .map((line) => line.trim())

@@ -11,6 +11,122 @@ public repository history.
 
 ## [Unreleased]
 
+### Security
+
+- Updated Wasmtime, which runs the engine module, to 48.0.12, past
+  RUSTSEC-2026-0691 through RUSTSEC-2026-0693, under which a WebAssembly
+  module could crash its host or corrupt host memory.
+- Updated zbus, which reaches the Linux keyring, to 6.9.0. With earlier versions,
+  another local program could cut the CLI off from the keyring.
+- Git commands that the CLI runs no longer use a transport, a bundle address or a
+  credential helper from a repository's own config. The CLI looks for `git` and `gh`
+  only in the absolute folders of `PATH`, never in the project.
+- The installer refuses an unpinned answer that names a release older than the
+  newest one it knows of, and doesn't print a malformed answer.
+- On macOS and Linux, the CLI ignores a `.sitecmd` folder that belongs to
+  another user, and hosted scans don't save to it. On Windows, the CLI looks for
+  `.sitecmd` no higher than the repository's top folder.
+- The CLI doesn't run Git in a checkout whose own Git files name a network path or
+  can't be read. Windows would send your credentials to that server.
+- `sitecmd audit --inspect-local-databases` passes only the host, port, user,
+  password, database and TLS mode of a project's PostgreSQL URL to the server, and
+  accepts only `localhost`, `127.0.0.1`, `::1` or a real local socket. It runs no
+  row security policy and reads no view in place of a migration table. The password
+  goes only to the first server that answers.
+- Inspection of a local database stops after 30 seconds or at the audit's
+  deadline. SQLite inspection has a memory limit and reads no view or virtual
+  table.
+- `sitecmd check`, `sitecmd fix`, and `sitecmd scan --diff` use a saved scan only
+  in the folder and on the computer where the CLI saved it. A `last-scan.json`
+  that came with a repository is ignored. Run `sitecmd scan` once to replace a
+  scan that an earlier version saved.
+- The CLI strips terminal controls from project files' text and SiteCMD's
+  answers, and breaks up GitHub Actions and Azure Pipelines commands in them. This
+  covers error messages and JSON output too. In Markdown reports, a file name
+  can't break out of its code formatting.
+- The commands in `issues.md` and `issues.json` that verify a fix no longer
+  contain text that the scanned site chose.
+- Every Code Scan report and the gate summary name the committed folders and links
+  that Code Scan doesn't read, such as `vendor` or `build`.
+- Code Scan reports incomplete coverage when a project has more than 5,000 source
+  files, when Git can't read its index, when the checkout has a Git LFS pointer in
+  place of a file, or when it can't read a dotenv file as text.
+- Code Scan reports incomplete coverage for a source file with a NUL byte and for
+  one over 1,000,000 bytes. Every report and the gate summary name the files that
+  Code Scan skips because they look like a bundled library or minified code. Before,
+  one long line could hide a file without a word.
+- A Code Scan baseline no longer accepts a finding that is more severe than the
+  one it lists.
+- A Code Scan suppression accepts the least severe findings that it matches, so a
+  new and worse finding no longer takes the place of the one you reviewed.
+- Code Scan stops if `.sitecmd/config.json` has suppressions and Git holds another
+  spelling of that file, such as `.SITECMD/config.json` or the Windows short name
+  `SITECM~1/config.json`, or of a folder above it.
+  They also stop if Git can't list the repository's files on a disk that ignores
+  letter case, as on most Macs and Windows computers.
+- `sitecmd check --strict` stops if the scan it compares against was replaced or
+  removed, or is of another site or page. It also stops if it can't save the new
+  scan. Before, each of these could pass as a first run.
+- `sitecmd audit --output`, `sitecmd gate --outputs`, and
+  `sitecmd engine info --save` don't write through a symbolic link in the
+  checkout, even if the path reaches the checkout through a link from outside.
+- `sitecmd autofix` refuses a `--path` that goes through a symbolic link in a
+  checkout, and `sitecmd init` and `sitecmd connect` follow no link in the project.
+- The CLI ignores an empty or relative `HOME`, `XDG_DATA_HOME`, `LOCALAPPDATA` or
+  `APPDATA`. Before, such a value put its credentials file in the current folder.
+- The CLI ignores a repository that is hidden in an ordinary folder of another
+  repository. `sitecmd connect`, `sitecmd gate`, `sitecmd connected --submit`, and
+  `sitecmd check --install` refuse a repository whose config names a different
+  folder as its root.
+- An audit stops at its deadline or when you interrupt it, even while it's still
+  listing files.
+- Code Scan no longer reads `.local` dotenv files such as `.env.production.local`,
+  or Git's own files through a link.
+- Reports and error messages mask a password in a URL that has no user name or has an
+  `@` in the password.
+- Error messages mask SiteCMD's own tokens and AWS temporary access keys. They
+  and `sitecmd scan` leave out the query of a local URL.
+- The README and the npm page now say `npx @sitecmd/cli`. The npm package named
+  `sitecmd` belongs to another publisher.
+- A `.gitignore` rule no longer hides a file that is in Git's index from Code
+  Scan.
+- Code Scan no longer follows a project's links to dependency files outside the
+  project.
+- `sitecmd connect` stops if the approval is for a different site than the one
+  you asked to connect.
+- `sitecmd gate`, `sitecmd connected --submit`, and `sitecmd deploy` stop if
+  `SITECMD_CONNECT_ORIGIN` names a service other than the one built into the CLI.
+
+### Added
+
+- A Code Scan suppression can set `match.severity`, so it doesn't accept a finding
+  that is more severe than the one you reviewed.
+- JSON reports list the source files that no rule analyzed, in
+  `skippedScopes.libraryFiles` and `skippedScopes.sourcesSkippedByName`.
+- The text report counts the suppressions that don't set `match.severity`.
+- `sitecmd gate --outputs` and the gate Action have a `coverage` output, `complete`
+  or `incomplete`, so a workflow can fail when Code Scan couldn't read every file.
+- `sitecmd audit` prints a notice when it skips files that a `.gitignore` rule
+  matches in a folder outside a Git repository.
+
+### Changed
+
+- `sitecmd connect` tells you that SiteCMD receives the workflow's path, the default
+  branch and the repository's name.
+- Code Scan fingerprints count a rule's findings in a file from the least severe
+  to the worst. If a `--baseline` report has findings of different severities for
+  one rule in one file, save that report again.
+- After a Code Scan suppression expires, `--fail-on` counts its findings again,
+  even if the `--baseline` report lists them.
+- `sitecmd check --strict` names every new issue, even when `--fail-on` already
+  fails the check.
+- `sitecmd audit` refuses an `--output` path that is also the `--baseline` file.
+- `sitecmd scan` and `sitecmd watch` refuse `--url` together with `--env`.
+- `sitecmd check --install` stops if the top folder of the repository has no
+  `.sitecmd` folder, because the hook would skip every push.
+- The gate Action stops with an error if its `strict` input is anything other
+  than `true` or `false`.
+
 ## [2.4.0] - 2026-12-13
 
 ### Changed

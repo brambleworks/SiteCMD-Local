@@ -1,7 +1,9 @@
 use super::{
     code_issue_category, CodeIssue, CodeScanReport, CodeScanReportFormat, CodeScanReportView,
 };
+use crate::terminal_text::{clean_lines, is_bidi_control, json_pretty, push_displayed};
 use sitecmd_protocol::engine_abi::{EngineInfo, Refusal};
+use sitecmd_protocol::skipped_scopes::MAX_SKIPPED_SAMPLE_NAMES;
 use sitecmd_protocol::vocab::Severity;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -18,10 +20,8 @@ pub fn format_report(
         CodeScanReportFormat::Summary => {
             format_report_summary(report, rules, project_path).map_err(str::to_owned)
         }
-        CodeScanReportFormat::Json => {
-            serde_json::to_string_pretty(&CodeScanReportView::new(report, rules)?)
-                .map_err(|error| format!("Could not serialize code scan report: {}", error))
-        }
+        CodeScanReportFormat::Json => json_pretty(&CodeScanReportView::new(report, rules)?)
+            .map_err(|error| format!("Could not serialize code scan report: {}", error)),
         CodeScanReportFormat::Markdown => {
             format_report_markdown(report, rules, project_path).map_err(str::to_owned)
         }
@@ -33,14 +33,28 @@ pub fn format_report(
             format_report_sarif(report, rules, env!("CARGO_PKG_VERSION"))
         }
     }?;
-    let notes = coverage_notes(report);
-    let note = notes
+    let mut notes = coverage_notes(report);
+    if matches!(
+        format,
+        CodeScanReportFormat::Markdown | CodeScanReportFormat::Review
+    ) {
+        notes.rule_note = rule_note(report, |sample| format!("- {}", code_span(sample)));
+        notes.skipped_note = skipped_note(report, code_span);
+    }
+    let gaps = notes
         .file_note()
         .into_iter()
         .chain(notes.rule_note)
         .collect::<Vec<_>>()
         .join("\n");
-    if note.is_empty() {
+    let notes: Vec<_> = [
+        ("warning", Some(gaps).filter(|note| !note.is_empty())),
+        ("note", notes.skipped_note),
+    ]
+    .into_iter()
+    .filter_map(|(level, note)| Some((level, note?)))
+    .collect();
+    if notes.is_empty() {
         return Ok(output);
     }
     match format {
@@ -50,16 +64,28 @@ pub fn format_report(
                 .map_err(|error| format!("Couldn't parse SARIF report: {error}"))?;
             sarif["runs"][0]["invocations"] = serde_json::json!([{
                 "executionSuccessful": true,
-                "toolExecutionNotifications": [{ "level": "warning", "message": { "text": note } }]
+                "toolExecutionNotifications": notes
+                    .iter()
+                    .map(|(level, note)| serde_json::json!({ "level": level, "message": { "text": note } }))
+                    .collect::<Vec<_>>()
             }]);
-            serde_json::to_string_pretty(&sarif)
-                .map_err(|error| format!("Couldn't serialize SARIF report: {error}"))
+            json_pretty(&sarif).map_err(|error| format!("Couldn't serialize SARIF report: {error}"))
         }
-        CodeScanReportFormat::Github => Ok(format!(
-            "::warning::{}\n{output}",
-            escape_github_data(&note)
-        )),
-        _ => Ok(format!("{output}\n{note}\n")),
+        CodeScanReportFormat::Github => {
+            let mut commands = String::new();
+            for (level, note) in notes {
+                let command = if level == "note" { "notice" } else { level };
+                let _ = writeln!(commands, "::{command}::{}", escape_github_data(&note));
+            }
+            Ok(commands + &output)
+        }
+        _ => {
+            let mut output = output;
+            for (_, note) in notes {
+                let _ = writeln!(output, "\n{note}");
+            }
+            Ok(output)
+        }
     }
 }
 
@@ -67,6 +93,7 @@ pub(crate) struct CoverageNotes {
     pub(crate) file_count: usize,
     pub(crate) file_reasons: String,
     pub(crate) rule_note: Option<String>,
+    pub(crate) skipped_note: Option<String>,
 }
 
 impl CoverageNotes {
@@ -98,7 +125,50 @@ pub(crate) fn coverage_notes(report: &CodeScanReport) -> CoverageNotes {
             .entry(CoverageNotes::file_reason(entry.reason))
             .or_insert(0) += 1;
     }
-    let rule_note = report
+    CoverageNotes {
+        file_count: report.coverage.len(),
+        file_reasons: counts
+            .into_iter()
+            .map(|(reason, count)| format!("{reason} ({count})"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        rule_note: rule_note(report, escape_terminal_text),
+        skipped_note: skipped_note(report, escape_terminal_text),
+    }
+}
+
+/// Name the paths that no rule saw, which leaves the scan complete but smaller.
+fn skipped_note(report: &CodeScanReport, show: fn(&str) -> String) -> Option<String> {
+    let scopes = &report.skipped_scopes;
+    let committed = named_paths(&scopes.committed_paths, show).map(|paths| {
+        format!("Code Scan doesn't read dependency, build and editor folders, nested repositories or links. Committed paths it skipped {paths}.")
+    });
+    let libraries = named_paths(&scopes.library_files, show).map(|paths| {
+        format!("Code Scan doesn't analyze a file that looks like a bundled library or minified code. Files it skipped {paths}.")
+    });
+    let notes: Vec<_> = committed.into_iter().chain(libraries).collect();
+    (!notes.is_empty()).then(|| notes.join("\n"))
+}
+
+fn named_paths(paths: &[String], show: fn(&str) -> String) -> Option<String> {
+    let count = paths.len();
+    if count == 0 {
+        return None;
+    }
+    let names: Vec<_> = paths
+        .iter()
+        .take(MAX_SKIPPED_SAMPLE_NAMES)
+        .map(|path| show(path))
+        .collect();
+    let more = match count - names.len() {
+        0 => String::new(),
+        more => format!(", and {more} more that the JSON report lists"),
+    };
+    Some(format!("({count}): {}{more}", names.join(", ")))
+}
+
+fn rule_note(report: &CodeScanReport, sample_line: fn(&str) -> String) -> Option<String> {
+    report
         .skipped_scopes
         .rule_blocks_skipped
         .filter(|&count| count > 0)
@@ -111,20 +181,11 @@ pub(crate) fn coverage_notes(report: &CodeScanReport) -> CoverageNotes {
                     .as_deref()
                     .unwrap_or_default()
                     .iter()
-                    .map(|sample| escape_terminal_text(sample))
+                    .map(|sample| sample_line(sample))
                     .collect::<Vec<_>>()
                     .join("\n")
             )
-        });
-    CoverageNotes {
-        file_count: report.coverage.len(),
-        file_reasons: counts
-            .into_iter()
-            .map(|(reason, count)| format!("{reason} ({count})"))
-            .collect::<Vec<_>>()
-            .join(", "),
-        rule_note,
-    }
+        })
 }
 
 fn sarif_level(severity: Severity) -> &'static str {
@@ -133,6 +194,22 @@ fn sarif_level(severity: Severity) -> &'static str {
         Severity::Medium => "warning",
         Severity::Low => "note",
     }
+}
+
+/// The path as a relative URI reference, so that no character in a name changes which file it names.
+pub(crate) fn artifact_uri(path: &str) -> String {
+    use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+    // Unreserved characters and the separators, without the colon that would start a scheme.
+    const ESCAPED: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~')
+        .remove(b'/')
+        .remove(b'(')
+        .remove(b')')
+        .remove(b'@');
+    utf8_percent_encode(path, ESCAPED).to_string()
 }
 
 /// SARIF 2.1.0 with one rule per check id and one result per occurrence.
@@ -175,7 +252,7 @@ fn format_report_sarif(
             "message": { "text": message },
             "locations": [{
                 "physicalLocation": {
-                    "artifactLocation": { "uri": issue.relative_path.replace('\\', "/"), "uriBaseId": "%SRCROOT%" },
+                    "artifactLocation": { "uri": artifact_uri(&issue.relative_path), "uriBaseId": "%SRCROOT%" },
                     "region": { "startLine": issue.line.unwrap_or(1) }
                 }
             }],
@@ -185,7 +262,7 @@ fn format_report_sarif(
             },
         }));
     }
-    serde_json::to_string_pretty(&serde_json::json!({
+    json_pretty(&serde_json::json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": [{
@@ -211,8 +288,6 @@ fn scan_report_labels() -> (&'static str, &'static str, &'static str, &'static s
 }
 
 pub(crate) fn escape_terminal_text(text: &str) -> String {
-    use crate::terminal_text::is_bidi_control;
-
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         if is_bidi_control(character) {
@@ -221,10 +296,23 @@ pub(crate) fn escape_terminal_text(text: &str) -> String {
         if character.is_control() {
             escaped.extend(character.escape_default());
         } else {
-            escaped.push(character);
+            push_displayed(&mut escaped, character);
         }
     }
     escaped
+}
+
+/// A Markdown code span with a fence that no backtick run in the text can close.
+pub(crate) fn code_span(text: &str) -> String {
+    let text = escape_terminal_text(text);
+    let longest = text.split(|character| character != '`').map(str::len).max();
+    match longest.unwrap_or(0) {
+        0 => format!("`{text}`"),
+        run => {
+            let fence = "`".repeat(run + 1);
+            format!("{fence} {text} {fence}")
+        }
+    }
 }
 
 fn format_report_summary(
@@ -303,16 +391,12 @@ fn format_report_markdown(
     let _ = writeln!(output);
     let _ = writeln!(
         output,
-        "- Project: `{}`",
-        escape_terminal_text(&project_path.to_string_lossy())
+        "- Project: {}",
+        code_span(&project_path.to_string_lossy())
     );
-    let _ = writeln!(
-        output,
-        "- Checked: `{}`",
-        escape_terminal_text(&report.checked_at)
-    );
+    let _ = writeln!(output, "- Checked: {}", code_span(&report.checked_at));
     if let Some(framework) = &report.framework {
-        let _ = writeln!(output, "- Framework: `{}`", escape_terminal_text(framework));
+        let _ = writeln!(output, "- Framework: {}", code_span(framework));
     }
     let _ = writeln!(output, "- Total issues: `{}`", report.issue_count);
     let _ = writeln!(output);
@@ -348,8 +432,8 @@ fn format_report_markdown(
             );
             let _ = writeln!(
                 output,
-                "- File: `{}`{}",
-                escape_terminal_text(&issue.relative_path),
+                "- File: {}{}",
+                code_span(&issue.relative_path),
                 issue
                     .line
                     .map(|line| format!(" (line {})", line))
@@ -393,16 +477,12 @@ fn format_report_review(
     let _ = writeln!(output);
     let _ = writeln!(
         output,
-        "- Project: `{}`",
-        escape_terminal_text(&project_path.to_string_lossy())
+        "- Project: {}",
+        code_span(&project_path.to_string_lossy())
     );
-    let _ = writeln!(
-        output,
-        "- Checked: `{}`",
-        escape_terminal_text(&report.checked_at)
-    );
+    let _ = writeln!(output, "- Checked: {}", code_span(&report.checked_at));
     if let Some(framework) = &report.framework {
-        let _ = writeln!(output, "- Framework: `{}`", escape_terminal_text(framework));
+        let _ = writeln!(output, "- Framework: {}", code_span(framework));
     }
     let _ = writeln!(output, "- Findings: `{}` total", report.issue_count);
     let _ = writeln!(output);
@@ -437,11 +517,7 @@ fn format_report_review(
                 "- Category: {}",
                 code_issue_category(issue, rules)?.label()
             );
-            let _ = writeln!(
-                output,
-                "- Location: `{}`",
-                escape_terminal_text(&file_location(issue))
-            );
+            let _ = writeln!(output, "- Location: {}", code_span(&file_location(issue)));
             let _ = writeln!(
                 output,
                 "- Why it matters: {}",
@@ -537,19 +613,15 @@ fn file_location(issue: &CodeIssue) -> String {
 }
 
 fn escape_github_property(value: &str) -> String {
-    value
+    clean_lines(value)
         .replace('%', "%25")
-        .replace('\r', "%0D")
         .replace('\n', "%0A")
         .replace(':', "%3A")
         .replace(',', "%2C")
 }
 
 fn escape_github_data(value: &str) -> String {
-    value
-        .replace('%', "%25")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A")
+    clean_lines(value).replace('%', "%25").replace('\n', "%0A")
 }
 
 #[cfg(test)]
@@ -563,8 +635,8 @@ mod tests {
     const NOTE: &str =
         "Rules analysis incomplete. Skipped rules constructs: 2.\nfirestore.rules:3:7: unsupported match";
 
-    fn render(format: CodeScanReportFormat, skipped: Option<usize>) -> String {
-        let report = CodeScanReport {
+    fn report(skipped: Option<usize>) -> CodeScanReport {
+        CodeScanReport {
             checked_at: "2026-11-23T00:00:00Z".into(),
             framework: None,
             issue_count: 0,
@@ -579,15 +651,21 @@ mod tests {
                 rule_samples: skipped.map(|_| vec![SAMPLE.into()]),
                 ..CodeScanSkippedScopes::default()
             },
-        };
-        let rules = EngineInfo {
+        }
+    }
+
+    fn rules() -> EngineInfo {
+        EngineInfo {
             module_version: "fixture".into(),
             abi_version: ENGINE_ABI_VERSION,
             manifest_digest: "0000000000000000".try_into().unwrap(),
             code_rules: Vec::new(),
             local_checks: Vec::new(),
-        };
-        format_report(&report, &rules, Path::new("project"), format).unwrap()
+        }
+    }
+
+    fn render(format: CodeScanReportFormat, skipped: Option<usize>) -> String {
+        format_report(&report(skipped), &rules(), Path::new("project"), format).unwrap()
     }
 
     #[test]
@@ -620,11 +698,79 @@ mod tests {
                         "::warning::Rules analysis incomplete. Skipped rules constructs: 2.%0Afirestore.rules:3:7: unsupported match\n"
                     );
                 }
-                Summary | Markdown | Review => {
-                    assert!(report.ends_with(&format!("\n{NOTE}\n")), "{name}");
+                Summary => assert!(report.ends_with(&format!("\n{NOTE}\n")), "{name}"),
+                Markdown | Review => {
+                    let note = NOTE.replace(SAMPLE, &format!("- `{SAMPLE}`"));
+                    assert!(report.ends_with(&format!("\n{note}\n")), "{name}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn each_report_format_names_the_committed_paths_it_skipped() {
+        // Bug: Code in a committed `build` folder was never read, and no report said so.
+        use CodeScanReportFormat::*;
+        let mut report = report(None);
+        let paths: Vec<_> = (10..23).map(|index| format!("build-{index}")).collect();
+        report.skipped_scopes.committed_paths = paths.clone();
+        for &(format, name) in CodeScanReportFormat::ALL {
+            let text = format_report(&report, &rules(), Path::new("project"), format).unwrap();
+            assert!(text.contains("build-21"), "{name}: {text}");
+            match format {
+                Json => {
+                    let json: Value = serde_json::from_str(&text).unwrap();
+                    assert_eq!(json["skippedScopes"]["committedPaths"], json!(paths));
+                }
+                Sarif => {
+                    let sarif: Value = serde_json::from_str(&text).unwrap();
+                    let notes = &sarif["runs"][0]["invocations"][0]["toolExecutionNotifications"];
+                    assert_eq!(notes[0]["level"], "note");
+                }
+                Github => assert!(
+                    text.starts_with("::notice::Code Scan doesn't read"),
+                    "{text}"
+                ),
+                Markdown | Review => assert!(text.contains("`build-10`, "), "{text}"),
+                Summary => assert!(text.contains("(13): build-10, "), "{text}"),
+            }
+            assert_eq!(
+                text.contains("and 1 more that the JSON report lists."),
+                format != Json,
+                "{name}"
+            );
+        }
+        assert!(!render(Summary, None).contains("Code Scan doesn't read"));
+    }
+
+    #[test]
+    fn each_report_format_names_the_files_that_look_like_a_library() {
+        // Bug: One long line made the module drop a source file, and no report said so.
+        for &(format, name) in CodeScanReportFormat::ALL {
+            let mut report = report(None);
+            report.skipped_scopes.library_files = vec!["src/padded.ts".into()];
+            let text = format_report(&report, &rules(), Path::new("project"), format).unwrap();
+            assert!(text.contains("src/padded.ts"), "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_sarif_location_names_the_file_that_was_scanned() {
+        // Bug: `a:b.ts` read as a URI with a scheme, and `%2e%2e` or `#` led to another file.
+        assert_eq!(artifact_uri("app/(site)/a b.ts"), "app/(site)/a%20b.ts");
+        assert_eq!(artifact_uri("a:b#%2e?\\c.ts"), "a%3Ab%23%252e%3F%5Cc.ts");
+        assert_eq!(artifact_uri("caf\u{e9}.ts"), "caf%C3%A9.ts");
+    }
+
+    #[test]
+    fn a_file_name_cannot_leave_its_code_span_or_start_a_workflow_command() {
+        // Bug: A backtick in a path ends the code span, and `##[` in a path is a runner command.
+        assert_eq!(code_span("src/a.ts"), "`src/a.ts`");
+        assert_eq!(code_span("a`b"), "`` a`b ``");
+        assert_eq!(code_span("``![x](y)`"), "``` ``![x](y)` ```");
+        assert_eq!(escape_terminal_text("a ##[error]b"), "a ## [error]b");
+        assert_eq!(escape_terminal_text(" ::error::b"), " : :error::b");
+        assert_eq!(escape_terminal_text("std::process"), "std::process");
     }
 
     #[test]

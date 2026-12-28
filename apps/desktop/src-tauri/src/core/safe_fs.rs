@@ -6,7 +6,6 @@ use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsMaybeD
 use cap_std::fs::{Dir, File, Metadata, OpenOptions};
 use sitecmd_protocol::engine_abi::AuditPathKind;
 use std::ffi::OsStr;
-#[cfg(any(test, feature = "test-support"))]
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -89,7 +88,7 @@ pub(super) fn project_path_is_symlink(root: &Dir, relative: &Path) -> bool {
     }
 }
 
-pub(super) fn open_project_subdir(root: &Dir, relative: &Path) -> io::Result<Dir> {
+pub(crate) fn open_project_subdir(root: &Dir, relative: &Path) -> io::Result<Dir> {
     let ProjectPath::Entry(parent, name) = project_path(root, relative)? else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
@@ -220,7 +219,6 @@ pub(super) fn read_file_limited(file: &mut File, limit: u64) -> io::Result<Vec<u
     Ok(bytes)
 }
 
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn read_bounded_file(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
     let initial_metadata = fs::symlink_metadata(path).ok()?;
     if initial_metadata.file_type().is_symlink()

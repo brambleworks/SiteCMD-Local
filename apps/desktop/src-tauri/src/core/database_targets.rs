@@ -106,6 +106,15 @@ pub fn validated_local_postgres_config(raw: &str) -> Result<PostgresConfig, Stri
 
     let config = PostgresConfig::from_str(normalized)
         .map_err(|error| format!("Invalid local PostgreSQL URL: {error}"))?;
+    // A line break here would reach whatever listens on the port as a line of its own.
+    let texts = [config.get_user(), config.get_dbname()];
+    let texts = texts.into_iter().flatten().map(str::as_bytes);
+    if texts
+        .chain(config.get_password())
+        .any(|text| text.iter().any(u8::is_ascii_control))
+    {
+        return Err("A PostgreSQL URL can't contain control characters.".into());
+    }
     if config.get_hosts().is_empty() && config.get_hostaddrs().is_empty() {
         return Err(
             "DB deep scans require an explicit local loopback host or Unix socket. Remote or ambiguous database targets are not allowed."
@@ -142,6 +151,66 @@ pub fn validated_local_postgres_config(raw: &str) -> Result<PostgresConfig, Stri
     }
 
     Ok(config)
+}
+
+/// The connections that a project's URL may ask for, one for each address. Its other settings stay
+/// out, because server options can load a library into the server.
+pub(super) fn local_postgres_connections(raw: &str) -> Result<Vec<PostgresConfig>, String> {
+    let url = validated_local_postgres_config(raw)?;
+    let mut config = PostgresConfig::new();
+    config.ssl_mode(url.get_ssl_mode());
+    if let Some(user) = url.get_user() {
+        config.user(user);
+    }
+    if let Some(password) = url.get_password() {
+        config.password(password);
+    }
+    if let Some(database) = url.get_dbname() {
+        config.dbname(database);
+    }
+    let port = |index| match url.get_ports() {
+        [] => Ok(5432),
+        [port] => Ok(*port),
+        ports => ports
+            .get(index)
+            .copied()
+            .ok_or("The PostgreSQL URL names a host without a port."),
+    };
+    let at = |address: &str, port| config.clone().host(address).port(port).clone();
+    let mut connections = Vec::new();
+    for (index, address) in url.get_hostaddrs().iter().enumerate() {
+        connections.push(at(&address.to_string(), port(index)?));
+    }
+    if !connections.is_empty() {
+        return Ok(connections);
+    }
+    for (index, host) in url.get_hosts().iter().enumerate() {
+        let port = port(index)?;
+        match host {
+            // No name reaches the resolver, which could answer with another machine. A server
+            // often listens on the IPv4 address alone, and any program can take the other.
+            PostgresHost::Tcp(name) if name.eq_ignore_ascii_case("localhost") => {
+                connections.extend([at("127.0.0.1", port), at("::1", port)]);
+            }
+            PostgresHost::Tcp(address) => {
+                connections.push(at(address, port));
+            }
+            #[cfg(unix)]
+            PostgresHost::Unix(directory) => {
+                use std::os::unix::fs::FileTypeExt;
+                // A checkout can hold a link to another program's socket, but never a socket.
+                let socket = directory.join(format!(".s.PGSQL.{port}"));
+                if !socket
+                    .symlink_metadata()
+                    .is_ok_and(|socket| socket.file_type().is_socket())
+                {
+                    return Err("The PostgreSQL URL names a folder without a socket.".into());
+                }
+                connections.push(config.clone().host_path(directory).port(port).clone());
+            }
+        }
+    }
+    Ok(connections)
 }
 
 fn postgres_host_display(host: &PostgresHost) -> String {
@@ -277,12 +346,9 @@ fn sqlite_database_name(value: &str) -> Option<String> {
     Some(stripped.to_string())
 }
 
+/// Compares the host exactly as the driver receives it.
 fn is_local_db_host(host: &str) -> bool {
-    let normalized = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
-    normalized == "localhost"
-        || normalized == "127.0.0.1"
-        || normalized == "::1"
-        || normalized.starts_with('/')
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
 }
 
 #[cfg(test)]
@@ -290,10 +356,12 @@ mod tests {
     use std::path::Path;
 
     use crate::core::database_targets::{
-        bound_local_sqlite_path, resolve_local_sqlite_path, validate_local_database_target,
-        validated_local_postgres_config, LocalDatabaseKind,
+        bound_local_sqlite_path, local_postgres_connections, resolve_local_sqlite_path,
+        validate_local_database_target, validated_local_postgres_config, LocalDatabaseKind,
     };
     use tempfile::tempdir;
+    use tokio_postgres::config::{Host as PostgresHost, SslMode};
+    use tokio_postgres::Config as PostgresConfig;
 
     #[test]
     fn accepts_local_postgres_url() {
@@ -389,6 +457,81 @@ mod tests {
         .expect("all resolved candidates are loopback");
         assert_eq!(config.get_hosts().len(), 2);
         assert!(config.get_hostaddrs().is_empty());
+    }
+
+    #[test]
+    fn a_padded_host_is_not_a_local_one() {
+        // Bug: The check looked at a trimmed copy, and the driver then resolved the original name.
+        for url in [
+            "postgres://user@%20%2Fx.example.com/app",
+            "postgres:///app?host=[/x.example.com",
+            "postgres:///app?host=[localhost]",
+            "postgres://user@%20localhost/app",
+        ] {
+            assert!(validated_local_postgres_config(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_connection_keeps_only_the_settings_it_needs() {
+        // Bug: `options` in a checkout's URL told a local server which library to load.
+        let connections = local_postgres_connections(
+            "postgres://user:pw@localhost:5433,127.0.0.1:5434/app?options=-c%20a%3Db&application_name=x&sslmode=disable&load_balance_hosts=random",
+        )
+        .unwrap();
+        let mut expected = PostgresConfig::new();
+        expected
+            .user("user")
+            .password("pw")
+            .dbname("app")
+            .ssl_mode(SslMode::Disable);
+        let at = |address: &str, port| expected.clone().host(address).port(port).clone();
+        assert_eq!(
+            connections,
+            [
+                at("127.0.0.1", 5433),
+                at("::1", 5433),
+                at("127.0.0.1", 5434)
+            ]
+        );
+
+        let address = local_postgres_connections("postgres://localhost/app?hostaddr=127.0.0.2");
+        assert_eq!(
+            address.unwrap()[0].get_hosts(),
+            [PostgresHost::Tcp("127.0.0.2".into())]
+        );
+    }
+
+    #[test]
+    fn a_line_break_in_a_url_reaches_no_service() {
+        // Bug: `%0D%0A` in a name put a line of the checkout's choosing on any local port.
+        for url in [
+            "postgres://a%0D%0Ab@localhost:6379/app",
+            "postgres://user:a%0Ab@localhost/app",
+            "postgres://localhost/a%0Ab",
+        ] {
+            let error = validated_local_postgres_config(url).unwrap_err();
+            assert!(error.contains("control characters"), "{error}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_not_a_postgres_socket() {
+        // Bug: A committed link named like PostgreSQL's socket led to any other program's socket.
+        use std::os::unix::net::UnixListener;
+
+        let directory = tempdir().unwrap();
+        let url = format!("postgres:///app?host={}", directory.path().display());
+        let socket = directory.path().join(".s.PGSQL.5432");
+        let other = directory.path().join("other");
+        let _other = UnixListener::bind(&other).unwrap();
+        std::os::unix::fs::symlink(&other, &socket).unwrap();
+        assert!(local_postgres_connections(&url).is_err());
+
+        std::fs::remove_file(&socket).unwrap();
+        let _socket = UnixListener::bind(&socket).unwrap();
+        assert!(local_postgres_connections(&url).is_ok());
     }
 
     #[test]

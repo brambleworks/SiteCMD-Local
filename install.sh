@@ -23,10 +23,13 @@
 set -eu
 
 RELEASES_HOST="https://releases.sitecmd.com"
+# The newest published release when this script was last deployed. The answer that
+# names the latest version isn't signed, so it can't lead to an older release.
+MINIMUM_VERSION="2.2.0"
 MINISIGN_PUBLIC_KEY="RWTtzNh0gmMU/8O1AJBbQbUEy9oD5lpqL/dV0qRqlpsCldfWNWgxr5kE"
 
 fail() {
-  echo "sitecmd-install: error: $1" >&2
+  printf 'sitecmd-install: error: %s\n' "$1" >&2
   exit 1
 }
 
@@ -220,17 +223,25 @@ resolve_version() {
     version=$(fetch "$RELEASES_HOST/" | sed -n 's/.*"latest_version":"\([^"]*\)".*/\1/p')
     [ -n "$version" ] || fail "could not determine the latest version from $RELEASES_HOST"
   fi
-  is_semver "$version" || fail "invalid release version: $version"
+  # The rejected text can hold terminal controls, so the message leaves it out.
+  if ! is_semver "$version"; then
+    [ -z "$pinned_version" ] || fail "invalid release version in SITECMD_VERSION"
+    fail "invalid release version from $RELEASES_HOST"
+  fi
 }
 
-# An unauthenticated "latest" answer must never move an installed CLI backwards.
+# An unauthenticated "latest" answer must never lead to a release older than the
+# minimum, or move an installed CLI backwards.
 refuse_downgrade() {
   [ -z "$pinned_version" ] || return 0
+  if version_is_older "$version" "$MINIMUM_VERSION"; then
+    fail "$RELEASES_HOST named $version as the latest release, but $MINIMUM_VERSION was already published. Set SITECMD_VERSION=$version to install the older one anyway."
+  fi
   [ -x "$install_dir/sitecmd" ] || return 0
-  installed_version=$("$install_dir/sitecmd" --version 2>/dev/null | sed -n 's/^sitecmd //p')
-  # This guard depends on the CLI printing exactly "sitecmd X.Y.Z[-suffix]"
+  installed_version=$("$install_dir/sitecmd" --version 2>/dev/null | sed -n 's/^sitecmd \([^+]*\).*/\1/p')
+  # This guard depends on the CLI printing "sitecmd X.Y.Z[-suffix][+unpinned]"
   # (apps/desktop/src-tauri/crates/cli/src/main.rs prints "sitecmd
-  # {CARGO_PKG_VERSION}"), so a format change there must update this parser.
+  # {CARGO_PKG_VERSION}" and the suffix), so a format change there must update this parser.
   is_semver "$installed_version" || return 0
   if version_is_older "$version" "$installed_version"; then
     fail "the latest published release ($version) is older than the installed sitecmd $installed_version; refusing to downgrade. Set SITECMD_VERSION=$version to install it anyway."

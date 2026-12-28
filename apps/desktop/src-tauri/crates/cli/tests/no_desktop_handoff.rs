@@ -4,6 +4,8 @@ use std::process::Command;
 
 #[path = "support/cli_binary.rs"]
 mod cli_binary;
+#[path = "support/saved_scan.rs"]
+mod saved_scan;
 use cli_binary::cli_binary;
 
 #[path = "support/handoff.rs"]
@@ -78,6 +80,10 @@ fn init_refuses_linked_and_oversized_package_metadata() {
     assert_eq!(output.status.code(), Some(2), "{}", rendered(&output));
     assert!(rendered(&output).contains("no URL found"));
     assert!(!project.dir.path().join(".sitecmd").exists());
+
+    // Bug: `exists` followed a committed link, which can lead to a network path on Windows.
+    std::os::unix::fs::symlink("missing", project.dir.path().join(".sitecmd")).unwrap();
+    assert!(rendered(&init()).contains("already initialized"));
 }
 
 #[test]
@@ -137,9 +143,10 @@ fn check_reports_only_actionable_criticals_from_the_cached_scan() {
     let config = project.dir.path().join(".sitecmd");
     // A cached scan is reused only within a day of when it ran, and never from the future.
     let scanned_at = sitecmd_runtime::time::now_utc().to_rfc3339();
-    std::fs::write(
-        config.join("last-scan.json"),
-        r#"{
+    saved_scan::save(
+        project.dir.path(),
+        &config,
+        &r#"{
             "url": "http://127.0.0.1/",
             "requestedUrlDigest": "d5541dbe8037a6433e94e9804ab331995630fa2a1794ba3b374d5e2429693891",
             "mode": "live",
@@ -153,7 +160,7 @@ fn check_reports_only_actionable_criticals_from_the_cached_scan() {
             "timestamp": "SCANNED_AT"
         }"#
         .replace("SCANNED_AT", &scanned_at),
-    ).unwrap();
+    );
     let output = project
         .command()
         .args(["check", "--fail-on", "critical"])

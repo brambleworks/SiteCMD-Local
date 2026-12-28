@@ -10,7 +10,7 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const PUBLIC_INSTALLER = path.join(ROOT, "install.sh");
 const SETUP_INSTALLER = path.join(ROOT, ".github", "actions", "setup-sitecmd", "install.sh");
 const MINISIGN_INSTALLER = path.join(ROOT, ".github", "scripts", "install-minisign.sh");
-const VERSION = "1.5.4";
+const VERSION = "9.5.4";
 const SHA256 = "a".repeat(64);
 const temporaryRoots = [];
 
@@ -221,16 +221,17 @@ describe("CLI installers", { timeout: 15_000 }, () => {
   });
 
   it.each([
-    ["2.2.1-rc.10", "2.2.1-rc.2", true],
-    ["2.2.1-rc.2", "2.2.1-rc.10", false],
-    ["2.2.1-rc.9", "2.2.1", false],
-    ["2.2.1", "2.2.1-rc.9", true],
-    ["2.2.1-beta", "2.2.1-alpha", true],
-    ["2.2.1-alpha-beta", "2.2.1-alpha.1", true],
-    ["2.2.1-rc.-", "2.2.1-rc.1", true],
-    ["2.2.1-rc.99999999999999999999", "2.2.1-rc.100000000000000000000", false],
-    ["2.2.1-rc.1", "2.2.1-rc", true],
-    ["2.2.1-rc.1", "2.2.1-rc.1", false],
+    ["9.2.1-rc.10", "9.2.1-rc.2", true],
+    ["9.2.1-rc.2", "9.2.1-rc.10", false],
+    ["9.2.1-rc.9", "9.2.1", false],
+    ["9.2.1", "9.2.1-rc.9", true],
+    ["9.2.1-beta", "9.2.1-alpha", true],
+    ["9.2.1-alpha-beta", "9.2.1-alpha.1", true],
+    ["9.2.1-rc.-", "9.2.1-rc.1", true],
+    ["9.2.1-rc.99999999999999999999", "9.2.1-rc.100000000000000000000", false],
+    ["9.2.1-rc.1", "9.2.1-rc", true],
+    ["9.2.1-rc.1", "9.2.1-rc.1", false],
+    ["9.3.0+unpinned", "9.2.1", true],
   ])(
     "prerelease_versions_compare_by_semver (%s installed, %s latest)",
     (installed, latest, older) => {
@@ -307,7 +308,7 @@ describe("CLI installers", { timeout: 15_000 }, () => {
 
     const result = runInstaller(fixture, kind);
 
-    expect(result.stderr).toContain("expected 'sitecmd 1.5.4'");
+    expect(result.stderr).toContain("expected 'sitecmd 9.5.4'");
     expectPreserved(result, installed);
   });
 
@@ -317,7 +318,7 @@ describe("CLI installers", { timeout: 15_000 }, () => {
     const result = fixture.runPublic({ SITECMD_VERSION: "" });
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("Installed sitecmd 1.5.4");
+    expect(result.stdout).toContain("Installed sitecmd 9.5.4");
   });
 
   it("installs the CLI crate version when the setup version is omitted", () => {
@@ -343,7 +344,7 @@ describe("CLI installers", { timeout: 15_000 }, () => {
 
     const result = fixture.runPublic({
       SITECMD_VERSION: "",
-      FAKE_LATEST_RESPONSE: '{"latest":"1.5.4"}',
+      FAKE_LATEST_RESPONSE: '{"latest":"9.5.4"}',
     });
 
     expect(result.stderr).toContain("could not determine the latest version");
@@ -415,26 +416,26 @@ describe("CLI installers", { timeout: 15_000 }, () => {
   it("refuses a latest-version answer older than the installed CLI", () => {
     const fixture = createInstallerFixture();
     const installed = path.join(fixture.installDir, "sitecmd");
-    writeExecutable(installed, "#!/bin/sh\nprintf 'sitecmd 1.6.0\\n'\n");
+    writeExecutable(installed, "#!/bin/sh\nprintf 'sitecmd 9.6.0\\n'\n");
 
     const result = fixture.runPublic({ SITECMD_VERSION: "" });
 
     expect(result.stderr).toContain("refusing to downgrade");
     expect(result.status).not.toBe(0);
-    expect(fs.readFileSync(installed, "utf8")).toContain("1.6.0");
+    expect(fs.readFileSync(installed, "utf8")).toContain("9.6.0");
   });
 
   it("installs an explicitly pinned version that is older than the installed CLI", () => {
     const fixture = createInstallerFixture();
     writeExecutable(
       path.join(fixture.installDir, "sitecmd"),
-      "#!/bin/sh\nprintf 'sitecmd 1.6.0\\n'\n",
+      "#!/bin/sh\nprintf 'sitecmd 9.6.0\\n'\n",
     );
 
     const result = fixture.runPublic();
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("Installed sitecmd 1.5.4");
+    expect(result.stdout).toContain("Installed sitecmd 9.5.4");
   });
 
   it("names the package-manager command when minisign is missing", () => {
@@ -490,6 +491,34 @@ describe("CLI installers", { timeout: 15_000 }, () => {
     expect(result.stderr).toContain("https://jedisct1.github.io/minisign/#installation");
   });
 
+  it("refuses_a_latest_version_older_than_the_minimum", () => {
+    // Bug: On a computer without the CLI, a host that was broken into could serve any old release.
+    const fixture = createInstallerFixture();
+    writeExecutable(fixture.binary, "#!/bin/sh\nprintf 'sitecmd 2.1.9\\n'\n");
+    const latest = '{"latest_version":"2.1.9"}';
+
+    const result = fixture.runPublic({ SITECMD_VERSION: "", FAKE_LATEST_RESPONSE: latest });
+    expect(result.stderr).toContain("was already published");
+    expect(result.status).not.toBe(0);
+    expect(fs.existsSync(path.join(fixture.installDir, "sitecmd"))).toBe(false);
+
+    const pinned = fixture.runPublic({ SITECMD_VERSION: "2.1.9" });
+    expect(pinned.status, pinned.stderr).toBe(0);
+  });
+
+  it("prints_nothing_of_a_rejected_version", () => {
+    // Bug: The host's answer reached the terminal with its escape sequences.
+    const fixture = createInstallerFixture();
+    const latest = '{"latest_version":"1\u001b]0;title\u0007\\033[2J"}';
+
+    const result = fixture.runPublic({ SITECMD_VERSION: "", FAKE_LATEST_RESPONSE: latest });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toBe(
+      "sitecmd-install: error: invalid release version from https://releases.sitecmd.com\n",
+    );
+  });
+
   it("rejects a latest-version answer with a fourth version component", () => {
     const fixture = createInstallerFixture();
     const installed = seedInstalledCli(fixture);
@@ -506,29 +535,29 @@ describe("CLI installers", { timeout: 15_000 }, () => {
   it("refuses a pre-release latest-version answer older than the installed release", () => {
     const fixture = createInstallerFixture();
     const installed = path.join(fixture.installDir, "sitecmd");
-    writeExecutable(installed, "#!/bin/sh\nprintf 'sitecmd 1.6.0\\n'\n");
+    writeExecutable(installed, "#!/bin/sh\nprintf 'sitecmd 9.6.0\\n'\n");
 
     const result = fixture.runPublic({
       SITECMD_VERSION: "",
-      FAKE_LATEST_RESPONSE: '{"latest_version":"1.6.0-rc.1"}',
+      FAKE_LATEST_RESPONSE: '{"latest_version":"9.6.0-rc.1"}',
     });
 
     expect(result.stderr).toContain("refusing to downgrade");
     expect(result.status).not.toBe(0);
-    expect(fs.readFileSync(installed, "utf8")).toContain("1.6.0");
+    expect(fs.readFileSync(installed, "utf8")).toContain("9.6.0");
   });
 
   it("installs a release that supersedes an installed pre-release of the same version", () => {
     const fixture = createInstallerFixture();
     writeExecutable(
       path.join(fixture.installDir, "sitecmd"),
-      "#!/bin/sh\nprintf 'sitecmd 1.5.4-rc.1\\n'\n",
+      "#!/bin/sh\nprintf 'sitecmd 9.5.4-rc.1\\n'\n",
     );
 
     const result = fixture.runPublic({ SITECMD_VERSION: "" });
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("Installed sitecmd 1.5.4");
+    expect(result.stdout).toContain("Installed sitecmd 9.5.4");
   });
 
   it("rejects a latest-version answer with a trailing dot", () => {
@@ -574,7 +603,7 @@ describe("CLI installers", { timeout: 15_000 }, () => {
   it("requires expr as a prerequisite so a missing tool fails closed", () => {
     const fixture = createInstallerFixture();
     const installed = path.join(fixture.installDir, "sitecmd");
-    writeExecutable(installed, "#!/bin/sh\nprintf 'sitecmd 1.5.4-rc.1\\n'\n");
+    writeExecutable(installed, "#!/bin/sh\nprintf 'sitecmd 9.5.4-rc.1\\n'\n");
 
     // Invoke the /bin/sh binary directly (a bare "sh" resolves through the
     // overridden PATH and would fail to launch). The PATH is the stub bin
@@ -587,13 +616,13 @@ describe("CLI installers", { timeout: 15_000 }, () => {
       encoding: "utf8",
       env: fixture.environment({
         SITECMD_VERSION: "",
-        FAKE_LATEST_RESPONSE: '{"latest_version":"1.5.4-rc.2"}',
+        FAKE_LATEST_RESPONSE: '{"latest_version":"9.5.4-rc.2"}',
         PATH: fixture.bin,
       }),
     });
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("expr is required");
-    expect(fs.readFileSync(installed, "utf8")).toContain("1.5.4-rc.1");
+    expect(fs.readFileSync(installed, "utf8")).toContain("9.5.4-rc.1");
   });
 });

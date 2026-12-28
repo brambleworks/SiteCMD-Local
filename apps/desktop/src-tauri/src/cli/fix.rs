@@ -14,6 +14,7 @@ use crate::core::scan_types::{Category, CheckResult};
 
 use super::hosted::report::{clean, Artifact, Finding, Report};
 use super::hosted::{self, FixGuide, PlatformGuide};
+use crate::terminal_text::clean_lines;
 
 const NO_GUIDE: &str = "SiteCMD doesn't have fix text for this check yet.";
 const GUIDE_RETRY: &str =
@@ -58,6 +59,7 @@ fn local_prompt_with(
         url: url.into(),
         detected_stack: stack.cloned(),
     })
+    .map(|prompt| clean_lines(&prompt))
 }
 
 async fn hosted_text(report: &Report, issue: &Finding) -> String {
@@ -74,7 +76,7 @@ fn guide_text(guide: &FixGuide) -> String {
     let mut blocks: Vec<_> = guide
         .lead
         .iter()
-        .map(|lead| terminal(lead))
+        .map(|lead| clean_lines(lead))
         .filter(|lead| !lead.trim().is_empty())
         .collect();
     let plain = numbered(&guide.plain);
@@ -132,7 +134,7 @@ fn platform_name(key: &str) -> &str {
 fn numbered(steps: &[String]) -> String {
     let lines: Vec<_> = steps
         .iter()
-        .map(|step| terminal(step))
+        .map(|step| clean_lines(step))
         .filter(|step| !step.trim().is_empty())
         .enumerate()
         .map(|(index, step)| format!("{}. {step}", index + 1))
@@ -140,19 +142,12 @@ fn numbered(steps: &[String]) -> String {
     lines.join("\n")
 }
 
-// Connect's text reaches the terminal, so line breaks and tabs are its only control characters.
-fn terminal(text: &str) -> String {
-    text.chars()
-        .filter(|ch| matches!(ch, '\n' | '\t') || !ch.is_control())
-        .collect()
-}
-
 impl FixScan {
     fn parse(contents: &str) -> Result<Self, String> {
         match serde_json::from_str(contents) {
             Ok(hosted) => Ok(Self::Hosted(hosted)),
             Err(hosted_error) => serde_json::from_str(contents).map(Self::Local).map_err(|local_error| {
-                format!("Failed to parse last-scan.json. Hosted scan: {hosted_error}. Local scan: {local_error}. {REFRESH_CACHE}")
+                clean(&format!("Failed to parse last-scan.json. Hosted scan: {hosted_error}. Local scan: {local_error}. {REFRESH_CACHE}"))
             }),
         }
     }
@@ -214,7 +209,7 @@ fn filtered<'a, 'b>(
 }
 
 fn read_scan(sitecmd_dir: &std::path::Path) -> Result<FixScan, String> {
-    let contents = super::read_last_scan(sitecmd_dir)?
+    let contents = super::saved_scan::read(sitecmd_dir)?
         .ok_or_else(|| "No scan data. Run `sitecmd scan` first.".to_string())?;
 
     FixScan::parse(&contents)
@@ -420,6 +415,38 @@ mod tests {
             scan.first_prompt().unwrap(),
             "Synthetic module guidance for Sample finding"
         );
+    }
+
+    #[test]
+    fn a_saved_finding_cannot_drive_the_terminal() {
+        // Bug: A crafted last-scan.json puts escape sequences into the printed fix prompt.
+        let mut scan = serde_json::json!({
+            "url": "http://localhost:8080/", "mode": "predeploy", "scanType": "health",
+            "categories": [], "durationMs": 0, "timestamp": "2026-01-01T00:00:00Z",
+            "issues": [{"checkId": "fixture.rule", "category": "reliability", "status": "fail",
+                "severity": "low", "title": "Sample\u{1b}]52;c;x\u{7}\u{202e}", "description": ""}]
+        });
+        let parsed = super::FixScan::parse(&scan.to_string()).unwrap();
+        let super::FixScan::Local(local) = &parsed else {
+            panic!("read a local scan as hosted");
+        };
+        let prompt = super::local_prompt_with(&local.issues[0], &local.url, None, |target| {
+            let super::FixTextTarget::Web { issue, .. } = target else {
+                panic!("asked for another kind of fix text");
+            };
+            Ok(format!("Fix:\n{}", issue.title))
+        })
+        .unwrap();
+        assert_eq!(prompt, "Fix:\nSample]52;c;x");
+
+        scan["issues"][0]["severity"] = "low\u{1b}[2J\u{202e}".into();
+        let Err(error) = super::FixScan::parse(&scan.to_string()) else {
+            panic!("accepted an unknown severity");
+        };
+        assert!(error.contains("unknown variant"), "{error}");
+        for text in [prompt, error] {
+            assert!(!text.contains(['\u{1b}', '\u{7}', '\u{202e}']), "{text:?}");
+        }
     }
 
     #[test]

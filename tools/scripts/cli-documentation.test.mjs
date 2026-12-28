@@ -50,6 +50,25 @@ describe("CLI documentation parity", () => {
     );
   });
 
+  it.each(["README.md", "packaging/npm/cli/README.md"])(
+    "fails when %s runs another publisher's npm package",
+    (file) => {
+      // Bug: npx downloads the npm package named sitecmd when @sitecmd/cli isn't installed.
+      expectGuardrailFailure(
+        rules.cliSurfaceFailures,
+        (root) => {
+          const source = readFixtureFile(root, file);
+          writeFixtureFile(
+            root,
+            file,
+            `${source}\n\`\`\`bash\nnpx --yes sitecmd audit .\n\`\`\`\n`,
+          );
+        },
+        `${file} must run npx @sitecmd/cli`,
+      );
+    },
+  );
+
   it("fails when the CLI reference documents an unavailable command", () => {
     expectGuardrailFailure(
       rules.cliSurfaceFailures,

@@ -10,9 +10,10 @@ use std::collections::HashSet;
 
 use crate::core::scan_types::{actionable, CheckResult, ScanResult, ScanType, Severity};
 
-use super::export::{export_native_scan, CachedScan};
-use super::hosted;
+use super::export::{export_native_scan, save_or_warn, CachedScan};
+use super::hosted::{self, report::clean};
 use super::lane::{self, Lane, LOCAL_CHECKS_NOTICE};
+use super::shown_path;
 
 pub struct CheckArgs {
     pub install: bool,
@@ -37,8 +38,16 @@ fn install_hook(strict: bool, fail_on: Option<Severity>) -> Result<u8, String> {
     let cwd = std::env::current_dir()
         .map_err(|error| format!("failed to determine current directory: {error}"))?;
     let hooks_dir = crate::core::git::hooks_dir(&cwd)?;
+    let top = crate::core::git::top_dir(&cwd)?;
+    let config = top.join(".sitecmd").symlink_metadata();
+    if !config.is_ok_and(|config| config.is_dir()) {
+        return Err(format!(
+            "The hook checks a repository only when its top folder has a .sitecmd folder, and {} has none. Run `sitecmd init` there first.",
+            shown_path(&top)
+        ));
+    }
     std::fs::create_dir_all(&hooks_dir)
-        .map_err(|e| format!("failed to create {}: {}", hooks_dir.display(), e))?;
+        .map_err(|e| format!("failed to create {}: {}", shown_path(&hooks_dir), e))?;
 
     let mut check_cmd = String::from("sitecmd check");
     if strict {
@@ -65,19 +74,22 @@ fn install_hook(strict: bool, fail_on: Option<Severity>) -> Result<u8, String> {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             format!(
                 "Existing hook at {}. Add this line to it: {check_cmd}",
-                hook_path.display()
+                shown_path(&hook_path)
             )
         } else {
-            format!("failed to create {}: {error}", hook_path.display())
+            format!("failed to create {}: {error}", shown_path(&hook_path))
         }
     })?;
     if let Err(error) = hook.write_all(script.as_bytes()) {
         drop(hook);
         let _ = std::fs::remove_file(&hook_path);
-        return Err(format!("failed to write {}: {error}", hook_path.display()));
+        return Err(format!(
+            "failed to write {}: {error}",
+            shown_path(&hook_path)
+        ));
     }
 
-    eprintln!("Installed pre-push hook at {}", hook_path.display());
+    eprintln!("Installed pre-push hook at {}", shown_path(&hook_path));
     eprintln!("Hook will run `{check_cmd}` before pushes from repositories with .sitecmd/.");
 
     Ok(0)
@@ -98,6 +110,10 @@ async fn run_check(args: CheckArgs) -> Result<u8, String> {
         return Ok(0);
     }
 
+    if args.strict {
+        super::saved_scan::require_unchanged(&sitecmd_dir)?;
+    }
+
     let target = lane::Target::resolve(&config.url, None)
         .await
         .map_err(|error| error.to_string())?;
@@ -113,8 +129,11 @@ async fn run_check(args: CheckArgs) -> Result<u8, String> {
         let baseline = read_baseline_failing_ids(&sitecmd_dir, &target.url)?;
         let requested_url = target.url.clone();
         let scan = run_fresh_scan(target).await?;
-        export_native_scan(&sitecmd_dir, &scan, &requested_url);
-        return Ok(strict_verdict(&scan, baseline.as_ref(), fail_on));
+        let saved = export_native_scan(&sitecmd_dir, &scan, &requested_url);
+        let code = strict_verdict(&scan, baseline.as_ref(), fail_on);
+        // Without a saved baseline, every later strict check would pass as the first one.
+        saved.map_err(|error| format!("{BASELINE_NOT_SAVED} {error}"))?;
+        return Ok(code);
     }
 
     // Try to use cached scan; re-scan if missing or stale
@@ -134,6 +153,12 @@ fn new_issues<'a>(scan: &'a ScanResult, baseline: &HashSet<String>) -> Vec<&'a C
 pub(super) const FIRST_BASELINE: &str =
     "No previous scan to compare against; this scan becomes the baseline.";
 
+/// The checkout names the site, so a saved scan of another one isn't a first run.
+pub(super) const OTHER_BASELINE: &str = "A strict check compares against the last scan that SiteCMD saved here, and that scan is of another site or page. Run `sitecmd scan` to save one of the site in .sitecmd/config.json.";
+
+pub(super) const BASELINE_NOT_SAVED: &str =
+    "SiteCMD couldn't save this scan as the baseline for the next strict check:";
+
 pub(super) fn regression_heading(count: usize) -> String {
     let suffix = if count == 1 { "" } else { "s" };
     format!("Check failed: {count} new issue{suffix} since the last scan:")
@@ -144,10 +169,11 @@ pub(super) fn regression_issue_line(
     check_id: &impl std::fmt::Display,
     title: &str,
 ) -> String {
-    format!("  [{severity:?}] {check_id} - {title}")
+    clean(&format!("  [{severity:?}] {check_id} - {title}"))
 }
 
-/// Apply the severity gate before checking for issues absent from the baseline.
+/// Apply the severity gate and name the issues absent from the baseline. The scan is already the
+/// next baseline, so an issue left unnamed here would never be reported as new.
 fn strict_verdict(
     scan: &ScanResult,
     baseline: Option<&HashSet<String>>,
@@ -157,19 +183,16 @@ fn strict_verdict(
         actionable(&scan.issues).map(|issue| issue.severity),
         fail_on,
     );
-    if exit_code != 0 {
-        return exit_code;
-    }
 
     let Some(baseline) = baseline else {
         eprintln!("{FIRST_BASELINE}");
-        return 0;
+        return exit_code;
     };
 
     let new_issues = new_issues(scan, baseline);
 
     if new_issues.is_empty() {
-        return 0;
+        return exit_code;
     }
 
     eprintln!("{}", regression_heading(new_issues.len()));
@@ -187,7 +210,7 @@ fn read_baseline_failing_ids(
     sitecmd_dir: &std::path::Path,
     requested_url: &url::Url,
 ) -> Result<Option<HashSet<String>>, String> {
-    let Some(contents) = super::read_last_scan(sitecmd_dir)? else {
+    let Some(contents) = super::saved_scan::read(sitecmd_dir)? else {
         return Ok(None);
     };
     if let Ok(artifact) = serde_json::from_str::<super::hosted::report::Artifact>(&contents) {
@@ -201,11 +224,13 @@ fn read_baseline_failing_ids(
         ));
     }
     let baseline: CachedScan<ScanResult> = serde_json::from_str(&contents).map_err(|e| {
-        format!("Cannot read last-scan.json baseline: {e}. Run `sitecmd scan` to refresh it.")
+        clean(&format!(
+            "Cannot read last-scan.json baseline: {e}. Run `sitecmd scan` to refresh it."
+        ))
     })?;
-    let Some(scan) = baseline.into_scan_for_url(requested_url) else {
-        return Ok(None);
-    };
+    let scan = baseline
+        .into_scan_for_url(requested_url)
+        .ok_or(OTHER_BASELINE)?;
     Ok(Some(
         actionable(&scan.issues)
             .map(|issue| issue.check_id.clone())
@@ -219,7 +244,7 @@ async fn load_or_rescan(
     sitecmd_dir: &std::path::Path,
     target: lane::Target,
 ) -> Result<ScanResult, String> {
-    if let Some(contents) = super::read_last_scan(sitecmd_dir)? {
+    if let Some(contents) = super::saved_scan::read(sitecmd_dir)? {
         if serde_json::from_str::<super::hosted::report::Artifact>(&contents).is_ok() {
             return run_fresh_scan(target).await;
         }
@@ -233,7 +258,7 @@ async fn load_or_rescan(
             Err(e) => {
                 eprintln!(
                     "Warning: failed to parse last-scan.json ({}). Running fresh scan...",
-                    e
+                    clean(&e.to_string())
                 );
             }
         }
@@ -244,7 +269,7 @@ async fn load_or_rescan(
     let requested_url = target.url.clone();
     let scan = run_fresh_scan(target).await?;
 
-    export_native_scan(sitecmd_dir, &scan, &requested_url);
+    save_or_warn(sitecmd_dir, &scan, &requested_url);
     Ok(scan)
 }
 
@@ -346,8 +371,8 @@ mod tests {
         );
         let other_page = requested_url.join("another-page").unwrap();
         assert_eq!(
-            read_baseline_failing_ids(dir.path(), &other_page).unwrap(),
-            None
+            read_baseline_failing_ids(dir.path(), &other_page),
+            Err(OTHER_BASELINE.into())
         );
         assert_eq!(strict_verdict(&scan, Some(&ids(&[detail])), None), 0);
     }
@@ -365,6 +390,20 @@ mod tests {
                 CheckStatus::Pass,
             ),
         ]
+    }
+
+    #[test]
+    fn a_crafted_baseline_cannot_write_terminal_controls() {
+        // Bug: The parse error or a title from a crafted cache repeats its escape sequences.
+        let dir = tempfile::tempdir().unwrap();
+        let cache = r#"{"mode":"live","scanType":"\u001b[2J\u202e"}"#;
+        super::super::saved_scan::write(dir.path(), cache).unwrap();
+        let url = url::Url::parse("http://127.0.0.1/").unwrap();
+        let error = read_baseline_failing_ids(dir.path(), &url).unwrap_err();
+        assert!(error.contains("unknown variant"), "{error}");
+        let line = regression_issue_line(Severity::High, &"fixture", "a\u{1b}[2J\u{202e}");
+        assert_eq!(line, "  [High] fixture - a[2J");
+        assert!(!error.contains(['\u{1b}', '\u{202e}']), "{error:?}");
     }
 
     #[test]
@@ -414,7 +453,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let url = url::Url::parse("https://example.com/signed?token=cache-fixture").unwrap();
         super::super::export::export_scan(dir.path(), &scan(vec![]), &url).unwrap();
-        let artifact = super::super::read_last_scan(dir.path()).unwrap().unwrap();
+        let artifact = super::super::saved_scan::read(dir.path()).unwrap().unwrap();
         assert!(!artifact.contains("cache-fixture"));
         let cached: CachedScan<ScanResult> = serde_json::from_str(&artifact).unwrap();
         assert!(cached.matches_url(&url));
@@ -472,11 +511,11 @@ mod tests {
             if let Some(legacy_requested_url) = legacy_requested_url {
                 artifact["requestedUrl"] = serde_json::json!(legacy_requested_url);
             }
-            std::fs::write(dir.path().join("last-scan.json"), artifact.to_string()).unwrap();
+            super::super::saved_scan::write(dir.path(), &artifact.to_string()).unwrap();
             let target = lane::Target::resolve(&url, None).await.unwrap();
             assert_eq!(
-                read_baseline_failing_ids(dir.path(), &target.url).unwrap(),
-                None
+                read_baseline_failing_ids(dir.path(), &target.url),
+                Err(OTHER_BASELINE.into())
             );
             assert!(load_or_rescan(dir.path(), target).await.is_err());
         }
@@ -534,7 +573,7 @@ mod tests {
             read_baseline_failing_ids(dir.path(), &requested_url).unwrap(),
             None
         );
-        std::fs::write(dir.path().join("last-scan.json"), "not json").expect("write");
+        super::super::saved_scan::write(dir.path(), "not json").unwrap();
         let error = read_baseline_failing_ids(dir.path(), &requested_url).unwrap_err();
         assert!(error.contains("Run `sitecmd scan`"));
     }

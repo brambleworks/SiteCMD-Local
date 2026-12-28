@@ -118,7 +118,7 @@ async fn connect_with(
     notice(
         stderr,
         &format!(
-            "Using workflow {} on default branch {}.",
+            "Using workflow {} on default branch {}. SiteCMD receives both, and the repository's name.",
             pins.workflow,
             escape_terminal_text(pins.default_branch.as_str()),
         ),
@@ -179,9 +179,10 @@ async fn connect_with(
                 .ok()
                 .filter(|v| *v > 0)
                 .ok_or("SiteCMD returned an invalid connection key version")?;
-            validated_site_origin(&site_url)
+            let approved_origin = validated_site_origin(&site_url)
                 .map_err(|_| "SiteCMD returned an invalid site address")?;
-            if connect_repo::repository_name(&approved).is_none()
+            if approved_origin != origin
+                || connect_repo::repository_name(&approved).is_none()
                 || !approved.eq_ignore_ascii_case(&repository)
                 || site_id.is_empty()
             {

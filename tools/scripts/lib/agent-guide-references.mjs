@@ -116,6 +116,8 @@ function nearestScripts(guide) {
 }
 
 function hasWorkspaceScript(workspace, script) {
+  // pnpm passes a `[ref]` selector to `git diff`, which takes a leading dash for an option.
+  if (workspace.includes("[")) return false;
   // Let pnpm resolve workspace selectors without running any project scripts.
   const output = execFileSync(
     "pnpm",

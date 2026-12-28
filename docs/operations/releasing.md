@@ -38,7 +38,10 @@ signer list out of that commit's own checkout. Anyone able to land a commit on
 `main` could append a key, sign a tag with it, and pass verification, which
 made the gate prove only that a tag agreed with itself. A variable scoped to a
 deployment environment is not editable by a commit, and a workflow edited to
-drop the `environment:` line loses the value and fails closed.
+drop the `environment:` line loses the value and fails closed. A workflow edited
+to drop the whole check does not, because GitHub runs the file from the tagged
+commit. The `restrict-release-tag-creation` ruleset covers that case: only an
+organization owner can create a `v*` tag.
 
 One-time setup, and again after any key rotation:
 
@@ -66,9 +69,10 @@ admin@brambleworks.com ssh-ed25519 AAAA...current...
 ```
 
 Git checks `valid-before` against the signature's own timestamp, not the clock,
-so the retired key keeps verifying the tags it already signed and can authorize
-nothing dated later. Use the rotation date; tags predate it, the new key does
-not.
+so the retired key keeps verifying the tags it already signed. Use the rotation
+date; tags predate it, the new key does not. Whoever holds the key chooses that
+timestamp, so the tag gate ignores every entry with `valid-before`. If the key was
+exposed, delete its line instead.
 
 If the outgoing public key is no longer on disk, recover it from a tag it
 signed. The SSHSIG blob carries the signer's public key:
@@ -242,6 +246,9 @@ review workflow, and `pnpm release:tag` stops before pushing if signed-tag
 creation fails. Inspect `git status` and the tag list, then verify the tag with
 `git tag --verify vX.Y.Z` before the explicit tag push.
 
+Before the first approval of a release run, check that it runs the tag you
+pushed. Its commit must be the one that `git rev-parse 'vX.Y.Z^{commit}'` prints.
+
 ## Bump the pinned engine
 
 Once the module, licenses, and signatures are published on releases.sitecmd.com,
@@ -276,13 +283,14 @@ later tags until the run finishes. [GitHub Actions concurrency](https://docs.git
 2. **Preflight** uses `pnpm engine:fetch` to download and verify the module pinned
    in `engine.lock`. It runs dependency audits, repository guardrails, legal artifact
    checks, Rust tests, clippy, and formatting. It runs the `release-real` test
-   profile with the pinned module and the full workspace with the stand-in. In parallel, approve
+   profile with the pinned module and the full workspace with the stand-in. When its
+   **Updater signer dependency audit** step has passed, approve
    `release-updater-signing` for the updater-key probe and `release-publish` for
    the Worker OIDC probe. Platform builds wait for both probes to pass.
 3. **Candidate preparation** verifies the source version and binds the source
    commit, workflow hash, lockfile hashes, engine version and digest, changelog
    notes, and publication date into an immutable manifest.
-4. **Platform builds** fetch the pinned module, build the CLI for macOS
+4. **Platform builds** install no npm package. They fetch the pinned module, build the CLI for macOS
    universal, Linux x86_64, Linux arm64, and Windows x86_64, and run the
    binaries with `--version` on credential-free runners. Both Linux runners
    install `musl-tools` and build statically linked binaries for
@@ -297,14 +305,16 @@ later tags until the run finishes. [GitHub Actions concurrency](https://docs.git
    production key to the isolated signer. It signs each CLI archive
    and one release-wide `SHA256SUMS`. The decoded `SHA256SUMS.minisig` is
    the detached signature read by `minisign -V`.
-7. **Secretless verification** checks payload hashes, provenance, archive
-   signatures, CLI versions, platform signatures, and the embedded engine pin
-   in every archive, including both macOS architectures. The Linux jobs check
+7. **Secretless verification** checks payload hashes, each archive's own checksum
+   file, provenance, archive signatures, CLI versions, platform signatures, and
+   the embedded engine pin in every archive. It checks the Apple team and the pin
+   for both macOS architectures. The Linux jobs check
    the ELF headers for dynamic linking, then run `--version`, `engine info`,
    and `audit` against a small fixture in a digest-pinned Alpine container.
 8. **Publication** pauses for a second `release-publish` approval after every
    verifier passes. A checkout-free job hash-compares existing objects before
-   uploading to R2, advances the release manifest with an OIDC token, and
+   uploading to R2, advances the release manifest with an OIDC token unless
+   clients already get a newer version, and
    creates the GitHub Release with
    changelog notes, the engine version and digest, and the signed checksum
    manifest. It attests build provenance and checks every public object and
@@ -313,7 +323,8 @@ later tags until the run finishes. [GitHub Actions concurrency](https://docs.git
    verified binaries as platform packages, then publishes `@sitecmd/cli` through
    npm trusted publishing. On retry it skips an existing version only when
    the registry's `dist.integrity` matches the locally packed integrity. A
-   mismatch fails the job and identifies the package and version.
+   mismatch fails the job and identifies the package and version. The job refuses
+   an archive that holds a link or anything else that isn't a file or a folder.
 
 Each release artifact used downstream expires seven days after upload. The
 approval windows share those deadlines.
@@ -367,7 +378,10 @@ verify endpoint parity without executing it:
 curl -fsSL https://sitecmd.com/install.sh | diff -u install.sh -
 ```
 
-Any diff blocks the release. The convenience one-liner in the README is only as
+Any diff blocks the release. After a release is published, set `MINIMUM_VERSION` in
+`install.sh` to its version and deploy the file again. The installer refuses an
+unpinned answer that names an older release, so never set a version that isn't
+published yet. The convenience one-liner in the README is only as
 trustworthy as the script served at that endpoint.
 
 ### Publish credential

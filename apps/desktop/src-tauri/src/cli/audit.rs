@@ -9,8 +9,8 @@ use crate::cli::audit_suppressions::{
     apply_project_suppressions_at, IgnoredFinding, SuppressedAudit, SuppressionState,
 };
 use crate::core::audit::{
-    audit_with_interrupt_at, escape_terminal_text, format_report, AuditOptions, CodeIssueView,
-    CodeScanReportFormat, CodeScanReportView,
+    artifact_uri, audit_with_interrupt_at, code_span, escape_terminal_text, format_report,
+    AuditOptions, CodeIssue, CodeIssueView, CodeScanReportFormat, CodeScanReportView,
 };
 use crate::core::scan_types::Severity;
 use std::fmt::Write as _;
@@ -158,7 +158,7 @@ fn run_with_output_at(
 ) -> Result<AuditOutcome, String> {
     let result = run_with_interrupt_at(args, context, now_ms, &super::engine::Interrupt::new())?;
     if let Some(path) = &args.output {
-        write_report(path, &result.rendered)?;
+        write_report(path, &result.rendered, &args.project_path)?;
     }
     Ok(result)
 }
@@ -169,9 +169,14 @@ fn run_with_interrupt_at(
     now_ms: i64,
     interrupt: &super::engine::Interrupt,
 ) -> Result<AuditOutcome, String> {
-    let baseline = match &args.baseline {
-        Some(path) => read_baseline_fingerprints(path)?,
-        None => std::collections::HashSet::new(),
+    if let (Some(baseline), Some(output)) = (&args.baseline, &args.output) {
+        if file_place(baseline).is_some_and(|baseline| file_place(output) == Some(baseline)) {
+            return Err("--output cannot name the --baseline file. The next run would accept this run's new findings.".into());
+        }
+    }
+    let mut baseline = match &args.baseline {
+        Some(path) => read_baseline(path)?,
+        None => Baseline::new(),
     };
     let report = audit_with_interrupt_at(
         &args.project_path,
@@ -181,7 +186,7 @@ fn run_with_interrupt_at(
         now_ms,
         interrupt,
     )
-    .map_err(|error| format!("Code Scan audit failed: {error}"))?;
+    .map_err(|error| escape_terminal_text(&format!("Code Scan audit failed: {error}")))?;
     let project_root = std::fs::canonicalize(&args.project_path).map_err(|error| {
         format!(
             "Could not resolve Code Scan project path {}: {error}",
@@ -189,6 +194,10 @@ fn run_with_interrupt_at(
         )
     })?;
     let audit = apply_project_suppressions_at(&project_root, report, now_ms)?;
+    // A baseline must not outlive the date on which a suppression expires.
+    for fingerprint in &audit.expired_fingerprints {
+        baseline.remove(fingerprint);
+    }
     let display_path = if args.project_path.is_absolute() {
         std::path::Path::new(".")
     } else {
@@ -219,17 +228,31 @@ fn run_with_interrupt_at(
                 .zip(&audit.fingerprints)
                 .any(|(issue, fingerprint)| {
                     issue.severity.sort_rank() <= severity.sort_rank()
-                        && !baseline.contains(fingerprint)
+                        && !accepts(&baseline, issue, fingerprint)
                 })
         }),
         rendered,
     })
 }
 
-pub fn write_report(output_path: &std::path::Path, rendered: &str) -> Result<(), String> {
-    super::export::write_report_file(output_path, rendered).map_err(|error| {
+pub fn write_report(
+    output_path: &std::path::Path,
+    rendered: &str,
+    project: &std::path::Path,
+) -> Result<(), String> {
+    super::export::write_report_file(output_path, rendered, Some(project)).map_err(|error| {
         format!("Could not write the report to the file named by --output: {error}")
     })
+}
+
+/// Accepted fingerprints with the severity that was accepted. A fingerprint counts findings of a
+/// rule in a file, so without the severity a worse finding could take an accepted one's place.
+type Baseline = std::collections::HashMap<String, Severity>;
+
+fn accepts(baseline: &Baseline, issue: &CodeIssue, fingerprint: &str) -> bool {
+    baseline
+        .get(fingerprint)
+        .is_some_and(|accepted| issue.severity.sort_rank() >= accepted.sort_rank())
 }
 
 #[derive(serde::Deserialize)]
@@ -244,18 +267,24 @@ struct BaselineReport {
 #[serde(rename_all = "camelCase")]
 struct BaselineFinding {
     fingerprint: String,
-    check_id: String,
-    relative_path: String,
+    severity: Severity,
 }
 
-/// Fingerprints from a previous `--format json` report, open or ignored.
-fn read_baseline_fingerprints(
-    path: &std::path::Path,
-) -> Result<std::collections::HashSet<String>, String> {
-    let parent = path
-        .parent()
+/// Where a path puts its file, without following a link that takes the file's place.
+fn file_place(path: &std::path::Path) -> Option<(std::path::PathBuf, String)> {
+    let name = crate::core::git::folded_path(path.file_name()?.as_encoded_bytes());
+    Some((containing_folder(path).canonicalize().ok()?, name))
+}
+
+fn containing_folder(path: &std::path::Path) -> &std::path::Path {
+    path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
+        .unwrap_or_else(|| std::path::Path::new("."))
+}
+
+/// Findings from a previous `--format json` report, open or ignored.
+fn read_baseline(path: &std::path::Path) -> Result<Baseline, String> {
+    let parent = containing_folder(path);
     let name = path
         .file_name()
         .ok_or_else(|| "--baseline must name a file.".to_string())?;
@@ -280,8 +309,7 @@ fn read_baseline_fingerprints(
     if report.fingerprint_version != crate::core::audit::fingerprints::SARIF_KEY {
         return Err(regenerate());
     }
-    let mut counts = std::collections::HashMap::new();
-    let mut fingerprints = std::collections::HashSet::new();
+    let mut baseline = Baseline::new();
     for finding in report.issues.into_iter().chain(report.ignored_findings) {
         let digest = finding
             .fingerprint
@@ -294,15 +322,9 @@ fn read_baseline_fingerprints(
         {
             return Err(regenerate());
         }
-        let path = finding.relative_path.replace('\\', "/");
-        let rule = finding.check_id;
-        let count = counts.entry((rule.clone(), path.clone())).or_insert(0);
-        *count += 1;
-        fingerprints.insert(crate::core::audit::fingerprints::fingerprint(
-            &rule, &path, *count,
-        ));
+        baseline.insert(finding.fingerprint, finding.severity);
     }
-    Ok(fingerprints)
+    Ok(baseline)
 }
 
 fn format_audit_report(
@@ -310,7 +332,7 @@ fn format_audit_report(
     rules: &EngineInfo,
     project_path: &std::path::Path,
     format: CodeScanReportFormat,
-    baseline: &std::collections::HashSet<String>,
+    baseline: &Baseline,
     local_summary: bool,
 ) -> Result<String, String> {
     let published;
@@ -345,13 +367,25 @@ fn format_audit_report(
                     audit.ignored_findings.len(),
                     audit.stale_suppression_count()
                 );
+                let open = audit.suppressions.iter();
+                let open = open
+                    .filter(|entry| entry.matcher.severity.is_none())
+                    .count();
+                if open > 0 {
+                    let _ = writeln!(
+                        rendered,
+                        "Suppressions without `severity`: {open}. A worse finding can take the place of the one you reviewed."
+                    );
+                }
                 append_text_suppression_details(&mut rendered, audit);
             }
             if !baseline.is_empty() {
                 let baseline_count = audit
-                    .fingerprints
+                    .report
+                    .issues
                     .iter()
-                    .filter(|fingerprint| baseline.contains(*fingerprint))
+                    .zip(&audit.fingerprints)
+                    .filter(|(issue, fingerprint)| accepts(baseline, issue, fingerprint))
                     .count();
                 let _ = writeln!(
                     rendered,
@@ -407,6 +441,7 @@ fn published_audit(
     Ok(SuppressedAudit {
         report: crate::core::audit::published_report(&audit.report, rules)?,
         fingerprints: audit.fingerprints.clone(),
+        expired_fingerprints: audit.expired_fingerprints.clone(),
         retained_indices: audit.retained_indices.clone(),
         ignored_findings,
         suppressions,
@@ -416,7 +451,7 @@ fn published_audit(
 fn format_audit_sarif(
     audit: &SuppressedAudit,
     rules: &EngineInfo,
-    baseline: &std::collections::HashSet<String>,
+    baseline: &Baseline,
 ) -> Result<String, String> {
     let mut sarif: serde_json::Value = serde_json::from_str(&format_report(
         &audit.report,
@@ -428,8 +463,10 @@ fn format_audit_sarif(
     let results = sarif["runs"][0]["results"]
         .as_array_mut()
         .ok_or_else(|| "SARIF report has no results array".to_string())?;
-    for (result, fingerprint) in results.iter_mut().zip(&audit.fingerprints) {
-        result["baselineState"] = serde_json::Value::String(if baseline.contains(fingerprint) {
+    let known = audit.report.issues.iter().zip(&audit.fingerprints);
+    for (result, (issue, fingerprint)) in results.iter_mut().zip(known) {
+        let accepted = accepts(baseline, issue, fingerprint);
+        result["baselineState"] = serde_json::Value::String(if accepted {
             "unchanged".into()
         } else {
             "new".into()
@@ -442,7 +479,7 @@ fn format_audit_sarif(
             "level": "note",
             "message": { "text": finding.issue.description },
             "locations": [{ "physicalLocation": {
-                "artifactLocation": { "uri": finding.issue.relative_path.replace('\\', "/"), "uriBaseId": "%SRCROOT%" },
+                "artifactLocation": { "uri": artifact_uri(&finding.issue.relative_path), "uriBaseId": "%SRCROOT%" },
                 "region": { "startLine": finding.issue.line.unwrap_or(1) }
             } }],
             "partialFingerprints": { "sitecmd/v3": finding.fingerprint },
@@ -451,7 +488,7 @@ fn format_audit_sarif(
     }
     sarif["runs"][0]["properties"]["staleBaselineCount"] =
         serde_json::json!(stale_baseline_count(audit, baseline));
-    serde_json::to_string_pretty(&sarif)
+    crate::terminal_text::json_pretty(&sarif)
         .map_err(|error| format!("Could not serialize SARIF report: {error}"))
 }
 
@@ -461,7 +498,7 @@ const LOCAL_CHECKOUT_PATH_FIELD: &str = "absolutePath";
 fn format_audit_json(
     audit: &SuppressedAudit,
     rules: &EngineInfo,
-    baseline: &std::collections::HashSet<String>,
+    baseline: &Baseline,
 ) -> Result<String, String> {
     let mut value = serde_json::to_value(CodeScanReportView::new(&audit.report, rules)?)
         .map_err(|error| format!("Could not serialize code scan report: {error}"))?;
@@ -474,10 +511,11 @@ fn format_audit_json(
         .get_mut("issues")
         .and_then(serde_json::Value::as_array_mut)
     {
-        for (value, fingerprint) in issues.iter_mut().zip(&audit.fingerprints) {
+        let known = audit.report.issues.iter().zip(&audit.fingerprints);
+        for (value, (issue, fingerprint)) in issues.iter_mut().zip(known) {
             if let Some(issue_object) = value.as_object_mut() {
                 issue_object.remove(LOCAL_CHECKOUT_PATH_FIELD);
-                let in_baseline = baseline.contains(fingerprint);
+                let in_baseline = accepts(baseline, issue, fingerprint);
                 if in_baseline {
                     baseline_count += 1;
                 }
@@ -522,7 +560,7 @@ fn format_audit_json(
         serde_json::to_value(&audit.suppressions)
             .map_err(|error| format!("Could not serialize Code Scan suppressions: {error}"))?,
     );
-    serde_json::to_string_pretty(&value)
+    crate::terminal_text::json_pretty(&value)
         .map_err(|error| format!("Could not serialize code scan report: {error}"))
 }
 
@@ -559,10 +597,7 @@ fn ignored_finding_json(
     Ok(value)
 }
 
-fn stale_baseline_count(
-    audit: &SuppressedAudit,
-    baseline: &std::collections::HashSet<String>,
-) -> usize {
+fn stale_baseline_count(audit: &SuppressedAudit, baseline: &Baseline) -> usize {
     let current: std::collections::HashSet<_> = audit
         .fingerprints
         .iter()
@@ -574,7 +609,7 @@ fn stale_baseline_count(
         )
         .collect();
     baseline
-        .iter()
+        .keys()
         .filter(|fingerprint| !current.contains(fingerprint))
         .count()
 }
@@ -583,9 +618,9 @@ fn append_text_suppression_details(rendered: &mut String, audit: &SuppressedAudi
     for finding in &audit.ignored_findings {
         let _ = writeln!(
             rendered,
-            "- Ignored `{}` in `{}` ({}) - {}",
+            "- Ignored `{}` in {} ({}) - {}",
             finding.issue.check_id,
-            escape_terminal_text(&finding.issue.relative_path),
+            code_span(&finding.issue.relative_path),
             finding.fingerprint,
             escape_terminal_text(&finding.reason)
         );

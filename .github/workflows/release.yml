@@ -41,7 +41,7 @@ jobs:
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          if ! printf '%s' "$TAG_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+          if ! [[ "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::Tag '$TAG_NAME' does not match strict semver pattern vMAJOR.MINOR.PATCH[-prerelease]."
             echo "::error::Release tags must be the only trigger for shipped builds. Retag with the correct format."
             exit 1
@@ -69,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags origin "$DEFAULT_BRANCH"
-          if ! git merge-base --is-ancestor "$RELEASE_COMMIT" "origin/$DEFAULT_BRANCH"; then
+          if ! git merge-base --is-ancestor "$RELEASE_COMMIT" "refs/remotes/origin/$DEFAULT_BRANCH"; then
             echo "::error::Release commit $RELEASE_COMMIT is not in origin/$DEFAULT_BRANCH."
             echo "::error::Release tags may point only at commits that landed through the protected default branch."
             exit 1
@@ -115,7 +115,13 @@ jobs:
 
           # Re-fetch the tag object because checkout leaves a peeled local ref.
           git fetch --force origin "refs/tags/${TAG_NAME}:refs/tags/${TAG_NAME}"
-          git config --local gpg.ssh.allowedSignersFile "$PROTECTED_SIGNERS_FILE"
+          # A retired key's holder chooses the date in a tag, so only current keys sign releases.
+          CURRENT_SIGNERS_FILE="$RUNNER_TEMP/current-allowed-signers"
+          if ! grep -iv 'valid-before=' "$PROTECTED_SIGNERS_FILE" > "$CURRENT_SIGNERS_FILE"; then
+            echo "::error::RELEASE_ALLOWED_SIGNERS lists only retired keys."
+            exit 1
+          fi
+          git config --local gpg.ssh.allowedSignersFile "$CURRENT_SIGNERS_FILE"
           if ! git verify-tag "$TAG_NAME" 2>&1; then
             echo "::error::Tag '$TAG_NAME' is not signed by an allowed signer."
             echo "::error::Re-tag with: git tag -s $TAG_NAME -m '...' && git push --force-with-lease origin $TAG_NAME"
@@ -251,11 +257,13 @@ jobs:
         uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
         with:
           tool: cargo-nextest@0.9.133
+          fallback: none
 
       - name: Install cargo-audit
         uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
         with:
           tool: cargo-audit@0.22.1
+          fallback: none
 
       - name: pnpm install
         run: pnpm install --frozen-lockfile
@@ -420,8 +428,6 @@ jobs:
           test "$(sha256_file .github/workflows/release.yml)" = \
             "$(jq -r '.workflow_sha256' release-candidate/manifest.json)"
 
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -434,11 +440,9 @@ jobs:
           rustc --version
           rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
 
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
+      # Dev tools stay out of the job that compiles the shipped binary.
       - name: Fetch the pinned engine
-        run: pnpm engine:fetch
+        run: node tools/scripts/fetch-engine.mjs
 
       - name: Install musl build tools
         if: startsWith(matrix.target, 'linux-')
@@ -447,10 +451,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y musl-tools
 
+      # The install Action has no checksum for this tool, so build it from its published source.
       - name: Install cargo-license
-        uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
-        with:
-          tool: cargo-license@0.7.0
+        working-directory: apps/desktop/src-tauri
+        run: cargo install cargo-license --version 0.7.0 --locked
 
       - name: Build CLI (headless scanner)
         env:
@@ -942,7 +946,7 @@ jobs:
           : > publication/upload-plan.tsv
 
           safe_name() {
-            printf '%s' "$1" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$'
+            [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
           }
           add_upload() {
             local_path=$1
@@ -1033,6 +1037,8 @@ jobs:
           done < publication/upload-plan.tsv
 
       - name: Advance the production release manifest
+        env:
+          VERSION: ${{ needs.prepare-candidate.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1050,6 +1056,15 @@ jobs:
             exit 1
           fi
           echo "::add-mask::${token}"
+          # A rerun of an old release must not move clients back to it. In sort -V, only a tilde puts
+          # a release candidate before its final version.
+          latest=$(curl -fsSL -A "SiteCMD-Release-Smoke/1" --retry 5 --retry-delay 3 \
+            https://releases.sitecmd.com/ | jq -r '.latest_version')
+          newest=$(printf '%s\n' "$latest" "$VERSION" | tr - '~' | sort -V | tail -n 1 | tr '~' -)
+          if [ "$newest" != "$VERSION" ]; then
+            echo "::error::Clients already get ${latest}, which is newer than ${VERSION}."
+            exit 1
+          fi
           curl --fail-with-body -sS -X POST \
             -H "Authorization: Bearer ${token}" \
             -H "Content-Type: application/json" \

@@ -1,5 +1,6 @@
 import { sitecmdArtifactFailures } from "./guardrail-sitecmd-artifact-rules.mjs";
 import { releaseWorkflowSafetyFailures } from "./guardrail-release-workflow-rules.mjs";
+import { stripNonCode } from "./guardrail-source-text.mjs";
 import { tracingInstrumentAttributes } from "./guardrail-text-utils.mjs";
 
 export function runtimeBoundaryFailures(
@@ -48,16 +49,17 @@ export function runtimeBoundaryFailures(
     "sitemap_url",
   ];
   for (const file of nativeRustFiles) {
-    const source = read(file);
-    for (const attribute of tracingInstrumentAttributes(source)) {
-      const normalizedAttribute = attribute.text.toLowerCase().replace(/\s+/g, "");
-      const hasUnsafeTracingField =
-        normalizedAttribute.includes("fields(") &&
-        unsafeTracingFieldNames.some(
-          (field) =>
-            normalizedAttribute.includes(`fields(${field}=`) ||
-            normalizedAttribute.includes(`,${field}=`),
-        );
+    for (const attribute of tracingInstrumentAttributes(stripNonCode(read(file), file))) {
+      const text = attribute.text.toLowerCase().replace(/\s+/g, "");
+      const skipped = /skip\(([^)]*)\)/.exec(text)?.[1].split(",") ?? [];
+      const recorded = text.includes("skip_all")
+        ? []
+        : attribute.parameters.filter((name) => !skipped.includes(name));
+      const hasUnsafeTracingField = unsafeTracingFieldNames.some(
+        (field) =>
+          recorded.includes(field) ||
+          new RegExp(`(?:fields\\(|,)[%?]?${field}[=,)]`).test(text.replace(/skip\([^)]*\)/, "")),
+      );
       if (hasUnsafeTracingField) unsafeTracingFields.push(`${file}:${attribute.line}`);
     }
   }

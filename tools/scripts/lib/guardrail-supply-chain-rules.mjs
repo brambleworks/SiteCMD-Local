@@ -11,7 +11,7 @@ const REVIEW_WARN_DAYS = 180;
 /** Parse overrides with their contiguous justification comments. */
 export function parseOverrideEntries(source) {
   const lines = source.split("\n");
-  const start = lines.findIndex((line) => /^overrides:\s*$/.test(line));
+  const start = lines.findIndex((line) => /^overrides:\s*(?:#|$)/.test(line));
   if (start === -1) return [];
 
   const entries = [];
@@ -28,15 +28,13 @@ export function parseOverrideEntries(source) {
       comments.push(line);
       continue;
     }
-    const match = /^\s+(?:"([^"]+)"|([^:\s]+)):\s*"([^"]+)"\s*$/.exec(line);
-    if (match) {
-      entries.push({
-        name: match[1] ?? match[2],
-        range: match[3],
-        comments: [...comments],
-        line: i + 1,
-      });
-    }
+    const match = /^\s+(["']?)([^"'\s]+?)\1:\s+(["']?)([^"'#]+?)\3\s*(?:#|$)/.exec(line);
+    entries.push({
+      name: match?.[2],
+      range: match?.[4],
+      comments: [...comments],
+      line: i + 1,
+    });
     comments = [];
   }
   return entries;
@@ -198,11 +196,26 @@ export function supplyChainSafetyFailures(read, options = {}) {
     );
   }
 
+  if (/^\s*["']?minimumReleaseAgeExclude/m.test(workspaceConfig)) {
+    failures.push(
+      "pnpm-workspace.yaml must not set minimumReleaseAgeExclude, which skips the quarantine.",
+    );
+  }
+  if (/^(?:"overrides"|'overrides'|overrides\s+:|overrides:\s*[^\s#])/m.test(workspaceConfig)) {
+    failures.push("pnpm-workspace.yaml must write overrides as an indented block, one per line.");
+  }
+
   const root = options.root ?? process.cwd();
   const today = options.today ?? new Date();
   const lookupRanges = options.installedRanges ?? ((name) => installedRangesFor(name, root));
 
   for (const entry of parseOverrideEntries(workspaceConfig)) {
+    if (!entry.name) {
+      failures.push(
+        `pnpm-workspace.yaml:${entry.line} must be an override with a name and a range.`,
+      );
+      continue;
+    }
     const justification = entry.comments.join("\n");
     const where = `pnpm-workspace.yaml:${entry.line} (overrides.${entry.name})`;
     const advisory = ADVISORY_PATTERN.exec(justification);

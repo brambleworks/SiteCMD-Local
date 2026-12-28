@@ -117,9 +117,12 @@ For an overlap rotation:
 4. Republish the complete file to `RELEASE_ALLOWED_SIGNERS`.
 5. Repeat the throwaway-tag proof with the new key before cutting a release.
 
-Git checks `valid-before` against the signature timestamp, so a bounded key can
-still verify the historical tags it signed without authorizing newer ones. Once
-those tags are no longer part of the public history, remove the retired entry
+A bounded key still verifies the historical tags it signed. Git checks
+`valid-before` against the date in the signature, which whoever holds the key
+chooses. So the tag gate ignores every bounded entry, and only a current key can
+sign a release. If a key was exposed, delete its line from both copies instead of
+bounding it, or a tag with an earlier date still verifies in a clone. Once
+the old tags are no longer part of the public history, remove the retired entry
 from both synchronized copies.
 
 ## Troubleshooting

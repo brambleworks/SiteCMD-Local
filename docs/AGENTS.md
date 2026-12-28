@@ -9,27 +9,31 @@ and accepted decisions only.
 
 - `README.md`: the docs index, linked from the root `/README.md`.
 - `engineering/engine-boundary.md`: how a reader verifies the CLI's filesystem and network
-  boundary, SQLite snapshot cleanup, the engine module's empty import list, and how the CLI
+  boundary, what connection setup sends, SQLite snapshot cleanup, the engine module's empty import list, and how the CLI
   runs the precompiled module as native code.
 - `engineering/connected-service/connected-protocol-spec.md`: the connected-service wire contract,
   including the versioned `SITECMD_CONNECTION` export, incomplete connection baselines, approved
   rotation decisions, dormant groups after key rotation, CI repository binding, explicit
-  ordering seeds,
+  ordering seeds, what an unverified site is scanned for, what a personal token's scan and an unattested upload can and can't do, which
+  parts of the restore contract exist,
   the one-check read that serves a hosted fix guide, and the site list's `last_scan_at` (the latest
   applied scan). No surface carries a score.
-- `engineering/connected-service/alert-delivery-spec.md`: alert and report delivery.
+- `engineering/connected-service/alert-delivery-spec.md`: alert and report delivery, and what an
+  email leaves out for a site in minimal mode.
 - `engineering/connected-service/maintained-surfaces.md`: the maintained-surface matrix, one row
   per surface that asserts what is free, paid, or transmitted.
 - `engineering/guardrails.md`: how guardrails are structured, added, and ratcheted.
-- `engineering/ai-assisted-development.md`: how coding agents are directed here.
+- `engineering/ai-assisted-development.md`: how coding agents are directed here, and what each Git
+  hook checks.
 - `engineering/repository-release-security-spec.md`, `engineering/release-tag-signing.md`,
   `engineering/release-signing-key-rotation.md`, `engineering/macos-code-signing.md`,
   `engineering/windows-code-signing.md`: release trust, platform signing, and credential rotation.
 - `engineering/entitlement-threat-model.md`, `engineering/security-review-cadence.md`,
   `engineering/naming-conventions.md`: threat model, review cadence, and naming.
 - `operations/releasing.md` and `operations/launch-smoke.md`: release environment setup,
-  approval stops and artifact deadlines, isolated signing, static Linux verification,
-  publication retries, and smoke runbooks.
+  who may create a release tag, how a signing key is retired, approval stops and artifact deadlines, isolated signing, static Linux verification,
+  what stops a release from publishing, the installer's minimum version, publication retries, and
+  smoke runbooks.
   `operations/publication-checklist.md` is the historical record of the public cutover.
 - `product/code-scan.md`: the Code Scan reference: audit examples, incomplete coverage, how
   secrets are graded, the rule listing's fields, the embedded engine command, and suppressions

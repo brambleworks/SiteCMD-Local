@@ -1,6 +1,6 @@
 //! The account, request, and reporting flow for public site scans.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -42,6 +42,8 @@ const INVALID_READ_CONFIGURATION: &str =
 const NO_FINISHED_SCAN: &str = "There is no finished hosted scan for this site.";
 const SCAN_HISTORY_UNAVAILABLE: &str =
     "SiteCMD couldn't read this site's scan history, so it can't compare scans.";
+const BASELINE_NOT_SAVED: &str =
+    "SiteCMD couldn't save this report as the baseline for the next strict check.";
 const PREVIOUS_REPORT_UNAVAILABLE: &str = concat!(
     "SiteCMD doesn't have this site's previous scan report on this machine, so it can't compare scans. ",
     "Run sitecmd scan --diff to scan now and compare against the latest report.",
@@ -51,6 +53,8 @@ const QUEUED: &str = "Hosted scan queued.";
 const RUNNING: &str = "Hosted scan running.";
 const FINISHED_NOTICE: &str = "Hosted scan finished.";
 const STOPPED: &str = "Hosted scan stopped before the report was available.";
+const NOT_SAVED: &str =
+    "Warning: this scan won't be saved, because .sitecmd here isn't a folder you own.";
 const RATE_LIMITED: &str = "SiteCMD is receiving scan requests too quickly. Try again later.";
 const UNAVAILABLE: &str = "SiteCMD couldn't retrieve a hosted scan report. Try again later.";
 
@@ -67,6 +71,8 @@ pub enum HostedError {
     NoFinishedScan,
     ScanHistoryUnavailable,
     PreviousReportUnavailable,
+    OtherBaseline,
+    BaselineNotSaved,
     RequestFailed,
     RateLimited,
     ServiceUnavailable,
@@ -91,6 +97,8 @@ impl HostedError {
             Self::NoFinishedScan => "no_finished_scan",
             Self::ScanHistoryUnavailable => "scan_history_unavailable",
             Self::PreviousReportUnavailable => "previous_report_unavailable",
+            Self::OtherBaseline => "other_baseline",
+            Self::BaselineNotSaved => "baseline_not_saved",
             Self::RequestFailed => "request_failed",
             Self::RateLimited => "rate_limited",
             Self::ServiceUnavailable => "service_unavailable",
@@ -131,6 +139,8 @@ impl std::fmt::Display for HostedError {
             Self::NoFinishedScan => NO_FINISHED_SCAN,
             Self::ScanHistoryUnavailable => SCAN_HISTORY_UNAVAILABLE,
             Self::PreviousReportUnavailable => PREVIOUS_REPORT_UNAVAILABLE,
+            Self::OtherBaseline => super::check::OTHER_BASELINE,
+            Self::BaselineNotSaved => BASELINE_NOT_SAVED,
             Self::RequestFailed => REQUEST_FAILED,
             Self::RateLimited => RATE_LIMITED,
             Self::ServiceUnavailable => UNAVAILABLE,
@@ -161,8 +171,19 @@ impl From<ConnectedServiceError> for HostedError {
 
 pub(super) async fn run(target: &Url, args: &ScanArgs) -> Result<u8, HostedError> {
     let client = connect_client(args.connect_origin.as_deref())?;
-    let dir = super::find_config_dir().unwrap_or_else(|| ".sitecmd".into());
-    run_with(&client, target, args, Some(&dir), &SystemClock).await
+    let dir = super::find_config_dir().or_else(|| new_config_dir(Path::new(".sitecmd")));
+    if dir.is_none() {
+        eprintln!("{NOT_SAVED}");
+    }
+    run_with(&client, target, args, dir.as_deref(), &SystemClock).await
+}
+
+/// The folder that a first hosted scan creates. One that already exists is one that
+/// `find_config_dir` refused.
+fn new_config_dir(dir: &Path) -> Option<PathBuf> {
+    std::fs::symlink_metadata(dir)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        .then(|| dir.to_path_buf())
 }
 
 fn connect_client(origin: Option<&str>) -> Result<ConnectedServiceClient, HostedError> {

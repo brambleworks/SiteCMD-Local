@@ -1,6 +1,7 @@
 //! Drive the engine module with bounded host facts and reads.
 
 use super::session_host::{answer_observed_batch, read_budget, SessionReport};
+use super::unread_sources::{locations, AskedFiles};
 #[cfg(feature = "test-support")]
 use super::AuditOptions;
 use super::{AuditDeadline, CodeScanError};
@@ -10,7 +11,7 @@ use crate::core::engine_facts::SessionInputs;
 use crate::core::engine_io::ProjectIo;
 use crate::core::project_listing::ProjectListing;
 use sitecmd_engine_host::{EngineError, Interrupt};
-use sitecmd_protocol::engine_abi::{AuditFailure, Done, Step, Want, WantAnswer};
+use sitecmd_protocol::engine_abi::{AuditFailure, Done, Step, Want, WantAnswer, AUDIT_MAX_FILES};
 
 #[cfg(feature = "test-support")]
 pub(in crate::core) fn drive_module_for_test(
@@ -64,6 +65,7 @@ pub(super) fn drive_session(
         files,
         databases,
         remaining_text_bytes,
+        mut unread,
     } = inputs;
     let io = ProjectIo::with_offers(listing, &files, &databases, Some(deadline.at));
     let mut budget = read_budget(remaining_text_bytes);
@@ -73,6 +75,7 @@ pub(super) fn drive_session(
         .session_with_deadline(interrupt, deadline.at)
         .map_err(timed_engine_error)?;
     log::debug!("Running Code Scan in the engine module");
+    let mut asked = AskedFiles::default();
     let mut step = session.begin(&request).map_err(timed_engine_error)?;
     loop {
         if session.is_interrupted() {
@@ -84,6 +87,7 @@ pub(super) fn drive_session(
                 observe(&wants);
                 let (answers, region) = match wants.as_slice() {
                     [Want::AnalyzeFiles { files, context }] => {
+                        asked.analyzed(files);
                         let mut snapshots = budget.take_analysis_reads();
                         let files = session
                             .analyze_files(files, context, |location| snapshots.remove(location))
@@ -91,6 +95,7 @@ pub(super) fn drive_session(
                         (vec![WantAnswer::AnalyzeFiles { files }], Vec::new())
                     }
                     _ => {
+                        let locations = locations(&wants);
                         let answers = answer_observed_batch(
                             &request,
                             &mut budget,
@@ -100,7 +105,9 @@ pub(super) fn drive_session(
                             handed_file,
                         );
                         deadline.check()?;
-                        answers.map_err(scan_error)?
+                        let answers = answers.map_err(scan_error)?;
+                        asked.answered(locations, &answers.0);
+                        answers
                     }
                 };
                 step = session
@@ -114,8 +121,11 @@ pub(super) fn drive_session(
                     return Err(CodeScanError::Cancelled);
                 }
                 deadline.check()?;
+                let mut left_out = asked.left_out(AUDIT_MAX_FILES, &request);
+                left_out.gaps.append(&mut unread);
                 return Ok(SessionReport {
                     report,
+                    left_out,
                     files: request.host.files,
                 });
             }
@@ -138,7 +148,8 @@ pub(super) fn engine_error(error: EngineError) -> CodeScanError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sitecmd_protocol::{code_scan::CodeScanCoverageEntry, engine_abi::Refusal};
+    use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
+    use sitecmd_protocol::engine_abi::Refusal;
 
     #[test]
     fn a_fatal_worker_answer_preserves_incomplete_coverage_in_the_scan_error() {

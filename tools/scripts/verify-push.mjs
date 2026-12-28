@@ -61,7 +61,7 @@ const TIERS = [
     { name: "rust-patterns", cmd: "bash tools/scripts/audit/forbid-adhoc-rust-patterns.sh" },
     {
       name: "gitleaks",
-      cmd: 'gitleaks git --redact --no-banner --log-opts="origin/main..HEAD"',
+      cmd: 'gitleaks git --redact --no-banner --log-opts="-m origin/main..HEAD"',
     },
     { name: "agents-md", cmd: "node tools/scripts/audit/check-agents-md.mjs" },
     { name: "regex-audit", cmd: "pnpm run audit:regex" },

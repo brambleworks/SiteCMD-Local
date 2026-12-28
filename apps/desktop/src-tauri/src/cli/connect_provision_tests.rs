@@ -277,7 +277,7 @@ async fn additive_provisioning_receipt_fields_do_not_hide_first_connect_success(
     let harness = Harness::new(replies).await;
     assert_eq!(
         harness.run().await.0.unwrap(),
-        "example-org/example-site is connected to example.com."
+        "example-org/example-site is connected to site-repo.example.com."
     );
 }
 
@@ -287,7 +287,7 @@ async fn rotation_success_says_replacement_keys_apply_when_ci_uses_the_token() {
     harness.args.rotate = true;
     assert_eq!(
         harness.run().await.0.unwrap(),
-        "Added both repository secrets for example.com. The new keys take effect the first time CI uses the replacement token."
+        "Added both repository secrets for site-repo.example.com. The new keys take effect the first time CI uses the replacement token."
     );
 }
 
@@ -336,8 +336,8 @@ async fn ci_token_retry_reuses_the_same_pins_and_only_displays_the_replacement()
 async fn both_secret_doors_hide_uncataloged_details_and_keep_actionable_refusals() {
     for step in [3, 4] {
         for (code, expected) in [
-            ("connection_spent", "Specific refusal. Run sitecmd connect https://example.com again."),
-            ("unrecognized_code", "SiteCMD couldn't finish connecting example-org/example-site. Run sitecmd connect https://example.com again."),
+            ("connection_spent", "Specific refusal. Run sitecmd connect https://site-repo.example.com again."),
+            ("unrecognized_code", "SiteCMD couldn't finish connecting example-org/example-site. Run sitecmd connect https://site-repo.example.com again."),
         ] {
             let mut replies = success(1);
             replies[step] = Reply::json(409, json!({"code":code, "detail":"Specific refusal."}));

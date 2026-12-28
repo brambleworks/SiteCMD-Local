@@ -214,6 +214,8 @@ async fn connect_approval_fields_cannot_inject_terminal_output_or_invalid_keys()
             json!(format!("bad\u{1b}[2J\n{}", "x".repeat(300))),
         ),
         ("site_url", json!("https://site.example/\u{1b}\n")),
+        // Bug: Another site's approval receives this checkout's findings and CI secrets.
+        ("site_url", json!("https://other.example.com")),
         ("key_version", json!(0)),
         ("key_version", json!(65536)),
     ] {

@@ -54,7 +54,7 @@ done
 case "$STUB_OUTCOME" in
   pass)
     echo "PASS: 0 new finding(s), 0 at or above high, 0 warned"
-    printf 'verdict=pass\\nnew=0\\n' > "$outputs"
+    printf 'verdict=pass\\nnew=0\\ncoverage=incomplete\\n' > "$outputs"
     exit 0 ;;
   fail)
     echo "FAIL: 2 new finding(s), 2 at or above high, 0 warned"
@@ -141,7 +141,7 @@ describe("sitecmd-gate action verdict", () => {
   it("reads a pass and a block from the CLI's verdict file", () => {
     const pass = runGateStep("pass");
     expect(pass.status).toBe(0);
-    expect(pass.outputs).toBe("verdict=pass\nnew=0\n");
+    expect(pass.outputs).toBe("verdict=pass\nnew=0\ncoverage=incomplete\n");
     expect(pass.summary).toContain("### SiteCMD gate: pass");
     expect(pass.summary).toContain("PASS: 0 new finding(s)");
 
@@ -168,6 +168,16 @@ describe("sitecmd-gate action verdict", () => {
     expect(lenient.status).toBe(0);
     expect(lenient.arguments).not.toContain("--strict");
     expect(lenient.arguments).toContain("--outputs");
+  });
+
+  it("refuses a strict value it does not know instead of running without strict mode", () => {
+    for (const strict of ["True", "yes", "1", " true"]) {
+      const run = runGateStep("pass", { strict });
+      expect(run.status, strict).toBe(2);
+      expect(run.stdout, strict).toContain("::error::The strict input must be true or false.");
+      expect(run.arguments, strict).toEqual([]);
+    }
+    expect(runGateStep("pass", { strict: "" }).status).toBe(0);
   });
 
   it("refuses a run whose verdict file is missing or names no known verdict", () => {

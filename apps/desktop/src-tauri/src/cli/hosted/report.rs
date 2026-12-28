@@ -115,25 +115,37 @@ impl Artifact {
 }
 
 pub(in crate::cli) fn read_artifact(dir: &Path) -> Result<Artifact, String> {
-    let text = super::super::read_last_scan(dir)?.ok_or("last-scan.json does not exist")?;
+    let text = super::super::saved_scan::read(dir)?.ok_or("last-scan.json does not exist")?;
     serde_json::from_str(&text).map_err(|error| error.to_string())
 }
 
+/// Creates the folder, or accepts an existing one that `find_config_dir` would trust. Another
+/// user can take the name while the hosted scan runs.
+fn claim_dir(dir: &Path) -> Result<(), String> {
+    match std::fs::create_dir(dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            std::fs::symlink_metadata(dir)
+                .is_ok_and(|metadata| {
+                    metadata.is_dir() && super::super::trusted_owner(&metadata, Path::new("."))
+                })
+                .then_some(())
+                .ok_or_else(|| ".sitecmd isn't a folder you own".into())
+        }
+        result => result.map_err(|error| error.to_string()),
+    }
+}
+
 fn write_artifact(dir: &Path, artifact: &Artifact) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    claim_dir(dir)?;
     let json = serde_json::to_string_pretty(artifact).map_err(|error| error.to_string())?;
-    crate::cli::export::write_file(dir, "last-scan.json", &json)?;
+    crate::cli::saved_scan::write(dir, &json)?;
     super::export::write(dir, &artifact.hosted)
 }
 
-pub(super) fn export_artifact(dir: &Path, artifact: &Artifact) -> bool {
-    match write_artifact(dir, artifact) {
-        Ok(()) => true,
-        Err(error) => {
-            eprintln!("Warning: failed to export scan results: {error}");
-            false
-        }
-    }
+pub(super) fn export_artifact(dir: &Path, artifact: &Artifact) -> Result<(), String> {
+    write_artifact(dir, artifact).inspect_err(|error| {
+        eprintln!("Warning: failed to export scan results: {}", clean(error));
+    })
 }
 
 #[derive(Serialize)]
@@ -262,7 +274,7 @@ pub(in crate::cli) fn local_diff_json(
     current: &ScanResult,
     previous: Option<&ScanResult>,
 ) -> Result<String, serde_json::Error> {
-    serde_json::to_string_pretty(&scan_view(
+    crate::terminal_text::json_pretty(&scan_view(
         &current.url,
         &current.mode,
         current.scan_type,
@@ -349,7 +361,7 @@ fn print_text(view: &View<'_>) {
         view.issues.iter().map(|issue| issue.severity),
     ));
     if let Some(diff) = &view.diff {
-        println!("SiteCMD diff - {}", view.url);
+        println!("SiteCMD diff - {}", clean(view.url));
         println!(
             "Previous open issues: {}",
             scan::severity_summary(diff.previous_counts)
@@ -378,7 +390,7 @@ fn print_text(view: &View<'_>) {
         return;
     }
 
-    println!("SiteCMD - {}", view.url);
+    println!("SiteCMD - {}", clean(view.url));
     println!("Open issues: {summary} ({} scan)\n", view.scan_type);
     print!("{}", scan::category_header());
     for category in &view.categories {
@@ -430,14 +442,14 @@ pub(super) fn finish(
     view.error = error.as_ref().map(|error| ErrorView { code: error.code() });
     let json = args
         .json
-        .then(|| serde_json::to_string_pretty(&view))
+        .then(|| crate::terminal_text::json_pretty(&view))
         .transpose()
         .map_err(|_| RequestFailed)?;
     if args.diff && baseline.is_none() && error.is_none() {
         eprintln!("{}", scan::NO_EARLIER_SCAN);
     }
     let exported =
-        args.categories.is_none() && dir.is_some_and(|dir| export_artifact(dir, &artifact));
+        args.categories.is_none() && dir.is_some_and(|dir| export_artifact(dir, &artifact).is_ok());
     if let Some(json) = json {
         println!("{json}");
     } else {
@@ -471,6 +483,23 @@ fn exit_code(view: &View<'_>, args: &ScanArgs) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_another_user_created_during_the_scan_is_refused() {
+        // Bug: The report is saved to a .sitecmd that appeared after the folder search.
+        let start = tempfile::tempdir().unwrap();
+        let dir = start.path().join(".sitecmd");
+        assert_eq!(claim_dir(&dir), Ok(()));
+        assert_eq!(claim_dir(&dir), Ok(()));
+        let link = start.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(claim_dir(&link).is_err());
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(claim_dir(Path::new("/usr")).is_err());
+        }
+    }
 
     #[test]
     fn clean_strips_bidirectional_format_characters_from_server_text() {

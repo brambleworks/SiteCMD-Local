@@ -24,6 +24,17 @@ pub struct CodeScanSkippedScopes {
     /// Bounded relative file locations and reasons for omitted rules constructs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_samples: Option<Vec<String>>,
+    /// Every committed folder and link that the walk doesn't read. Folders come first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub committed_paths: Vec<String>,
+    /// Source files that no rule analyzed, because their text looks like a bundled library or
+    /// minified code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_files: Vec<String>,
+    /// Source files left out because their names mark them as tests, examples, type
+    /// declarations or minified code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources_skipped_by_name: Vec<String>,
 }
 
 impl CodeScanSkippedScopes {
@@ -56,6 +67,7 @@ impl CodeScanSkippedScopes {
             sample_names: scopes.sample_names,
             rule_blocks_skipped: scopes.rule_blocks_skipped,
             rule_samples,
+            ..Self::default()
         })
     }
 }

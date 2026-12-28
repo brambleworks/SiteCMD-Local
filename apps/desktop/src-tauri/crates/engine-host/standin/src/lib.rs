@@ -26,6 +26,7 @@ const FIX_TEXT: &str = "Synthetic module guidance";
 
 enum Session {
     Audit(audit::PendingAudit),
+    Analyzing(Done),
     AuditPages(AuditReportPages),
     Quote,
     Patch(RelPath),
@@ -176,8 +177,21 @@ pub unsafe extern "C" fn session_continue(ptr: *mut u8, len: u32) -> *const u8 {
             Err(code) => error(code),
         };
     }
+    let mut analyze = None;
     let result = decoded.and_then(|(input, region)| match pending {
-        Some(Session::Audit(pending)) => pending.finish(input.answers, region),
+        Some(Session::Audit(pending)) => {
+            let files = pending.sources(&input.answers, region)?;
+            let done = pending.finish(input.answers, region)?;
+            if !files.is_empty() {
+                analyze = Some(files);
+                SESSION.replace(Some(Session::Analyzing(done.clone())));
+            }
+            Ok(done)
+        }
+        Some(Session::Analyzing(done)) => match input.answers.as_slice() {
+            [WantAnswer::AnalyzeFiles { .. }] => Ok(done),
+            _ => Err(ErrorCode::InvalidRequest),
+        },
         Some(Session::Quote) => match input.answers.as_slice() {
             [WantAnswer::File { body }] => {
                 let bytes = body
@@ -210,6 +224,14 @@ pub unsafe extern "C" fn session_continue(ptr: *mut u8, len: u32) -> *const u8 {
         },
         _ => Err(ErrorCode::InvalidRequest),
     });
+    if let Some(files) = analyze {
+        return answer(&Step::Wants {
+            wants: vec![Want::AnalyzeFiles {
+                files,
+                context: Default::default(),
+            }],
+        });
+    }
     finish(result)
 }
 

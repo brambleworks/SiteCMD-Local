@@ -1,4 +1,4 @@
-use super::project_listing::{list_project, ProjectListing};
+use super::project_listing::{list_project_until, ProjectListing};
 use crate::constants::CODE_SCAN_MAX_TEXT_BYTES;
 use crate::time::now_millis;
 pub(crate) use session_host::report::{
@@ -17,10 +17,13 @@ pub(crate) mod fingerprints;
 mod publication;
 mod report_format;
 mod report_views;
+mod unread_sources;
 
 pub(crate) use publication::{published_issue, published_report};
 pub use report_format::format_report;
-pub(crate) use report_format::{coverage_notes, escape_terminal_text, CoverageNotes};
+pub(crate) use report_format::{
+    artifact_uri, code_span, coverage_notes, escape_terminal_text, CoverageNotes,
+};
 pub use report_views::CodeScanReportFormat;
 pub(crate) use report_views::{CodeIssueView, CodeScanReportView};
 pub use sitecmd_protocol::code_domain::CodeScanDomain;
@@ -133,11 +136,12 @@ fn run_module_audit(
     if interrupt.is_triggered() {
         return Err(CodeScanError::Cancelled);
     }
-    let listing = list_project(root).map_err(|error| error.to_string())?;
+    let listing = list_project_until(root, &|| interrupt.is_triggered() || deadline.is_elapsed());
     if interrupt.is_triggered() {
         return Err(CodeScanError::Cancelled);
     }
     deadline.check()?;
+    let listing = listing.map_err(|error| error.to_string())?;
     let inputs = super::engine_facts::session_request(
         &listing,
         options.inspect_local_databases,

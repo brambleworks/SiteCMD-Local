@@ -37,7 +37,7 @@ mod evidence;
 /// Run a provider mask only when its required literal could be present. Route
 /// sessions prime the ASCII masks; Unicode masks need non-ASCII text with a required literal.
 // Bearer keeps an explicit whitespace set with non-ASCII members only in Unicode mode.
-static SECRET_PATTERNS: [SecretPattern; 11] = [
+static SECRET_PATTERNS: [SecretPattern; 12] = [
     secret_pattern!(
         &["bearer"],
         r#"(?i)(?-u:\b)(?P<bearer_scheme>bearer(?:[ \t-\r]+|%20|\+))(?P<bearer_body>(?:[^ \t-\r"'`<>()\[\]{},;&*\\]|\\u00(?:2[BF]|3D)|\\/){8,})"#,
@@ -57,7 +57,16 @@ static SECRET_PATTERNS: [SecretPattern; 11] = [
         r"(?i)(?-u:\b)(?P<prefix>gh[pousr]_|github_pat_)[A-Za-z0-9_]{12,}",
         "${prefix}***"
     ),
-    secret_pattern!(&["AKIA"], r"(?-u:\b)AKIA[0-9A-Z]{16}(?-u:\b)", "AKIA***"),
+    secret_pattern!(
+        &["AKIA", "ASIA"],
+        r"(?-u:\b)(?P<prefix>A[KS]IA)[0-9A-Z]{16}(?-u:\b)",
+        "${prefix}***"
+    ),
+    secret_pattern!(
+        &["sitecmd_pat_", "sitecmd_ci_", "sitecmd_cnx_"],
+        r"(?-u:\b)(?P<prefix>sitecmd_(?:pat|ci|cnx)_)[A-Za-z0-9_-]{8,}",
+        "${prefix}***"
+    ),
     secret_pattern!(
         &["sk-live", "sk-test", "sk_live", "sk_test", "rk-live", "rk-test", "rk_live", "rk_test"],
         r"(?i)(?P<boundary>^|(?-i:[^A-Za-z0-9_]))(?P<prefix>(?:sk|rk)[-_](?:live|test)[-_])[A-Za-z0-9]{12,}",
@@ -75,7 +84,7 @@ static SECRET_PATTERNS: [SecretPattern; 11] = [
     ),
     secret_pattern!(
         &["@"],
-        r"(?P<pair_scheme>(?:[A-Za-z][A-Za-z0-9+.-]*)?://)[^/\s:@]+:[^/\s@]+@(?P<pair_digest>sha256:)?",
+        r#"(?P<pair_scheme>(?:[A-Za-z][A-Za-z0-9+.-]*)?://)[^/\s:@]*:[^/\s@]+(?:@[^/\s@?#"'`<>,;]+)*@(?P<pair_digest>sha256:)?"#,
         "${pair_scheme}***:***@${pair_digest}"
     ),
     secret_pattern!(

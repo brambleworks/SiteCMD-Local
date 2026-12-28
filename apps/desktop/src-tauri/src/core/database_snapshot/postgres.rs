@@ -5,34 +5,19 @@ use sitecmd_protocol::engine_abi::{
     SchemaIndex, SchemaIndexExpression, SchemaSnapshot, SchemaSource,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio_postgres::types::ToSql;
 use tokio_postgres::{Client, Config as PostgresConfig, NoTls, Row, Transaction};
 
+const PRISMA_TABLE: &str = "_prisma_migrations";
 const POSTGRES_MAX_IDENTIFIER_BYTES: usize = 63;
 const POSTGRES_MAX_INDEX_KEYS: i16 = 32;
 
 pub(in crate::core) fn inspect_local_postgres_database(
     target: &PostgresTarget,
     drizzle: &DrizzleMigrations,
-    audit_deadline: Option<Instant>,
+    deadline: Instant,
 ) -> Option<SchemaSnapshot> {
-    inspect_with_timeout(
-        target,
-        drizzle,
-        crate::constants::POSTGRES_INSPECTION_TIMEOUT,
-        audit_deadline,
-    )
-}
-
-fn inspect_with_timeout(
-    target: &PostgresTarget,
-    drizzle: &DrizzleMigrations,
-    timeout: Duration,
-    audit_deadline: Option<Instant>,
-) -> Option<SchemaSnapshot> {
-    let deadline = Instant::now() + timeout;
-    let deadline = audit_deadline.map_or(deadline, |audit| audit.min(deadline));
     // A separate runtime lets the synchronous host wait without nesting Tokio runtimes.
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -59,11 +44,17 @@ fn inspect_with_timeout(
 }
 
 async fn inspect(target: &PostgresTarget, drizzle: &DrizzleMigrations) -> Option<SchemaSnapshot> {
-    let (mut client, connection) = postgres_config(&target.connection_url)
-        .ok()?
-        .connect(NoTls)
-        .await
-        .ok()?;
+    let mut opened = None;
+    for config in postgres_configs(&target.connection_url).ok()? {
+        match config.connect(NoTls).await {
+            Ok(connection) => opened = Some(connection),
+            Err(error) if nothing_answered(&error) => continue,
+            // The password goes to the first server that answers, and to no other.
+            Err(_) => {}
+        }
+        break;
+    }
+    let (mut client, connection) = opened?;
     // Drive the connection within the inspection future so expiry drops the socket.
     tokio::select! {
         biased;
@@ -92,9 +83,10 @@ async fn read_schema(
         .start()
         .await
         .ok()?;
-    // Deparse user-defined functions with their schema qualifiers.
+    // Deparse user-defined functions with their schema qualifiers. A row security policy could run
+    // another role's functions as this one, so PostgreSQL refuses such a table instead.
     transaction
-        .batch_execute("SET LOCAL search_path = pg_catalog")
+        .batch_execute("SET LOCAL search_path = pg_catalog; SET LOCAL row_security = off")
         .await
         .ok()?;
 
@@ -115,26 +107,16 @@ async fn read_schema(
 
     let migration_tables = table_rows
         .iter()
-        .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
-        .collect::<Vec<_>>();
+        .map(table_key)
+        .collect::<Option<Vec<_>>>()?;
 
-    let has_prisma_migrations_table = migration_tables
+    let prisma_table = migration_tables
         .iter()
-        .any(|(_, table_name)| table_name.eq_ignore_ascii_case("_prisma_migrations"));
-    let applied_prisma_migrations = if let Some((schema_name, _)) = migration_tables
-        .iter()
-        .find(|(_, table_name)| table_name.eq_ignore_ascii_case("_prisma_migrations"))
-    {
-        let rows = transaction
-            .query(
-                &format!(
-                    "SELECT migration_name FROM {}._prisma_migrations ORDER BY migration_name",
-                    quote_postgres_identifier(schema_name)
-                ),
-                &[],
-            )
-            .await
-            .ok()?;
+        .find(|(_, table_name)| table_name == PRISMA_TABLE);
+    let has_prisma_migrations_table = prisma_table.is_some();
+    let applied_prisma_migrations = if let Some(table) = prisma_table {
+        let query = format!("SELECT migration_name FROM {}", stored_rows(table));
+        let rows = transaction.query(&query, &[]).await.ok()?;
         let mut migrations = HashSet::new();
         for row in rows {
             migrations.insert(row.try_get::<_, String>(0).ok()?.to_ascii_lowercase());
@@ -154,18 +136,9 @@ async fn read_schema(
                     .is_none_or(|schema| namespace == schema)
         })
         .min_by_key(|(namespace, _)| namespace != "drizzle");
-    let applied_drizzle_migration_count = if let Some((schema_name, table_name)) = drizzle_table {
-        let row = transaction
-            .query_one(
-                &format!(
-                    "SELECT COUNT(*) FROM {}.{}",
-                    quote_postgres_identifier(schema_name),
-                    quote_postgres_identifier(table_name),
-                ),
-                &[],
-            )
-            .await
-            .ok()?;
+    let applied_drizzle_migration_count = if let Some(table) = drizzle_table {
+        let query = format!("SELECT COUNT(*) FROM {}", stored_rows(table));
+        let row = transaction.query_one(&query, &[]).await.ok()?;
         Some(row.try_get::<_, i64>(0).ok()?.max(0) as usize)
     } else {
         None
@@ -175,7 +148,7 @@ async fn read_schema(
         .iter()
         .filter(|key| {
             let (_, name) = key;
-            !name.eq_ignore_ascii_case("_prisma_migrations")
+            name != PRISMA_TABLE
                 && !name.eq_ignore_ascii_case(DEFAULT_TABLE)
                 && drizzle_table != Some(*key)
         })
@@ -339,11 +312,41 @@ fn table_key(row: &Row) -> Option<TableKey> {
     Some((row.try_get(0).ok()?, row.try_get(1).ok()?))
 }
 
-fn postgres_config(connection_url: &str) -> Result<PostgresConfig, String> {
-    let mut config =
-        crate::core::database_targets::validated_local_postgres_config(connection_url)?;
-    config.connect_timeout(crate::constants::CODE_SCAN_DATABASE_CONNECT_TIMEOUT);
-    Ok(config)
+fn nothing_answered(error: &dyn std::error::Error) -> bool {
+    use std::io::ErrorKind::{
+        AddrNotAvailable, ConnectionRefused, HostUnreachable, NetworkUnreachable, TimedOut,
+    };
+    error
+        .source()
+        .and_then(|source| source.downcast_ref::<std::io::Error>())
+        .is_some_and(|error| {
+            matches!(
+                error.kind(),
+                AddrNotAvailable
+                    | ConnectionRefused
+                    | HostUnreachable
+                    | NetworkUnreachable
+                    | TimedOut
+            )
+        })
+}
+
+fn postgres_configs(connection_url: &str) -> Result<Vec<PostgresConfig>, String> {
+    let mut configs = crate::core::database_targets::local_postgres_connections(connection_url)?;
+    for config in &mut configs {
+        config.connect_timeout(crate::constants::CODE_SCAN_DATABASE_CONNECT_TIMEOUT);
+    }
+    Ok(configs)
+}
+
+/// All rows of a table. PostgreSQL samples only stored rows, so it refuses a view that took the
+/// table's name since it was listed, and that could run its owner's functions as this role.
+fn stored_rows((schema, table): &TableKey) -> String {
+    format!(
+        "ONLY {}.{} TABLESAMPLE SYSTEM (100)",
+        quote_postgres_identifier(schema),
+        quote_postgres_identifier(table)
+    )
 }
 
 fn quote_postgres_identifier(value: &str) -> String {
@@ -354,7 +357,7 @@ fn quote_postgres_identifier(value: &str) -> String {
 mod tests {
     use crate::constants::CODE_SCAN_DATABASE_CONNECT_TIMEOUT;
     use crate::core::database_snapshot::postgres::{
-        inspect_local_postgres_database, inspect_with_timeout, lowered_column, postgres_config,
+        inspect_local_postgres_database, lowered_column, postgres_configs,
     };
     use crate::core::database_snapshot::DrizzleMigrations;
     use crate::core::database_targets::PostgresTarget;
@@ -368,46 +371,38 @@ mod tests {
 
         const SHORT: Duration = Duration::from_millis(200);
         const HARNESS_TIMEOUT: Duration = Duration::from_secs(3);
-        for audit_expires_first in [false, true] {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let target = PostgresTarget {
-                absolute_path: PathBuf::from("/tmp/.env.local"),
-                relative_path: ".env.local".into(),
-                connection_url: format!(
-                    "postgres://{}?sslmode=disable",
-                    listener.local_addr().unwrap()
-                ),
-                database_name: None,
-                host: None,
-            };
-            let inspection = tokio::task::spawn_blocking(move || {
-                let (timeout, audit_deadline) = if audit_expires_first {
-                    (HARNESS_TIMEOUT * 2, Some(Instant::now() + SHORT))
-                } else {
-                    (SHORT, None)
-                };
-                inspect_with_timeout(
-                    &target,
-                    &DrizzleMigrations::default(),
-                    timeout,
-                    audit_deadline,
-                )
-            });
-            let test_deadline = Instant::now() + HARNESS_TIMEOUT;
-            let startup = tokio::time::timeout_at(test_deadline.into(), async {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut startup = Vec::new();
-                stream.read_to_end(&mut startup).await.unwrap();
-                startup
-            })
-            .await
-            .expect("the inspection closes the socket before the server times out");
-            assert!(
-                !startup.is_empty(),
-                "the client initiated the startup handshake"
-            );
-            assert!(inspection.await.unwrap().is_none());
-        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = PostgresTarget {
+            absolute_path: PathBuf::from("/tmp/.env.local"),
+            relative_path: ".env.local".into(),
+            connection_url: format!(
+                "postgres://{}?sslmode=disable",
+                listener.local_addr().unwrap()
+            ),
+            database_name: None,
+            host: None,
+        };
+        let inspection = tokio::task::spawn_blocking(move || {
+            inspect_local_postgres_database(
+                &target,
+                &DrizzleMigrations::default(),
+                Instant::now() + SHORT,
+            )
+        });
+        let test_deadline = Instant::now() + HARNESS_TIMEOUT;
+        let startup = tokio::time::timeout_at(test_deadline.into(), async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut startup = Vec::new();
+            stream.read_to_end(&mut startup).await.unwrap();
+            startup
+        })
+        .await
+        .expect("the inspection closes the socket before the server times out");
+        assert!(
+            !startup.is_empty(),
+            "the client initiated the startup handshake"
+        );
+        assert!(inspection.await.unwrap().is_none());
     }
 
     #[test]
@@ -466,11 +461,44 @@ mod tests {
 
     #[test]
     fn postgres_inspection_applies_a_connection_deadline_before_connecting() {
-        let config = postgres_config("postgres://localhost/sitecmd").expect("postgres config");
+        let configs = postgres_configs("postgres://localhost/sitecmd").expect("postgres config");
 
+        assert_eq!(configs.len(), 2);
+        for config in configs {
+            assert_eq!(
+                config.get_connect_timeout(),
+                Some(&CODE_SCAN_DATABASE_CONNECT_TIMEOUT),
+            );
+        }
+    }
+
+    #[test]
+    fn a_password_goes_only_to_the_first_server_that_answers() {
+        // Bug: When a server turned the login down, the next address of the URL got the password.
+        use std::net::TcpListener;
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let [first, second] = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+        let port = |server: &TcpListener| server.local_addr().unwrap().port();
+        let ports = [&closed, &first, &second].map(port);
+        drop(closed);
+        let answers = std::thread::spawn(move || first.accept().map(drop));
+        let hosts = ports.map(|port| format!("127.0.0.1:{port}")).join(",");
+        let target = PostgresTarget {
+            absolute_path: PathBuf::from("/tmp/.env.local"),
+            relative_path: ".env.local".into(),
+            connection_url: format!("postgres://user:pw@{hosts}/app"),
+            database_name: None,
+            host: None,
+        };
+        let deadline = crate::core::database_snapshot::inspection_deadline(None);
+        let snapshot =
+            inspect_local_postgres_database(&target, &DrizzleMigrations::default(), deadline);
+        assert!(snapshot.is_none());
+        answers.join().unwrap().unwrap();
+        second.set_nonblocking(true).unwrap();
         assert_eq!(
-            config.get_connect_timeout(),
-            Some(&CODE_SCAN_DATABASE_CONNECT_TIMEOUT),
+            second.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
         );
     }
 
@@ -488,7 +516,7 @@ mod tests {
                     host: None,
                 },
                 &DrizzleMigrations::default(),
-                None,
+                crate::core::database_snapshot::inspection_deadline(None),
             )
         });
         assert!(result.is_none());

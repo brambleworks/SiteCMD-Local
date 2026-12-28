@@ -54,7 +54,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<String, String> {
         load_ms,
     };
     if let Some(path) = save {
-        std::fs::write(&path, embedded_module()).map_err(|error| {
+        super::export::write_report_file(&path, embedded_module(), None).map_err(|error| {
             format!("Could not write the engine to the file named by --save: {error}")
         })?;
     }

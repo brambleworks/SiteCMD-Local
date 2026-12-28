@@ -64,7 +64,17 @@ Exit codes:
 - README.md documents every dispatched command, and every command and flag it documents exists
   in the parsers: `/tools/scripts/lib/cli-documentation.mjs`, tested in
   `/tools/scripts/cli-documentation.test.mjs`. A new command or flag needs a README.md entry.
+- Errors go through `print_error` in `src/main.rs`, which cleans them for terminals and CI logs. See
+  `errors_from_a_project_config_cannot_start_a_runner_command` in `tests/local_scan.rs`.
+- The README and the npm package page run `npx @sitecmd/cli`, because another publisher owns the npm
+  package named `sitecmd`: `/tools/scripts/lib/cli-documentation.mjs`.
 - A message that tells the reader to run `sitecmd <name>` names a dispatched subcommand:
+  `/tools/scripts/lib/guardrail-cli-surface-rules.mjs`.
+- Tests that save or read a scan set the home folder through `tests/support/saved_scan.rs`, so they
+  never write to the real one (convention, not checked).
+- `scan --help` says that `--json` skips the saved files only for local sites, and `gate --help` names
+  every key that `--outputs` writes: `src/help.rs`.
+- A change to help text updates its snapshots in `/tools/scripts/cli-smoke.mjs`:
   `/tools/scripts/lib/guardrail-cli-surface-rules.mjs`.
 - `scan` has no `--type` option; categories go through `--categories` with the ten category keys:
   `src/tests.rs`.

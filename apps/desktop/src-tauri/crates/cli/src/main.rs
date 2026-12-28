@@ -428,6 +428,14 @@ pub(crate) fn build_runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Runtime::new().expect("failed to build tokio runtime")
 }
 
+/// Print an error without the text in it that a terminal or a CI runner would obey.
+pub(crate) fn print_error(error: impl std::fmt::Display) {
+    eprintln!(
+        "{}",
+        sitecmd_runtime::terminal_text::clean_lines(&error.to_string())
+    );
+}
+
 /// Writes reports to stdout and refusals to stderr. Exit code 2 distinguishes
 /// command refusal from the gate's exit code 1 merge block.
 fn report(outcome: Result<String, String>) -> ExitCode {
@@ -437,7 +445,7 @@ fn report(outcome: Result<String, String>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("Error: {}", error);
+            print_error(format_args!("Error: {error}"));
             ExitCode::from(2)
         }
     }
@@ -507,12 +515,14 @@ fn main() -> ExitCode {
             Ok(args) => match init::run(args) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
-                    eprintln!("Error: {}", e);
+                    print_error(format_args!("Error: {e}"));
                     ExitCode::from(2)
                 }
             },
             Err(e) => {
-                eprintln!("Error: {}\nRun `sitecmd init --help` for usage.", e);
+                print_error(format_args!(
+                    "Error: {e}\nRun `sitecmd init --help` for usage."
+                ));
                 ExitCode::from(2)
             }
         },
@@ -547,13 +557,15 @@ fn main() -> ExitCode {
                 match rt.block_on(fix::run(args)) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(e) => {
-                        eprintln!("Error: {}", e);
+                        print_error(format_args!("Error: {e}"));
                         ExitCode::from(2)
                     }
                 }
             }
             Err(e) => {
-                eprintln!("Error: {}\nRun `sitecmd fix --help` for usage.", e);
+                print_error(format_args!(
+                    "Error: {e}\nRun `sitecmd fix --help` for usage."
+                ));
                 ExitCode::from(2)
             }
         },
@@ -564,13 +576,15 @@ fn main() -> ExitCode {
                 match rt.block_on(watch::run(args)) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(e) => {
-                        eprintln!("Error: {}", e);
+                        print_error(format_args!("Error: {e}"));
                         ExitCode::from(2)
                     }
                 }
             }
             Err(e) => {
-                eprintln!("Error: {}\nRun `sitecmd watch --help` for usage.", e);
+                print_error(format_args!(
+                    "Error: {e}\nRun `sitecmd watch --help` for usage."
+                ));
                 ExitCode::from(2)
             }
         },
@@ -581,13 +595,15 @@ fn main() -> ExitCode {
                 match rt.block_on(check::run(args)) {
                     Ok(code) => ExitCode::from(code),
                     Err(e) => {
-                        eprintln!("Error: {}", e);
+                        print_error(format_args!("Error: {e}"));
                         ExitCode::from(2)
                     }
                 }
             }
             Err(e) => {
-                eprintln!("Error: {}\nRun `sitecmd check --help` for usage.", e);
+                print_error(format_args!(
+                    "Error: {e}\nRun `sitecmd check --help` for usage."
+                ));
                 ExitCode::from(2)
             }
         },
@@ -603,7 +619,9 @@ fn main() -> ExitCode {
                 }
             }
             Err(e) => {
-                eprintln!("Error: {}\nRun `sitecmd connected --help` for usage.", e);
+                print_error(format_args!(
+                    "Error: {e}\nRun `sitecmd connected --help` for usage."
+                ));
                 ExitCode::from(2)
             }
         },
@@ -611,7 +629,9 @@ fn main() -> ExitCode {
         "deploy" => match parse_deploy_args(argv) {
             Ok(args) => report(build_runtime().block_on(connected_submit::run_deploy(args))),
             Err(e) => {
-                eprintln!("Error: {}\nRun `sitecmd deploy --help` for usage.", e);
+                print_error(format_args!(
+                    "Error: {e}\nRun `sitecmd deploy --help` for usage."
+                ));
                 ExitCode::from(2)
             }
         },
@@ -623,12 +643,14 @@ fn main() -> ExitCode {
                     ExitCode::from(code)
                 }
                 Err(e) => {
-                    eprintln!("Error: {}", e);
+                    print_error(format_args!("Error: {e}"));
                     ExitCode::from(2)
                 }
             },
             Err(e) => {
-                eprintln!("Error: {}\nRun `sitecmd gate --help` for usage.", e);
+                print_error(format_args!(
+                    "Error: {e}\nRun `sitecmd gate --help` for usage."
+                ));
                 ExitCode::from(2)
             }
         },
@@ -639,10 +661,10 @@ fn main() -> ExitCode {
         }
 
         t => {
-            eprintln!(
+            print_error(format_args!(
                 "Error: {}\nRun `sitecmd --help` for available commands.",
                 unknown_command_or_option(t)
-            );
+            ));
             ExitCode::from(2)
         }
     }
@@ -670,7 +692,7 @@ fn dispatch_scan_with(
                     {
                         println!("{}", error.json());
                     } else {
-                        eprintln!("{error}");
+                        print_error(error);
                     }
                     ExitCode::from(sitecmd_runtime::cli::hosted::HostedError::EXIT_CODE)
                 }
@@ -680,13 +702,15 @@ fn dispatch_scan_with(
                     if std::io::stderr().is_terminal() {
                         eprint!("\r\x1b[K");
                     }
-                    eprintln!("Scan failed: {}", e);
+                    print_error(format_args!("Scan failed: {e}"));
                     ExitCode::from(2)
                 }
             }
         }
         Err(e) => {
-            eprintln!("Error: {}\nRun `sitecmd scan --help` for usage.", e);
+            print_error(format_args!(
+                "Error: {e}\nRun `sitecmd scan --help` for usage."
+            ));
             ExitCode::from(2)
         }
     }

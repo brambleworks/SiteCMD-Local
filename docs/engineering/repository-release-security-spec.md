@@ -56,10 +56,15 @@ Configure these controls before making the repository public:
   to the job that needs them.
 
 `.github/repository-protection.json` is the contract for the first three
-bullets and the two rulesets; `pnpm protection:check` proves every required
+bullets and the three rulesets; `pnpm protection:check` proves every required
 check comes from a workflow that runs on every pull request, and
 `pnpm protection:check:live` reads the repository through `gh api` and fails
 on any drift. Run the live check after every settings change and quarterly.
+
+GitHub runs a release tag with the workflow file from the tagged commit, so that
+file can't decide who may release. `restrict-release-tag-creation` lets only
+organization owners create a `v*` tag. It's a separate ruleset because a bypass
+applies to a whole ruleset, and nobody may move or delete a release tag.
 
 There is no routine bypass. A break-glass action is limited to an active security
 or release incident, must be recorded, and must restore the normal controls
@@ -210,12 +215,14 @@ It also creates the GitHub Release for the tag, carrying the changelog notes
 and the signed `SHA256SUMS` and `SHA256SUMS.minisig`; the binaries stay on R2.
 Finally it records a build provenance attestation for every published
 artifact and the checksum manifest with `actions/attest-build-provenance`;
-`gh attestation verify <file> --repo brambleworks/SiteCMD-Local` reads it. The
-attestation names the workflow run that published the bytes. It is not a
+`gh attestation verify` reads it, with the options in the README that name this
+workflow and the release's tag. The attestation names the workflow run that published the bytes. It is not a
 reproducible-build proof.
 
 Publication stops if a platform is missing, an existing immutable object has
-different bytes, or any expected hash or signature differs.
+different bytes, or any expected hash or signature differs. It also stops when
+clients already get a newer version, so a rerun of an old release can't move
+them back.
 
 ## External configuration
 

@@ -24,6 +24,7 @@ use super::connected::{
     audit_checkout, build_candidate_snapshot, checkout_root, read_ci_token, CheckoutAudit,
 };
 use super::{settle, ConnectStop};
+use crate::terminal_text::clean_service_text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubmitArgs {
@@ -182,7 +183,7 @@ async fn submit(
         format!("  deployment: {deployment}"),
         format!(
             "  service status: {}",
-            receipt.status.as_deref().unwrap_or("not stated")
+            clean_service_text(receipt.status.as_deref().unwrap_or("not stated"))
         ),
     ];
     if let Some(event_sequence) = receipt.event_sequence {
@@ -338,12 +339,12 @@ async fn deploy(
     } else {
         "retained as history"
     };
-    Ok(format!(
+    Ok(clean_service_text(&format!(
         "{outcome} deployment {} ({}); ordering {}, {currency}.",
         receipt.deployment.provider_deployment_id,
         receipt.deployment.commit_sha,
         receipt.deployment.ordering,
-    ))
+    )))
 }
 
 fn prepare_actions_commit(deployment: &mut DeploymentFacts, checkout: &Path) -> Result<(), String> {
@@ -518,7 +519,7 @@ fn next_action(error: &ConnectedServiceError, token_env: &str) -> Option<String>
             .as_ref()
             .and_then(|details| details.pointer("/issued/id"))
             .and_then(serde_json::Value::as_str)
-            .map(|id| format!(" ({id})"))
+            .map(|id| format!(" ({})", clean_service_text(id)))
             .unwrap_or_default();
         return Some(format!(
             "This request already created a secret{issued}, which is shown only once. Revoke it in the SiteCMD dashboard and create a new one."

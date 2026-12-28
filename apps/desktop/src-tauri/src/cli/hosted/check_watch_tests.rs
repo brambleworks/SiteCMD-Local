@@ -16,7 +16,7 @@ fn baseline(dir: &Path, origin: &str) {
             "severity": "high", "occurrences": 1
         }]
     }});
-    std::fs::write(dir.join("last-scan.json"), artifact.to_string()).unwrap();
+    crate::cli::saved_scan::write(dir, &artifact.to_string()).unwrap();
 }
 
 async fn check(
@@ -205,6 +205,80 @@ async fn strict_requests_a_fresh_scan() {
     assert!(requests[1]
         .to_ascii_lowercase()
         .contains("\r\nidempotency-key: "));
+}
+
+#[tokio::test]
+async fn strict_names_new_issues_when_the_severity_gate_fails() {
+    // Bug: The severity gate hides a new issue that the saved baseline then absorbs.
+    let mut answers = vec![site_page(), started(), ok(applied())];
+    answers.extend(report_pages(
+        FINISHED,
+        json!([
+            group("seo.title", "seo", "high"),
+            group("seo.description", "seo", "medium")
+        ]),
+    ));
+    let (origin, requests) = respond_in_sequence_with_headers(answers).await;
+    let dir = tempfile::tempdir().unwrap();
+    baseline(dir.path(), &origin);
+    let mut output = Vec::new();
+    assert_eq!(
+        check(&origin, dir.path(), true, Some(Severity::High), &mut output).await,
+        Ok(1)
+    );
+    requests.await.unwrap();
+    let output = String::from_utf8(output).unwrap();
+    assert!(
+        output.contains("1 open issue at or above high")
+            && output.contains("  [Medium] seo.description - "),
+        "{output}"
+    );
+}
+
+#[tokio::test]
+async fn a_strict_check_refuses_a_baseline_of_another_site() {
+    // Bug: A checkout that names another site turned the check into a first run, which passed and
+    // replaced the baseline.
+    for saved in [
+        json!({"hosted": {
+            "connectOrigin": "https://connect.example", "siteId": "site_b", "scanId": "hs_old",
+            "url": TARGET, "timestamp": PREVIOUS, "issues": []
+        }}),
+        json!({"url": "http://localhost:3000/", "issues": []}),
+    ] {
+        let local = saved.get("hosted").is_none();
+        let mut answers = vec![site_page()];
+        if !local {
+            answers.extend([started(), ok(applied())]);
+            answers.extend(report_pages(
+                FINISHED,
+                json!([group("seo.title", "seo", "high")]),
+            ));
+        }
+        let (origin, requests) = respond_in_sequence_with_headers(answers).await;
+        let dir = tempfile::tempdir().unwrap();
+        crate::cli::saved_scan::write(dir.path(), &saved.to_string()).unwrap();
+        let result = check(&origin, dir.path(), true, None, &mut Vec::new()).await;
+        assert_eq!(result, Err(HostedError::OtherBaseline));
+        requests.await.unwrap();
+        let kept = crate::cli::saved_scan::read(dir.path()).unwrap();
+        assert_eq!(kept, Some(saved.to_string()));
+    }
+}
+
+#[tokio::test]
+async fn a_strict_check_needs_its_baseline_saved() {
+    // Bug: A committed folder named issues.md stopped the export before the baseline, and the
+    // check passed as a first run each time.
+    let mut answers = vec![site_page(), started(), ok(applied())];
+    answers.extend(report_pages(FINISHED, json!([])));
+    let (origin, requests) = respond_in_sequence_with_headers(answers).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("issues.md")).unwrap();
+    let result = check(&origin, dir.path(), true, None, &mut Vec::new()).await;
+    assert_eq!(result, Err(HostedError::BaselineNotSaved));
+    requests.await.unwrap();
+    assert!(report::read_artifact(dir.path()).is_ok());
 }
 
 fn exhausted() -> Reply {

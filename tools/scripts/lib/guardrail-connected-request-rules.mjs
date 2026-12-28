@@ -1,12 +1,34 @@
 // Unchecked request bodies and transitive serializers could send customer text.
 import { createHash } from "node:crypto";
 import { wireIndex, wireFields, closing } from "./guardrail-rust-wire-index.mjs";
-import { stripComments } from "./guardrail-source-text.mjs";
+import { stripComments, stripNonCode } from "./guardrail-source-text.mjs";
 import { RUST_WORKSPACE } from "./guardrail-protocol-contents-rules.mjs";
 
 const BASE = `${RUST_WORKSPACE}/`;
 const primitives = new Set("bool u8 u16 u32 u64 i64 f64 Option Vec".split(" "));
-const localOnly = new Set("summary tool_output stdout stderr source_line".split(" "));
+// Protocol-level field ban for finding content and local source geography.
+export const BANNED_WIRE_MEMBERS = [
+  "raw_data",
+  "detail_json",
+  "fix_prompt",
+  "manual_fix",
+  "why_it_matters",
+  "confidence_reason",
+  "description",
+  "title",
+  "evidence",
+  "excerpt",
+  "snippet",
+  "file_path",
+  "absolute_path",
+  "line_number",
+];
+/** A serde attribute that gives one field or variant another name. `rename_all` is not one. */
+export const RENAMED = /\brename\s*[=(]/;
+const localOnly = new Set([
+  ...BANNED_WIRE_MEMBERS,
+  ..."summary tool_output stdout stderr source_line".split(" "),
+]);
 const digest = (source) => createHash("sha256").update(source).digest("hex");
 // These reviewed serializers are the only private string storage on the wire.
 const trusted = new Map([
@@ -79,9 +101,11 @@ export function connectedRequestFailures(files, read, extraRoots) {
         let source = stripComments(read(file), file);
         const tests =
           /#\[cfg\(test\)\]\s*(?:#\[path[^\n]+\]\s*|)(?:pub(?:\([^)]*\)|)\s+|)mod\s+\w+\s*([;{])/g;
-        for (const match of [...source.matchAll(tests)].reverse()) {
+        // Strings are blanked first, because one can hold text that looks like a test module.
+        const code = stripNonCode(source, file);
+        for (const match of [...code.matchAll(tests)].reverse()) {
           const start = match.index + match[0].length;
-          const end = match[1] === "{" ? closing(source, start) + 1 : start;
+          const end = match[1] === "{" ? closing(code, start) + 1 : start;
           source = source.slice(0, match.index) + source.slice(end);
         }
         return [file, source];
@@ -149,8 +173,9 @@ export function connectedRequestFailures(files, read, extraRoots) {
       failures.push(`${parent}: uses unaudited wire type ${declaration.key}`);
       return;
     }
-    if (/serialize_with\s*=|serde\([^)]*\b(?:with|into|try_from)\s*=/.test(body + attrs))
+    if (/\b(?:serialize_with|with|into|try_from)\s*=/.test(body + attrs))
       failures.push(`${file}: ${name} overrides its wire serializer`);
+    if (RENAMED.test(body + attrs)) failures.push(`${file}: ${name} renames a wire field`);
     for (const field of wireFields(declaration)) {
       const label = `${file}: ${name}${field.name ? `.${field.name}` : ""}`;
       if (localOnly.has(field.name)) failures.push(`${label} is local-only data`);

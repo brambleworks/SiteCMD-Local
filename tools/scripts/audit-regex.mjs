@@ -151,6 +151,10 @@ const ALLOWED_SAFE_REGEX_FALSE_POSITIVES = new Map([
     String.raw`^([a-z0-9-]+:)+`,
     "guardrail-tailwind-removal variant-prefix stripper over single class tokens; the ':' delimiter makes each repetition unambiguous (linear).",
   ],
+  [
+    String.raw`\$\{\{(?:'[^']*'|[^'}]|\}(?!\}))*\}\}`,
+    "guardrail-workflow-layout-rules expression matcher over repo workflows; the first character picks the alternative, so it matches one way.",
+  ],
 ]);
 
 function scriptKindFor(file) {

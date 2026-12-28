@@ -40,7 +40,8 @@ fn scan_help() -> String {
             "  --diff                  Compare with last scan (cannot combine with --categories)\n",
             "  --env <NAME>            Use a named environment URL from config\n",
             "  --fail-on <SEV>         Exit 1 if an open issue is at or above SEV (critical, high, medium, low)\n",
-            "  --json                  Output JSON to stdout (skips local scan file export)\n",
+            "  --json                  Output JSON to stdout. A local site's scan isn't saved. A public site's\n",
+            "                          scan is saved and is what the next `check --strict` compares with\n",
             "  --output json           Alias for --json (legacy compat)\n",
             "  --timeout <SECS>        Time limit for local page fetches (default: 30)\n",
             "  --categories <LIST>     Filter results: {},\n",
@@ -208,7 +209,7 @@ Options:\n  \
   --fail-on <LEVEL>       Fail on new findings at or above this severity:\n                          critical, high (default), medium, low\n  \
   --strict                Also fail on findings the service cannot rule out\n                          as a detector or corpus change\n  \
   --path <PATH>           Git repository root (default: current checkout's root)\n  \
-  --outputs <FILE>        Write verdict=pass, fail or inactive and new=<N>\n                          for a workflow to read\n  \
+  --outputs <FILE>        Write verdict=pass, fail or inactive, new=<N> and\n                          coverage=complete or incomplete for a workflow\n                          to read\n  \
   --help, -h              Show this help\n\n\
 Audits the checkout, then asks the service which findings are new against the\n\
 baseline. Exit code 1 means the merge is blocked, 2 means the gate could not\n\

@@ -31,6 +31,10 @@ npx @sitecmd/cli login
 npx @sitecmd/cli scan --url https://example.com
 ```
 
+`npx` uses the `node_modules` folder and the `.npmrc` file of the folder you run it in, so a
+checkout can choose which program runs. To audit code you don't trust, use the standalone binary,
+or run `npx` from another folder and pass the path of the checkout.
+
 `audit` runs Code Scan on a source checkout. Local Code Scan is free and needs
 no account, license, local database, or connected-service credential. Public
 sites use SiteCMD's hosted scanner: run `sitecmd login`, or set
@@ -101,7 +105,7 @@ lockfile names:
 
 ```bash
 npm install --save-dev @sitecmd/cli
-npx sitecmd audit . --format github --fail-on high
+npx @sitecmd/cli audit . --format github --fail-on high
 ```
 
 Two GitHub Actions ship in this repository:
@@ -144,6 +148,10 @@ permissions:
   contents: read
   id-token: write
 
+concurrency:
+  group: sitecmd-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   sitecmd:
     runs-on: ubuntu-latest
@@ -153,7 +161,6 @@ jobs:
           persist-credentials: false
       - uses: brambleworks/SiteCMD-Local/.github/actions/setup-sitecmd@02710ea860eb85a232ea2c11432e4bbd7a152283 # v2.3.0
         id: install
-        if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
         with:
           version: "2.4.0"
       - name: Check the baseline
@@ -162,6 +169,9 @@ jobs:
           SITECMD_CI_TOKEN: ${{ secrets.SITECMD_CI_TOKEN }}
           SITECMD_CONNECTION: ${{ secrets.SITECMD_CONNECTION }}
         run: sitecmd gate
+      - name: Audit a fork
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: sitecmd audit . --format github --fail-on high
       - name: Submit findings
         if: ${{ !cancelled() && github.event_name == 'push' && steps.install.outcome == 'success' }}
         env:
@@ -170,11 +180,29 @@ jobs:
         run: sitecmd connected --submit --deployment-id "github-${GITHUB_RUN_ID}" --commit "$GITHUB_SHA"
 ```
 
+The `concurrency` group stops the run for an older commit when you push a newer
+one. Otherwise, the older run could finish last and replace the newer findings. Don't
+re-run an old run on your default branch, for the same reason.
+
+GitHub doesn't give a pull request from a fork your secrets, so the gate can't
+compare it with your baseline. The workflow audits it instead, and fails on every
+finding of high severity or above, including the ones your project already had.
+
+A pull request can change what checks it. The gate and the audit read suppressions
+from the pull request's own `.sitecmd/config.json`, and a pull request from your
+repository also runs its own copy of the workflow. If you rely on this check,
+list `/.sitecmd/`, `/.github/` and, if you install the CLI from npm,
+`package.json` and its lockfile in a
+[CODEOWNERS file](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
+and require review from code owners on your default branch.
+
 ## Where your data lives
 
 Source-processing code in this repository runs on the execution host: your
 machine for the CLI, or the CI runner executing an action. SiteCMD does not
-upload source code or raw file paths from that host to its connected service.
+upload source code or raw file paths from that host to its connected service, with
+one exception: `sitecmd connect` sends the site's address, the repository's name,
+its default branch, and the path of the workflow file you choose.
 CLI reports contain file and line
 metadata without source text or source-derived digests. Human CLI summaries
 also omit excerpts. Code findings return the rule, file, and line with
@@ -186,8 +214,8 @@ Ordinary audits do not read local dotenv values or open database files or
 connections. `--inspect-local-databases` opts that run into local dotenv target
 discovery and read-only inspection of schema and migration metadata, never
 application table rows. SQLite targets must be inside the audited project;
-every PostgreSQL host must resolve to loopback or a local Unix socket. Remote
-targets are rejected.
+every PostgreSQL host must be `localhost`, `127.0.0.1`, `::1` or a local Unix
+socket. Remote targets are rejected.
 
 That claim is checkable rather than asserted, which is the reason this
 repository is public:
@@ -252,9 +280,16 @@ sha256sum -c --ignore-missing SHA256SUMS
 ```
 
 Releases published by the release workflow carry a Sigstore build-provenance
-attestation; verify one with
-`gh attestation verify <file> --repo brambleworks/SiteCMD-Local`. Releases
-back-filled by hand before the workflow change carry none.
+attestation. Name the release workflow and the release's tag, so that no other
+workflow's attestation counts:
+
+```bash
+gh attestation verify <file> --repo brambleworks/SiteCMD-Local \
+  --signer-workflow brambleworks/SiteCMD-Local/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
+```
+
+Releases back-filled by hand before the workflow change carry none.
 
 ## Documentation
 

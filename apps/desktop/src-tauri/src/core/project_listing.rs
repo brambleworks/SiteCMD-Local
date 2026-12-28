@@ -1,8 +1,9 @@
 //! Bounded inventories of local project trees.
 
+use crate::core::git::{checkout_top, folded_path, index_path, index_paths};
 use crate::core::safe_fs::{
-    open_project_dir, open_project_subdir, project_path_is_symlink, project_path_type,
-    read_project_path,
+    open_project_dir, open_project_parent, open_project_subdir, project_path_is_symlink,
+    project_path_type, read_project_path,
 };
 use crate::core::scan_scope::{has_git_entry, GitignoreChain};
 use cap_fs_ext::DirExt;
@@ -15,6 +16,7 @@ use sitecmd_protocol::project_paths::{ListedPaths, OmittedPaths, ProjectPaths};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::{fs, io};
 
 mod file_order;
@@ -35,6 +37,8 @@ pub enum ListingError {
     Entry(io::Error),
     #[error("Code Scan stopped because the project folder is nested deeper than {0} directories. Choose a smaller project root or exclude generated folders.")]
     Depth(usize),
+    #[error("Code Scan stopped before it listed the whole project.")]
+    Stopped,
     #[error("Code Scan stopped after reaching the {0} project-file budget for directory traversal. Choose a smaller project root or exclude generated folders.")]
     Files(usize),
 }
@@ -50,6 +54,8 @@ pub struct ProjectListing {
     omitted: HashMap<PathBuf, HashSet<OsString>>,
     native_aliases: HashMap<RelPath, PathBuf>,
     skipped_scopes: SkippedScopes,
+    unread_committed: Vec<String>,
+    index: GitIndex,
     #[cfg(test)]
     traversal_limits: (usize, usize),
 }
@@ -102,6 +108,13 @@ impl ProjectListing {
         self.paths().safe_directory(path)
     }
 
+    /// Look a file up through the opened project folder, following no link in its path.
+    pub(super) fn regular_file(&self, path: &Path) -> Option<cap_std::fs::Metadata> {
+        let (parent, name) = open_project_parent(&self.dir, path).ok()?;
+        let metadata = parent.symlink_metadata(name).ok()?;
+        metadata.is_file().then_some(metadata)
+    }
+
     pub(super) fn read_relative_file(&self, path: &Path, limit: u64) -> io::Result<Vec<u8>> {
         read_project_path(&self.dir, path, limit)
     }
@@ -118,6 +131,32 @@ impl ProjectListing {
 
     pub(super) fn audit_skipped_scopes(&self) -> SkippedScopes {
         self.skipped_scopes.clone()
+    }
+
+    /// Committed folders that the walk skipped, then links, each nearest the root first.
+    pub(super) fn unread_committed(&self) -> &[String] {
+        &self.unread_committed
+    }
+
+    /// True when the audit needed Git's index and this checkout's couldn't be read.
+    pub(super) fn index_unavailable(&self) -> bool {
+        self.index.is_unavailable(&self.root)
+    }
+
+    /// Whether Git's index holds the file, or an error when there is no index to ask.
+    pub(super) fn tracks(&self, path: &Path) -> io::Result<bool> {
+        self.index
+            .holds(&self.root, path, false)
+            .ok_or_else(|| io::Error::other("Git index could not be read"))
+    }
+
+    /// The file's path as the disk spells it.
+    pub(super) fn native_relative<'a>(&'a self, path: &'a RelPath) -> &'a Path {
+        self.listed_files
+            .get(path)
+            .map_or(Path::new(path.as_str()), |&index| {
+                &self.files[index].relative
+            })
     }
 
     pub(super) fn has_git_entry(&self) -> bool {
@@ -149,12 +188,6 @@ impl ProjectListing {
                                 .is_some_and(|children| children.contains(name))
                         })
                 }))
-    }
-
-    #[cfg(feature = "test-support")]
-    pub(super) fn native_relative(&self, path: &RelPath) -> Option<&Path> {
-        let index = *self.listed_files.get(path)?;
-        Some(&self.files.get(index)?.relative)
     }
 
     #[cfg(feature = "test-support")]
@@ -228,13 +261,31 @@ impl OmittedPaths for ProjectListing {
 
 /// List regular files and directories in path order, honoring the project's ignore rules.
 pub fn list_project(root: &Path) -> Result<ProjectListing, ListingError> {
-    list_project_with_limits(root, MAX_PROJECT_FILES, MAX_PROJECT_DEPTH)
+    list_project_until(root, &|| false)
 }
 
+/// `list_project`, stopping at the next entry once `stop` answers true.
+pub(super) fn list_project_until(
+    root: &Path,
+    stop: &dyn Fn() -> bool,
+) -> Result<ProjectListing, ListingError> {
+    walk_project(root, MAX_PROJECT_FILES, MAX_PROJECT_DEPTH, stop)
+}
+
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn list_project_with_limits(
     root: &Path,
     max_files: usize,
     max_depth: usize,
+) -> Result<ProjectListing, ListingError> {
+    walk_project(root, max_files, max_depth, &|| false)
+}
+
+fn walk_project(
+    root: &Path,
+    max_files: usize,
+    max_depth: usize,
+    stop: &dyn Fn() -> bool,
 ) -> Result<ProjectListing, ListingError> {
     let canonical_root = fs::canonicalize(root).map_err(ListingError::Root)?;
     let dir = open_project_dir(&canonical_root).map_err(ListingError::Directory)?;
@@ -249,6 +300,10 @@ pub(super) fn list_project_with_limits(
         skipped_scopes: SkippedScopes::default(),
         entries: Vec::new(),
         omitted: HashSet::new(),
+        unread_folders: Vec::new(),
+        unread_links: Vec::new(),
+        index: GitIndex::default(),
+        stop,
     };
     walker.visit(&dir, Path::new(""), &scope, 0)?;
 
@@ -302,10 +357,55 @@ struct Walker<'a> {
     skipped_scopes: SkippedScopes,
     entries: Vec<(RelPath, PendingEntry)>,
     omitted: HashSet<PathBuf>,
+    unread_folders: Vec<PathBuf>,
+    unread_links: Vec<PathBuf>,
+    index: GitIndex,
+    stop: &'a dyn Fn() -> bool,
+}
+
+/// Git's index, read when something first asks for it. `None` when it couldn't be read.
+#[derive(Debug, Default)]
+struct GitIndex(OnceLock<Option<Vec<String>>>);
+
+impl GitIndex {
+    /// Whether the index holds the file, or a file below the directory. `None` without an index.
+    fn holds(&self, root: &Path, relative: &Path, is_dir: bool) -> Option<bool> {
+        let index = self.0.get_or_init(|| {
+            let index = index_paths(root);
+            if index.is_none() && in_checkout(root) {
+                eprintln!("Git couldn't read this repository's index. Code Scan skips ignored files, even if they are committed.");
+            }
+            index
+        });
+        let mut path = folded_path(&index_path(relative));
+        if is_dir {
+            path.push('/');
+        }
+        let index = index.as_ref()?;
+        let next = index.partition_point(|indexed| *indexed < path);
+        Some(
+            index
+                .get(next)
+                .is_some_and(|indexed| *indexed == path || (is_dir && indexed.starts_with(&path))),
+        )
+    }
+
+    fn is_unavailable(&self, root: &Path) -> bool {
+        self.0.get().is_some_and(Option::is_none) && in_checkout(root)
+    }
+}
+
+fn in_checkout(root: &Path) -> bool {
+    checkout_top(root).is_some()
 }
 
 impl Walker<'_> {
     fn into_listing(mut self, dir: Dir) -> ProjectListing {
+        let ignores = self.skipped_scopes.gitignored_directories > 0
+            || self.files.iter().any(|file| file.ignored);
+        if ignores && !in_checkout(self.root) {
+            eprintln!("This folder isn't in a Git repository, so Code Scan skips every file that a .gitignore rule matches.");
+        }
         self.sort_host_paths();
         self.entries.sort_unstable_by(|(a, a_entry), (b, b_entry)| {
             a.cmp(b).then_with(|| {
@@ -357,6 +457,13 @@ impl Walker<'_> {
                 ignored,
             });
         }
+        // Folders come first, so that a report that names only a few can't lose one to links.
+        let mut unread_committed = Vec::new();
+        for paths in [&self.unread_folders, &self.unread_links] {
+            let mut paths: Vec<_> = paths.iter().map(|path| native_path(path)).collect();
+            paths.sort_by_cached_key(|path| (path.matches('/').count(), path.clone()));
+            unread_committed.extend(paths);
+        }
         // Index omitted direct children by parent for bounded framework detection.
         let mut omitted: HashMap<PathBuf, HashSet<OsString>> = HashMap::new();
         for path in self.omitted {
@@ -385,6 +492,8 @@ impl Walker<'_> {
             omitted,
             native_aliases,
             skipped_scopes: self.skipped_scopes,
+            unread_committed,
+            index: self.index,
             #[cfg(test)]
             traversal_limits: (self.max_files, self.max_depth),
         }
@@ -402,6 +511,9 @@ impl Walker<'_> {
         }
         let entries = dir.entries().map_err(ListingError::Directory)?;
         for entry in entries {
+            if (self.stop)() {
+                return Err(ListingError::Stopped);
+            }
             let entry = entry.map_err(ListingError::Entry)?;
             if self.visited_entries >= self.max_files {
                 return Err(ListingError::Files(self.max_files));
@@ -413,11 +525,17 @@ impl Walker<'_> {
             };
             let relative = relative.join(&name);
             if kind.is_symlink() {
+                if self.tracks(&relative, false) {
+                    self.unread_links.push(relative.clone());
+                }
                 self.omitted.insert(relative);
                 continue;
             }
             if kind.is_dir() {
                 if should_skip_walker_dir(&relative, &name.to_string_lossy()) {
+                    if name != ".git" {
+                        self.note_unread_folder(&relative);
+                    }
                     self.omitted.insert(relative);
                     continue;
                 }
@@ -425,10 +543,11 @@ impl Walker<'_> {
                 if child.as_ref().is_ok_and(has_git_entry) {
                     self.skipped_scopes
                         .record_nested_repository(native_path(&relative));
+                    self.note_unread_folder(&relative);
                     self.omitted.insert(relative);
                     continue;
                 }
-                if scope.is_ignored(&relative, true) {
+                if scope.is_ignored(&relative, true) && !self.tracks(&relative, true) {
                     self.skipped_scopes
                         .record_gitignored_directory(native_path(&relative));
                     self.omitted.insert(relative);
@@ -440,7 +559,12 @@ impl Walker<'_> {
                     Err(source) => return Err(ListingError::Directory(source)),
                 };
                 let child_scope = scope.enter(&relative, &child);
+                let visited = self.visited_entries;
                 self.visit(&child, &relative, &child_scope, depth + 1)?;
+                // Git checks a submodule out as an empty folder until someone fetches it.
+                if self.visited_entries == visited && self.tracks(&relative, false) {
+                    self.unread_folders.push(relative.clone());
+                }
                 self.record(PendingEntry::Dir(relative));
             } else {
                 if !kind.is_file() {
@@ -453,9 +577,14 @@ impl Walker<'_> {
                 if !metadata.is_file() {
                     continue;
                 }
+                let ignored = scope.is_ignored(&relative, false) && !self.tracks(&relative, false);
+                if ignored && scope.in_ignored_directory() {
+                    self.omitted.insert(relative);
+                    continue;
+                }
                 let index = self.files.len();
                 self.files.push(NativeFile {
-                    ignored: scope.is_ignored(&relative, false),
+                    ignored,
                     relative,
                     size: metadata.len(),
                 });
@@ -463,6 +592,19 @@ impl Walker<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Git's index holds a submodule under the folder's own path.
+    fn note_unread_folder(&mut self, relative: &Path) {
+        if self.tracks(relative, true) || self.tracks(relative, false) {
+            self.unread_folders.push(relative.to_owned());
+        }
+    }
+
+    /// True when Git's index holds the file, or a file below the directory. Git applies no
+    /// ignore rule to such a file, so a rule cannot hide committed code from the audit.
+    fn tracks(&self, relative: &Path, is_dir: bool) -> bool {
+        self.index.holds(self.root, relative, is_dir) == Some(true)
     }
 
     fn record(&mut self, entry: PendingEntry) {
@@ -475,8 +617,14 @@ impl Walker<'_> {
     }
 }
 
+/// The path with forward slashes. Elsewhere than on Windows, a backslash is part of the name.
 pub(super) fn native_path(relative: &Path) -> String {
-    relative.to_string_lossy().replace('\\', "/")
+    let path = relative.to_string_lossy();
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.into_owned()
+    }
 }
 
 #[cfg(test)]

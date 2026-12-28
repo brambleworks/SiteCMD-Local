@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { posix as path } from "node:path";
 import { CI_WORKFLOW, QUEUE_OR_DISPATCH } from "./ci-workflow-contract.mjs";
 import {
@@ -24,6 +25,22 @@ const DEV_WRAPPER = "tools/scripts/sitecmd.mjs";
 const PUBLIC_INSTALLER = "install.sh";
 const PACKAGE = "package.json";
 const README = "README.md";
+const SMOKE_TEST = "tools/scripts/cli-smoke.mjs";
+// Where each --help text starts and ends.
+const HELP_SOURCES = [
+  [
+    "apps/desktop/src-tauri/crates/cli/src/help.rs",
+    "pub(crate) fn print_main_help",
+    "#[cfg(test)]",
+  ],
+  [
+    "apps/desktop/src-tauri/crates/cli/src/rules_dispatch.rs",
+    "const HELP: &str",
+    "\npub(crate) fn",
+  ],
+  ["apps/desktop/src-tauri/src/cli/audit.rs", "const HELP_TEMPLATE: &str", "\n);"],
+  ["apps/desktop/src-tauri/src/cli/autofix/mod.rs", "pub const HELP: &str", "\n);"],
+];
 const INSTALLER_CHECK =
   "sh -n install.sh && bash -n .github/actions/setup-sitecmd/install.sh && vitest run tools/scripts/installers.test.mjs";
 
@@ -66,6 +83,25 @@ function dispatchedSubcommands(cli) {
     }
   }
   return names;
+}
+
+// The smoke test compares the rendered help only in the merge queue. This compares its source on every pull request.
+function helpSnapshotFailures(read) {
+  const digest = createHash("sha256");
+  for (const [file, start, end] of HELP_SOURCES) {
+    const source = read(file).replace(/\r\n/g, "\n");
+    const from = source.indexOf(start);
+    const to = source.indexOf(end, from);
+    if (from < 0 || to < 0) {
+      return [`${file} help text could not be read. Update guardrail-cli-surface-rules.mjs.`];
+    }
+    digest.update(source.slice(from, to));
+  }
+  const actual = digest.digest("hex");
+  if (read(SMOKE_TEST).includes(`\n// ${actual}\n`)) return [];
+  return [
+    `The CLI help source changed, and the merge queue compares the rendered help with ${SMOKE_TEST}. Build the CLI, run the smoke test, update each changed snapshot, then set its help source SHA-256 to ${actual}.`,
+  ];
 }
 
 export function cliDependencyFailures(
@@ -130,6 +166,7 @@ export function cliSurfaceFailures(read, exists, listFiles) {
   }
 
   failures.push(...cliDependencyFailures(read, exists));
+  failures.push(...helpSnapshotFailures(read));
 
   const subcommands = dispatchedSubcommands(read(CLI));
   check(
@@ -287,6 +324,11 @@ export function cliSurfaceFailures(read, exists, listFiles) {
       readme.includes("[maintained in this repository](install.sh)") &&
       readme.includes("sh sitecmd-install.sh"),
     `${PUBLIC_INSTALLER} must remain a public, reviewable installer bound to the updater trust root, with an inspect-before-run path in ${README}.`,
+  );
+  const minimum = /^MINIMUM_VERSION="(\d+\.\d+\.\d+)"$/m.exec(publicInstaller)?.[1];
+  check(
+    minimum !== undefined && read("CHANGELOG.md").includes(`\n## [${minimum}] - `),
+    `${PUBLIC_INSTALLER} must set MINIMUM_VERSION to a release that CHANGELOG.md lists.`,
   );
   const installerKey = /MINISIGN_PUBLIC_KEY="([^"\n]+)"/.exec(publicInstaller)?.[1];
   const readmeVerifyCommand = `minisign -Vm SHA256SUMS -x SHA256SUMS.minisig -P ${installerKey}`;

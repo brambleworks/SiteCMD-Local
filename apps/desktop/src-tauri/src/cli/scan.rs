@@ -7,6 +7,7 @@ use crate::core::scan_types::{
 use super::export::CachedScan;
 use super::hosted::{self, report::clean, HostedError};
 use super::lane::{self, Lane, LOCAL_CHECKS_NOTICE};
+use super::shown_path;
 
 pub(super) const NO_EARLIER_SCAN: &str = "There was no earlier finished scan to compare with.";
 
@@ -78,7 +79,7 @@ async fn run_standard(target: lane::Target, args: ScanArgs) -> Result<u8, String
         args.categories.as_deref(),
         crate::cli::find_config_dir(),
     ) {
-        eprintln!("\r\x1b[KExported to {}/", sitecmd_dir.display());
+        eprintln!("\r\x1b[KExported to {}/", shown_path(&sitecmd_dir));
         print_claude_snippet(&sitecmd_dir);
     }
 
@@ -101,7 +102,7 @@ fn export_scan_files(
     match crate::cli::export::export_scan(&dir, scan, requested_url) {
         Ok(()) => Some(dir),
         Err(e) => {
-            eprintln!("Warning: failed to export scan results: {}", e);
+            eprintln!("Warning: failed to export scan results: {}", clean(&e));
             None
         }
     }
@@ -134,7 +135,7 @@ fn load_diff_baseline(
     sitecmd_dir: &std::path::Path,
     requested_url: &url::Url,
 ) -> Result<Option<ScanResult>, String> {
-    let contents = super::read_last_scan(sitecmd_dir)?.ok_or_else(|| {
+    let contents = super::saved_scan::read(sitecmd_dir)?.ok_or_else(|| {
         format!(
             "No previous scan found at {}. Run `sitecmd scan` first.",
             sitecmd_dir.join("last-scan.json").display()
@@ -144,10 +145,10 @@ fn load_diff_baseline(
         return Ok(None);
     }
     let cached: CachedScan<ScanResult> = serde_json::from_str(&contents).map_err(|e| {
-        format!(
+        clean(&format!(
             "Failed to parse last-scan.json: {e}. {}",
             super::fix::REFRESH_CACHE
-        )
+        ))
     })?;
     Ok(cached.into_scan_for_url(requested_url))
 }
@@ -201,32 +202,7 @@ async fn local_scan(
 }
 
 fn resolve_url(args: &ScanArgs) -> Result<String, String> {
-    if let Some(ref url) = args.url {
-        return Ok(url.clone());
-    }
-
-    if let Some(sitecmd_dir) = crate::cli::find_config_dir() {
-        let config = crate::cli::read_config(&sitecmd_dir)?;
-
-        if let Some(ref env_name) = args.env_name {
-            if let Some(env_url) = config.environments.get(env_name) {
-                return Ok(env_url.clone());
-            }
-            return Err(format!(
-                "--env must name an environment in .sitecmd/config.json. Available names: {}",
-                config
-                    .environments
-                    .keys()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-
-        return Ok(config.url);
-    }
-
-    Err("No URL provided. Use --url or run `sitecmd init` first.".into())
+    super::resolve_site(args.url.as_deref(), args.env_name.as_deref(), None)
 }
 
 fn check_severity_gate(scan: &ScanResult, args: &ScanArgs) -> u8 {
@@ -269,7 +245,7 @@ fn print_json(scan: &ScanResult) {
 
 fn scan_json(scan: &ScanResult) -> String {
     serde_json::to_value(scan)
-        .and_then(|value| serde_json::to_string_pretty(&value))
+        .and_then(|value| crate::terminal_text::json_pretty(&value))
         .unwrap_or_default()
 }
 
@@ -284,7 +260,7 @@ fn severity_label(s: &Severity) -> &'static str {
 
 pub fn print_text(result: &ScanResult) {
     eprintln!(); // clear progress line
-    println!("SiteCMD - {}", result.url);
+    println!("SiteCMD - {}", shown_url(&result.url));
     println!(
         "Open issues: {} ({} scan, {:.1}s)\n",
         severity_summary(open_counts(result)),
@@ -382,10 +358,15 @@ fn stack_line(summary: &str) -> String {
     format!("Stack: {}", clean(summary))
 }
 
+/// The page's address without its query and fragment, which can hold a preview token.
+fn shown_url(url: &str) -> String {
+    clean(url.split(['?', '#']).next().unwrap_or_default())
+}
+
 fn diff_header(old: &ScanResult, new: &ScanResult) -> String {
     format!(
         "SiteCMD diff - {}\nPrevious open issues: {}\nOpen issues: {}\n\n",
-        new.url,
+        shown_url(&new.url),
         severity_summary(open_counts(old)),
         severity_summary(open_counts(new)),
     )
@@ -438,13 +419,15 @@ fn print_diff(old: &ScanResult, new: &ScanResult) {
 /// Print a one-line hint pointing to `.sitecmd/issues.md` for the first scan
 /// or when significant issues exist.
 pub(super) fn print_claude_snippet(sitecmd_dir: &std::path::Path) {
-    let issues_md = sitecmd_dir.join("issues.md");
-    let rules_md = sitecmd_dir.join("rules.md");
-    println!(
+    println!("{}", claude_snippet(sitecmd_dir));
+}
+
+fn claude_snippet(sitecmd_dir: &std::path::Path) -> String {
+    format!(
         "\nTip: Add to CLAUDE.md:\n  See {issues} for fix instructions\n  See {rules} for coding rules",
-        issues = issues_md.display(),
-        rules = rules_md.display(),
-    );
+        issues = shown_path(&sitecmd_dir.join("issues.md")),
+        rules = shown_path(&sitecmd_dir.join("rules.md")),
+    )
 }
 
 #[cfg(test)]

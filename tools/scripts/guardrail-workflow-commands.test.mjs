@@ -178,9 +178,11 @@ it("release.yml fetches the pinned engine without credentials", () => {
   const fetchSteps = [...steps.values()]
     .flat()
     .filter((step) => scalar(step.get("name")) === "Fetch the pinned engine");
-  expect(fetchSteps).toHaveLength(2);
+  expect(fetchSteps.map(runCommand)).toEqual([
+    "pnpm engine:fetch",
+    "node tools/scripts/fetch-engine.mjs",
+  ]);
   for (const step of fetchSteps) {
-    expect(runCommand(step)).toBe("pnpm engine:fetch");
     expect(step.has("env")).toBe(false);
     expect(step.has("if")).toBe(false);
   }

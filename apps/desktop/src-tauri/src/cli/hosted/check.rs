@@ -44,6 +44,10 @@ pub(super) async fn run_with(
 ) -> Result<u8, HostedError> {
     let (site, site_url) = client::find_site(client, target).await?;
     let cached = report::read_artifact(dir).ok();
+    let first_run = !strict || matches!(crate::cli::saved_scan::read(dir), Ok(None));
+    if cached.is_none() && !first_run {
+        return Err(HostedError::OtherBaseline);
+    }
     let mut start_limit = None;
     let fresh = if strict {
         match request_finished_scan(client, &site, clock).await {
@@ -83,16 +87,20 @@ pub(super) async fn run_with(
         .as_ref()
         .and_then(|cache| cache.baseline_for(&report, &report.scan_id))
         .or(previous);
+    if baseline.is_none() && !first_run {
+        return Err(HostedError::OtherBaseline);
+    }
     let code = verdict(&mut output, &report, baseline, strict, fail_on)
         .map_err(|_| HostedError::RequestFailed)?;
-    report::export_artifact(
-        dir,
-        &Artifact {
-            hosted: report,
-            previous: previous.cloned(),
-        },
-    );
-    Ok(code)
+    let artifact = Artifact {
+        previous: previous.cloned(),
+        hosted: report,
+    };
+    match report::export_artifact(dir, &artifact) {
+        // Without a saved baseline, every later strict check would pass as the first one.
+        Err(_) if strict => Err(HostedError::BaselineNotSaved),
+        _ => Ok(code),
+    }
 }
 
 fn write_fallback_notice(
@@ -128,18 +136,19 @@ fn verdict(
     strict: bool,
     fail_on: Option<Severity>,
 ) -> io::Result<u8> {
+    let mut code = 0;
     if let Some(message) =
         severity_gate_failure(report.issues.iter().map(|issue| issue.severity), fail_on)
     {
         writeln!(output, "{message}")?;
-        return Ok(1);
+        code = 1;
     }
     if !strict {
-        return Ok(0);
+        return Ok(code);
     }
     let Some(baseline) = baseline else {
         writeln!(output, "{FIRST_BASELINE}")?;
-        return Ok(0);
+        return Ok(code);
     };
 
     let baseline_ids: HashSet<_> = baseline
@@ -153,7 +162,7 @@ fn verdict(
         .filter(|issue| !baseline_ids.contains(&issue.check_id))
         .collect();
     if new.is_empty() {
-        return Ok(0);
+        return Ok(code);
     }
 
     writeln!(output, "{}", regression_heading(new.len()))?;
@@ -161,11 +170,7 @@ fn verdict(
         writeln!(
             output,
             "{}",
-            regression_issue_line(
-                issue.severity,
-                &issue.check_id,
-                &report::clean(&issue.title)
-            )
+            regression_issue_line(issue.severity, &issue.check_id, &issue.title)
         )?;
     }
     Ok(1)

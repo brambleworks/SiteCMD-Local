@@ -276,7 +276,7 @@ it.each([
 
 it("rejects engine bypass actors", () => {
   expect(engineFailures((_, branch) => branch.bypass_actors.push({ actor_id: 1 }))).toContainEqual(
-    expect.stringContaining("grants bypass actors"),
+    expect.stringContaining('"protect-main" lets [unreadable:1] bypass it; the contract says []'),
   );
 });
 
@@ -550,6 +550,31 @@ describe("liveRepositoryProtectionFailures", () => {
     );
   });
 
+  it("lets only organization owners create release tags", () => {
+    // Bug: Anyone with write access could push a release tag on a commit whose own workflow left out
+    // the tag check. A list of bypass actors that the token couldn't read counted as an empty one.
+    const { tagCreationRuleset } = JSON.parse(
+      readFileSync(new URL("../../.github/repository-protection.json", import.meta.url), "utf8"),
+    ).repositories["brambleworks/SiteCMD-Local"];
+    const owner = { actor_id: null, actor_type: "OrganizationAdmin", bypass_mode: "always" };
+    const reported = (bypassActors, type = "creation") => {
+      const live = liveClean();
+      live.rulesets.push({
+        ...live.rulesets[1],
+        name: tagCreationRuleset.name,
+        bypass_actors: bypassActors,
+        rules: [{ type }],
+      });
+      return liveRepositoryProtectionFailures({ ...contract, tagCreationRuleset }, live).join();
+    };
+    expect(reported([owner])).toBe("");
+    expect(reported([owner], "update")).toContain("is missing the creation rule");
+    expect(reported([])).toContain("lets [] bypass it");
+    expect(reported(undefined)).toContain("lets [unreadable] bypass it");
+    const writers = { actor_id: 4, actor_type: "RepositoryRole", bypass_mode: "always" };
+    expect(reported([owner, writers])).toContain("RepositoryRole:4:always] bypass it");
+  });
+
   it("reports a missing ruleset, a missing rule, a bypass actor, and a dropped check", () => {
     const live = liveClean();
     live.rulesets[0].rules = live.rulesets[0].rules.filter((rule) => rule.type !== "deletion");
@@ -559,7 +584,7 @@ describe("liveRepositoryProtectionFailures", () => {
     const failures = liveRepositoryProtectionFailures(contract, live).join("\n");
     expect(failures).toContain('ruleset "protect-release-tags" does not exist');
     expect(failures).toContain('ruleset "protect-main" is missing the deletion rule');
-    expect(failures).toContain("grants bypass actors");
+    expect(failures).toContain('"protect-main" lets [RepositoryRole:5] bypass it');
     expect(failures).toContain('does not require "Analyze rust"');
   });
 });
