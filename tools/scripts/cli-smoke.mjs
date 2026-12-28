@@ -34,6 +34,8 @@ const FIXTURE_HTML = `<!doctype html>
 </html>
 `;
 const FIXTURE_TOKEN = ["sk", "_live_", "abcdefghijklmnopqrstu"].join("");
+// Help source SHA-256, checked by lib/guardrail-cli-surface-rules.mjs:
+// 8e9b8ade21e22b3f28a126d7186e82a20877b3a33367b60f051c730a83653773
 const HELP_SNAPSHOTS = [
   {
     label: "sitecmd --help",
@@ -63,7 +65,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd scan --help",
     args: ["scan", "--help"],
-    sha256: "460041a68dc82226dc79e704bb584e3060fba1b4220708cb6adbe142e8661d38",
+    sha256: "c9279398bb6b5deea5cf8f5c9a307ffb5626141202eb9c2eb5c39be975c4013e",
   },
   {
     label: "sitecmd fix --help",
@@ -93,7 +95,7 @@ const HELP_SNAPSHOTS = [
   {
     label: "sitecmd gate --help",
     args: ["gate", "--help"],
-    sha256: "081aa045c8acc29a8e8fcc1f185d326564733f9000903ad45d86d75eb5a4fb9d",
+    sha256: "cc9df6b00ad4c560f9f35646619ba927955484f7bf80988f60ccc49fccf2ec9c",
   },
 ];
 
@@ -134,6 +136,7 @@ function checkVersion() {
 }
 
 function checkHelp() {
+  const changed = [];
   for (const snapshot of HELP_SNAPSHOTS) {
     const result = spawnSync(BINARY, snapshot.args, { encoding: "utf8", timeout: 30_000 });
     if (result.status !== 0) {
@@ -142,10 +145,13 @@ function checkHelp() {
     const rendered = `${result.stdout}${result.stderr}`.replace(/\r\n/g, "\n").trimEnd() + "\n";
     const actual = createHash("sha256").update(rendered).digest("hex");
     if (actual !== snapshot.sha256) {
-      fail(
-        `${snapshot.label} changed (expected ${snapshot.sha256}, got ${actual}); review the rendered help and update its snapshot intentionally`,
-      );
+      changed.push(`${snapshot.label} (expected ${snapshot.sha256}, got ${actual})`);
     }
+  }
+  if (changed.length > 0) {
+    fail(
+      `help changed: ${changed.join("; ")}; review the rendered help and update each snapshot intentionally`,
+    );
   }
 
   const short = spawnSync(BINARY, ["-h"], { encoding: "utf8", timeout: 30_000 });

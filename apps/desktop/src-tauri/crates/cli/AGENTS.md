@@ -74,6 +74,8 @@ Exit codes:
   never write to the real one (convention, not checked).
 - `scan --help` says that `--json` skips the saved files only for local sites, and `gate --help` names
   every key that `--outputs` writes: `src/help.rs`.
+- A change to help text updates its snapshots in `/tools/scripts/cli-smoke.mjs`:
+  `/tools/scripts/lib/guardrail-cli-surface-rules.mjs`.
 - `scan` has no `--type` option; categories go through `--categories` with the ten category keys:
   `src/tests.rs`.
 - Connected command help describes the standalone CLI flow and the Git repository root

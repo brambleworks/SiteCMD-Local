@@ -335,6 +335,26 @@ describe.concurrent(
       }
     });
 
+    // Bug: help text changed without its smoke snapshot, which only the merge queue compares.
+    it.each([
+      ["crates/cli/src/help.rs", "Output JSON to stdout"],
+      ["crates/cli/src/rules_dispatch.rs", "List Code Scan rules"],
+      ["src/cli/audit.rs", "Run Code Scan against a source checkout"],
+      ["src/cli/autofix/mod.rs", "Apply template fixes"],
+    ])("fails when the help in %s changes without its smoke snapshot", (file, words) => {
+      const target = `apps/desktop/src-tauri/${file}`;
+      expectGuardrailFailure(
+        cliSurfaceFailures,
+        (fixtureRoot) =>
+          writeFixtureFile(
+            fixtureRoot,
+            target,
+            mustMutate(readFixtureFile(fixtureRoot, target), words, `${words} now`),
+          ),
+        "The CLI help source changed",
+      );
+    });
+
     it("fails when the public installer stops using the updater trust root", () => {
       expectGuardrailFailure(
         cliSurfaceFailures,
