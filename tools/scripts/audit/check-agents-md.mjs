@@ -19,6 +19,17 @@ function isGuide(file) {
   return path.basename(file) === "AGENTS.md";
 }
 
+const ACTION_PIN = /(\buses: [\w./-]+)@[0-9a-f]{40} # v[\d.]+$/gm;
+
+// Dependabot can't update a guide or write an override, and a new version of the same action changes no guide.
+function onlyMovesActionPins(file, base, head) {
+  if (!/^\.github\/.+\.ya?ml$/.test(file)) return false;
+  const [before, after] = [base, head].map((revision) =>
+    git("show", `${revision}:${file}`).replace(ACTION_PIN, "$1"),
+  );
+  return before === after;
+}
+
 function checkReferences() {
   const guides = paths(git("ls-files", "-z", "--cached", "--others", "--exclude-standard"))
     .filter(isGuide)
@@ -36,7 +47,12 @@ function checkReferences() {
 
 function checkTriggers({ base, head, messageFile }) {
   const diff = base ? [`${base}..${head}`] : ["--cached"];
-  const changed = paths(git("diff", "--no-renames", "--name-only", "-z", ...diff, "--"));
+  const list = (...options) =>
+    paths(git("diff", "--no-renames", "--name-only", "-z", ...options, ...diff, "--"));
+  const pinUpdates = new Set(
+    list("--diff-filter=M").filter((file) => onlyMovesActionPins(file, base ?? "HEAD", head ?? "")),
+  );
+  const changed = list().filter((file) => !pinUpdates.has(file));
   const files = head
     ? git("ls-tree", "-r", "--name-only", "-z", head)
     : git("ls-files", "-z", "--cached");

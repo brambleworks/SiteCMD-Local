@@ -9,6 +9,16 @@ const GUIDE = ".github/AGENTS.md";
 const TRIGGER = ".github/workflows/ci.yml";
 const GUIDANCE = "# CI\n\n## Guide triggers\n\n- `workflows/*.yml`\n- `/package.json`\n";
 
+const workflow = (digit, version) => `name: CI
+jobs:
+  test:
+    steps:
+      - uses: actions/setup-node@${digit.repeat(40)} # v${version}
+        with:
+          cache: pnpm
+      - run: pnpm test
+`;
+
 describe("check-agents-md", () => {
   let repo;
 
@@ -113,6 +123,35 @@ describe("check-agents-md", () => {
     commit("Change CI inputs");
     const result = run("--range", "HEAD~1..HEAD");
     expect(result.stderr).toContain(`${GUIDE}: ${TRIGGER}, package.json`);
+    expect(result.status).toBe(1);
+  });
+
+  // Bug: every Dependabot Actions update failed, because Dependabot can't write an override.
+  it.each(["--range", "--staged"])("accepts new versions of pinned actions with %s", (mode) => {
+    write(TRIGGER, workflow("a", "7.1.0"));
+    commit("Add guide and workflow");
+    write(TRIGGER, workflow("b", "7.2.0"));
+    if (mode === "--range") commit("Bump setup-node");
+    else git("add", TRIGGER);
+    const result = run(mode, ...(mode === "--range" ? ["HEAD~1..HEAD"] : []));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("Guide trigger check passed");
+  });
+
+  it.each([
+    ["another line", (next) => next.replace("cache: pnpm", "cache: npm")],
+    ["the action", (next) => next.replace("actions/setup-node", "someone/setup-node")],
+    ["the pin to a tag", (next) => next.replace(/@b{40} # v7\.2\.0/, "@v7")],
+    ["a removed step", (next) => next.replace(/ {6}- uses:.*\n.*\n.*\n/, "")],
+  ])("still names the guide when an action update also changes %s", (_change, edit) => {
+    write(TRIGGER, workflow("a", "7.1.0"));
+    commit("Add guide and workflow");
+    const next = workflow("b", "7.2.0");
+    expect(edit(next)).not.toBe(next);
+    write(TRIGGER, edit(next));
+    commit("Bump setup-node");
+    const result = run("--range", "HEAD~1..HEAD");
+    expect(result.stderr).toContain(`${GUIDE}: ${TRIGGER}`);
     expect(result.status).toBe(1);
   });
 

@@ -86,6 +86,8 @@ so a pull request cannot weaken the guard that judges it.
 - The public tree guard's files must exist together in the base and head commits:
   `run-public-tree-check.mjs`.
 - `AGENTS.md` files cite only existing paths and pnpm scripts: `audit/check-agents-md.mjs`.
+  Its guide trigger check skips a workflow or Action file that changes only the pinned commit and
+  version of the actions it uses, because Dependabot can't update a guide.
 
 ## Testing
 
