@@ -47,7 +47,8 @@ maintained document.
 ## Guides
 
 Each guide has a `CLAUDE.md` beside it that contains only `@AGENTS.md`. When a change touches a
-file that a guide lists under Guide triggers, review that guide in the same change.
+file that a guide lists under Guide triggers, review that guide in the same change. New versions of
+pinned actions alone need no review.
 
 | Area                             | Guide                                                 |
 | -------------------------------- | ----------------------------------------------------- |
