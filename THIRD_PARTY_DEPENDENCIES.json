@@ -7034,7 +7034,7 @@
     {
       "ecosystem": "cargo",
       "name": "zbus_macros",
-      "version": "6.9.0",
+      "version": "6.10.0",
       "license": "MIT",
       "repository": "https://github.com/z-galaxy/zbus/",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7051,7 +7051,7 @@
     {
       "ecosystem": "cargo",
       "name": "zbus_utils",
-      "version": "6.2.0",
+      "version": "6.2.2",
       "license": "MIT",
       "repository": "https://github.com/z-galaxy/zbus/",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7089,7 +7089,7 @@
     {
       "ecosystem": "cargo",
       "name": "zbus",
-      "version": "6.9.0",
+      "version": "6.10.0",
       "license": "MIT",
       "repository": "https://github.com/z-galaxy/zbus/",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7262,6 +7262,23 @@
     },
     {
       "ecosystem": "cargo",
+      "name": "zocket",
+      "version": "0.3.0",
+      "license": "MIT",
+      "repository": "https://github.com/z-galaxy/zocket",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scopes": [
+        "cli-rust"
+      ],
+      "licenseFiles": [
+        {
+          "name": "LICENSE",
+          "sha256": "b4c00db7dba80e6f08a72c5343bb560a21318f561b742fff9597ba168e3f8171"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
       "name": "zruntime",
       "version": "0.2.5",
       "license": "MIT",
@@ -7274,6 +7291,23 @@
         {
           "name": "LICENSE",
           "sha256": "ec2e030f7cd75edbe3e981d10b458a100a90a6c6056334538ab933f8db71654e"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "zruntime",
+      "version": "0.3.1",
+      "license": "MIT",
+      "repository": "https://github.com/z-galaxy/zruntime",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "scopes": [
+        "cli-rust"
+      ],
+      "licenseFiles": [
+        {
+          "name": "LICENSE",
+          "sha256": "37b53ea2c31ebb1b841bbf250b2b945eaff91dfbdbe340164eb3f92cb5e1140a"
         }
       ]
     }
