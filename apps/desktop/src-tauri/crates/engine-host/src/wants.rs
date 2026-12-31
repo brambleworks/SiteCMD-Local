@@ -9,6 +9,7 @@ use sitecmd_protocol::engine_abi::{
 use std::{
     collections::{HashMap, HashSet},
     fmt, io,
+    path::Path,
 };
 
 /// Maximum dependency manifest or lockfile size accepted by Updates and Code Scan.
@@ -151,6 +152,23 @@ pub fn is_portable_path(path: &RelPath) -> bool {
                     "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
                 )
             })
+    })
+}
+
+/// Whether the module's source rules read this file type.
+pub fn is_source_file(path: &str) -> bool {
+    const SOURCES: [&str; 11] = [
+        "cjs", "go", "js", "jsx", "mjs", "php", "py", "rb", "rs", "ts", "tsx",
+    ];
+    has_extension(path, &SOURCES)
+}
+
+/// Match the final extension without regard to ASCII case.
+pub fn has_extension(path: &str, extensions: &[&str]) -> bool {
+    Path::new(path).extension().is_some_and(|extension| {
+        extensions
+            .iter()
+            .any(|name| extension.eq_ignore_ascii_case(name))
     })
 }
 
@@ -408,8 +426,13 @@ fn answer_file(
     if len != size {
         return Err(Refusal::Unavailable);
     }
-    // The module drops a source file that holds a NUL byte, and says nothing.
-    if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+    // After listing, size, and budget checks, invalid UTF-8 answers NotText.
+    // The host refuses a NUL byte only in source files and passes all other valid UTF-8
+    // unchanged to the module. The module must record a coverage entry for each
+    // non-source file it drops because of a NUL byte or its size.
+    if std::str::from_utf8(&bytes).is_err()
+        || (!dependency && is_source_file(path) && bytes.contains(&0))
+    {
         return Err(Refusal::NotText);
     }
     *remaining -= len;

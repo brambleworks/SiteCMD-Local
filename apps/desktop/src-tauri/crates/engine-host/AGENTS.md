@@ -85,8 +85,20 @@ synthetic module with the same ABI that tests and CI use in place of the real on
   16 MiB cap per file. `src/wants.rs` refuses a request before I/O when its file would exceed
   the remaining dependency allowance. See `a_dependency_file_over_16_mib_answers_too_large`
   and `listed_and_offered_dependencies_share_a_cumulative_read_budget` in `src/wants_tests.rs`.
-- A file with a NUL byte answers `NotText`, because the module would drop it without a word:
-  `a_nul_byte_answers_not_text` in `src/wants_tests.rs`.
+- After the listing, size, and budget checks pass, invalid UTF-8 always answers `NotText`.
+  The host refuses a NUL byte only in listed or offered source files. It treats dependency
+  offers as non-source files regardless of extension. Every other valid UTF-8 file reaches
+  the module with its bytes unchanged and counts against its usual read budget.
+  The module must record a coverage entry for each non-source file it drops because of a
+  NUL byte or its size. The runtime names a source file over the size limit.
+  The host and runtime share the source extension list in
+  `sitecmd_engine_host::wants::is_source_file`. The Wasm stand-in cannot depend on the host,
+  so it keeps a copy in `standin/src/audit.rs`. See `a_nul_byte_answers_not_text`,
+  `listed_files_with_a_nul_byte_match_only_source_extensions`,
+  `a_nul_byte_blocks_typescript_but_preserves_agent_instructions`,
+  `a_gitignore_with_a_nul_byte_still_requires_utf8`,
+  `offered_files_with_a_nul_byte_follow_their_source_type`, and
+  `a_dependency_offer_with_a_nul_byte_uses_the_dependency_budget` in `src/wants_tests.rs`.
 - The stand-in answers every case in `standin/corpus.json` the way the host expects, its local
   site answers carrying results only, with no score: `tests/standin_corpus.rs`.
 

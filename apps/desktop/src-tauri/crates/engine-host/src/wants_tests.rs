@@ -684,6 +684,126 @@ fn a_nul_byte_answers_not_text() {
     refuse(read(&io, &mut budget, 11), Refusal::NotText);
 }
 
+fn read_bytes(
+    path: &str,
+    offered_as: Option<AuditFileKind>,
+    bytes: &[u8],
+    budget: &mut ReadBudget,
+) -> HostAnswer {
+    let size = bytes.len() as u64;
+    let io = RecordingIo {
+        bytes: Some(bytes.to_vec()),
+        ..RecordingIo::default()
+    };
+    match offered_as {
+        Some(kind) => answer_for_inventory(
+            &Listing::default(),
+            &[offer(path, kind, size)],
+            &[],
+            budget,
+            &io,
+            &Want::OfferedFile { id: 0 },
+        ),
+        None => answer_for_inventory(
+            &listing(path, size, EntryKind::File),
+            &[],
+            &[],
+            budget,
+            &io,
+            &file_want(path),
+        ),
+    }
+}
+
+fn text_answer(bytes: &[u8]) -> (WantAnswer, Vec<u8>) {
+    let body = BodyRef {
+        at: 0,
+        len: bytes.len() as u32,
+    };
+    (WantAnswer::File { body }, bytes.to_vec())
+}
+
+#[test]
+fn listed_files_with_a_nul_byte_match_only_source_extensions() {
+    // Bug: A missing source extension lets a file with a NUL byte go unreported.
+    let bytes = b"hello\0world";
+    let mut budget = ReadBudget::new(100, 100);
+    let reason = Refusal::NotText;
+    let not_text = (WantAnswer::Refused { reason }, vec![]);
+    for path in [
+        "app.cjs", "app.go", "app.js", "app.jsx", "app.mjs", "app.php", "app.py", "app.rb",
+        "app.rs", "app.ts", "app.tsx", "app.TSX",
+    ] {
+        let answer = read_bytes(path, None, bytes, &mut budget);
+        assert_eq!(answer.into_parts(), not_text, "{path}");
+    }
+    for path in ["app.mts", "app.json", "app.md", "app", "app.ts.txt"] {
+        let answer = read_bytes(path, None, bytes, &mut budget);
+        assert_eq!(answer.into_parts(), text_answer(bytes), "{path}");
+    }
+}
+
+#[test]
+fn a_nul_byte_blocks_typescript_but_preserves_agent_instructions() {
+    // Bug: Refusing a NUL byte in AGENTS.md hides secrets in the instructions.
+    let bytes = b"Use the deployment guide.\n\0\n";
+    let mut budget = ReadBudget::new(100, 100);
+    refuse(
+        read_bytes("src/app.TS", None, bytes, &mut budget),
+        Refusal::NotText,
+    );
+    let answer = read_bytes("AGENTS.md", None, bytes, &mut budget);
+    assert_eq!(answer.into_parts(), text_answer(bytes));
+    assert_eq!(budget.remaining, 100 - bytes.len() as u64);
+}
+
+#[test]
+fn a_gitignore_with_a_nul_byte_still_requires_utf8() {
+    // Bug: Refusing a NUL byte in .gitignore hides valid ignore patterns.
+    let bytes = b"*.log\n\0\n.env\n.env.*\n";
+    let mut budget = ReadBudget::new(100, 100);
+    refuse(
+        read_bytes("sub/.gitignore", None, b"\xff\0", &mut budget),
+        Refusal::NotText,
+    );
+    let answer = read_bytes(".gitignore", None, bytes, &mut budget);
+    assert_eq!(answer.into_parts(), text_answer(bytes));
+    assert_eq!(budget.remaining, 100 - bytes.len() as u64);
+}
+
+#[test]
+fn offered_files_with_a_nul_byte_follow_their_source_type() {
+    // Bug: Treating every offer as source rejects readable notes with a NUL byte.
+    let bytes = b"hello\0world";
+    let inventory = AuditFileKind::Inventory {
+        walk_index: 0,
+        ignored: false,
+    };
+    let mut budget = ReadBudget::new(100, 100);
+    refuse(
+        read_bytes("src/app.py", Some(inventory), bytes, &mut budget),
+        Refusal::NotText,
+    );
+    let mut budget = ReadBudget::new(100, 100);
+    let answer = read_bytes("src/notes.md", Some(inventory), bytes, &mut budget);
+    assert_eq!(answer.into_parts(), text_answer(bytes));
+    assert_eq!(budget.remaining, 100 - bytes.len() as u64);
+}
+
+#[test]
+fn a_dependency_offer_with_a_nul_byte_uses_the_dependency_budget() {
+    // Bug: A source extension can cause the host to refuse a dependency offer with a NUL byte.
+    let bytes = b"hello\0world";
+    let mut budget = ReadBudget::new(0, 0);
+    let kind = AuditFileKind::Dependency {};
+    let answer = read_bytes("tools/manifest.js", Some(kind), bytes, &mut budget);
+    assert_eq!(answer.into_parts(), text_answer(bytes));
+    assert_eq!(
+        budget.dependency_remaining,
+        MAX_DEPENDENCY_READ_BYTES - bytes.len() as u64
+    );
+}
+
 #[test]
 fn a_file_deleted_after_listing_answers_unavailable() {
     // The module reading outside the project.
