@@ -192,26 +192,13 @@
         "0123456789abcdeg"
       ],
       "valid": [
+        "bd3547692aae9c24",
         "ad63c89551c43d57",
         "6ebc3a8e5729e81e",
         "3c18e165b537c198",
         "1112a3f75941c255",
         "0123456789abcdef",
         "ffffffffffffffff"
-      ]
-    },
-    "repository_slug": {
-      "invalid": [
-        "owner",
-        "/repo",
-        "owner/",
-        "owner/repo/extra",
-        "owner/repo with space"
-      ],
-      "valid": [
-        "Owner/Repo",
-        "owner/repo.name-1",
-        "owner/repo_name"
       ]
     },
     "ordering_authority_id": {
@@ -235,6 +222,20 @@
         "github:1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "github:123:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "github:12345678901234567890:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      ]
+    },
+    "repository_slug": {
+      "invalid": [
+        "owner",
+        "/repo",
+        "owner/",
+        "owner/repo/extra",
+        "owner/repo with space"
+      ],
+      "valid": [
+        "Owner/Repo",
+        "owner/repo.name-1",
+        "owner/repo_name"
       ]
     },
     "route_path": {
