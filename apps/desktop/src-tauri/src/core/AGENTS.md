@@ -154,8 +154,10 @@ access, and the Web Scan vocabulary.
   coverage gap. So is a source file that the module left out for its size. See
   `files_past_the_source_limit_are_named` in `audit/unread_sources.rs`.
 - A source file that no rule analyzed, because it looks like a library or because of its name, is listed
-  in `skippedScopes` and leaves coverage complete. `audit/unread_sources.rs` repeats the module's lists
-  of source types and skipped names, so change both together. See
+  in `skippedScopes` and leaves coverage complete. `audit/unread_sources.rs` shares the host's
+  source extension list through `sitecmd_engine_host::wants::is_source_file` and keeps the
+  list of skipped names. The Wasm stand-in keeps its own copy of the source extensions.
+  Keep these lists in sync with the module. See
   `every_source_file_that_the_module_leaves_out_is_in_the_report` in `audit/report_tests.rs`, which runs
   with the stand-in and the pinned module.
 - A Git LFS pointer and a dotenv file that can't be read as text are coverage gaps. See

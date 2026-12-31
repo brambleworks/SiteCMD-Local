@@ -1,23 +1,18 @@
 //! Finds the source files that the engine module left out without a word.
 
 use super::session_host::LeftOut;
+use sitecmd_engine_host::wants::{has_extension, is_source_file};
 use sitecmd_protocol::code_scan::CodeScanCoverageEntry;
 use sitecmd_protocol::engine_abi::{
     AuditFileKind, FileAnalysisSource, FileLocation, Refusal, SessionBegin, Want, WantAnswer,
     AUDIT_MAX_FILE_BYTES,
 };
 use std::collections::HashSet;
-use std::path::Path;
 
 /// File types that hold no code, so a scan that leaves them out isn't smaller for it.
 const MEDIA: [&str; 18] = [
     "avif", "eot", "gif", "gz", "ico", "jpeg", "jpg", "mov", "mp3", "mp4", "otf", "pdf", "png",
     "ttf", "webm", "webp", "woff", "woff2",
-];
-
-/// File types that the module's source rules read.
-const SOURCES: [&str; 11] = [
-    "cjs", "go", "js", "jsx", "mjs", "php", "py", "rb", "rs", "ts", "tsx",
 ];
 
 /// Folders whose source files the module leaves out, as test and example code.
@@ -123,7 +118,7 @@ impl AskedFiles {
         });
         let mut left_out = LeftOut::default();
         for (location, path, size, ignored) in listed.chain(offered) {
-            let source = has_type(path, &SOURCES);
+            let source = is_source_file(path);
             if self.asked.contains(&location) {
                 if source && self.unanalyzed.contains(&location) {
                     // The module also asks for test files, and analyzes none of them.
@@ -141,7 +136,7 @@ impl AskedFiles {
                 continue;
             }
             let reason = if self.asked.len() >= limit {
-                (!has_type(path, &MEDIA)).then_some(Refusal::BudgetSpent)
+                (!has_extension(path, &MEDIA)).then_some(Refusal::BudgetSpent)
             } else if !source {
                 None
             } else if size > AUDIT_MAX_FILE_BYTES && !skipped_by_name(path) {
@@ -159,14 +154,6 @@ impl AskedFiles {
         }
         left_out
     }
-}
-
-fn has_type(path: &str, types: &[&str]) -> bool {
-    Path::new(path).extension().is_some_and(|extension| {
-        types
-            .iter()
-            .any(|name| extension.eq_ignore_ascii_case(name))
-    })
 }
 
 fn skipped_by_name(path: &str) -> bool {
