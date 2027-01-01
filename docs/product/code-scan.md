@@ -24,12 +24,13 @@ file, because the next run would then accept this run's new findings.
 
 ## Incomplete coverage
 
-When Code Scan can't read part of the project, for example a file over its
-size limit, a source file with a NUL byte, files past the first 5,000 or a Git index
-lookup that failed, the report says so. A Git LFS pointer counts too, because the checkout doesn't have
-the real file. In GitHub Actions, set `lfs: true` on `actions/checkout`. JSON output
-includes a `coverage` array with each affected project-relative path and the
-reason. The other formats show a warning with counts by reason.
+When Code Scan can't read part of the project, for example a source file over its
+size limit, a file it can't read because of a NUL byte, files past the first 5,000
+or a Git index lookup that failed, the report says so. A Git LFS pointer counts
+too, because the checkout doesn't have the real file. In GitHub Actions, set
+`lfs: true` on `actions/checkout`. JSON output includes a `coverage` array with
+each affected project-relative path and the reason. The other formats show a
+warning with counts by reason.
 
 Code Scan follows Git on ignore rules: a `.gitignore` rule never hides a file that
 is in git's index. A folder that isn't in a Git repository has no index, so

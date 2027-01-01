@@ -51,10 +51,10 @@ public repository history.
 - Code Scan reports incomplete coverage when a project has more than 5,000 source
   files, when Git can't read its index, when the checkout has a Git LFS pointer in
   place of a file, or when it can't read a dotenv file as text.
-- Code Scan reports incomplete coverage for a source file with a NUL byte and for
-  one over 1,000,000 bytes. Every report and the gate summary name the files that
-  Code Scan skips because they look like a bundled library or minified code. Before,
-  one long line could hide a file without a word.
+- Code Scan reports incomplete coverage when a NUL byte keeps it from reading a
+  file, and for a source file over 1,000,000 bytes. Every report and the gate
+  summary name the files that Code Scan skips because they look like a bundled
+  library or minified code. Before, one long line could hide a file without a word.
 - A Code Scan baseline no longer accepts a finding that is more severe than the
   one it lists.
 - A Code Scan suppression accepts the least severe findings that it matches, so a
