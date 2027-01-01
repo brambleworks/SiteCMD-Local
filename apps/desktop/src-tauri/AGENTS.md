@@ -107,6 +107,9 @@ Release preflight and the engine pin workflow run nextest with the pinned module
 `release-real` profile in `.config/nextest.toml`. Start test names and dedicated fixture helpers
 with `standin_` when they rely on the stand-in's synthetic rules, findings, or responses. The
 `release-real` profile excludes those tests and runs the embedded module's ABI and import checks.
+A test that needs the pinned module's own rules returns early when
+`sitecmd_engine_host::unpinned()` is true, as `a_rules_file_with_a_nul_byte_is_in_the_report` in
+`src/core/audit/report_tests.rs` does, so it asserts only in a build that embeds the pin.
 The `ci` profile runs the full workspace with the stand-in in preflight, and the required CI
 workflow uses the full stand-in suite.
 

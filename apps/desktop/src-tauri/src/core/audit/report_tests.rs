@@ -183,3 +183,32 @@ fn every_source_file_that_the_module_leaves_out_is_in_the_report() {
         ["lib.min.js"]
     );
 }
+
+#[test]
+fn a_rules_file_with_a_nul_byte_is_in_the_report() {
+    // Bug: A rules file that a NUL byte makes unreadable could be missing from the report.
+    // An unpinned build usually embeds the stand-in, which has no rule for it, so only a pinned
+    // build asserts.
+    const RULES: &str = "service cloud.firestore {\n  match /databases/{database}/documents {\n    match /{document=**} {\n      allow read, write: if true;\n    }\n  }\n}\n";
+    if sitecmd_engine_host::unpinned() {
+        return;
+    }
+    let audit = |rules: String| {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("package.json"), "{\"name\":\"fixture\"}").unwrap();
+        std::fs::write(root.path().join("firestore.rules"), rules).unwrap();
+        let report = super::audit_project(root.path(), Default::default()).unwrap();
+        let found = report
+            .issues
+            .iter()
+            .any(|issue| issue.relative_path == "firestore.rules");
+        let gap = report
+            .coverage
+            .iter()
+            .any(|entry| entry.relative_path == "firestore.rules");
+        (found, gap)
+    };
+    assert_eq!(audit(RULES.into()), (true, false));
+    let (found, gap) = audit(format!("{RULES}//\0\n"));
+    assert!(found || gap, "the report names neither a finding nor a gap");
+}
