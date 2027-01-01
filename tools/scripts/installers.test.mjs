@@ -69,7 +69,7 @@ esac
   writeExecutable(path.join(bin, "minisign"), '#!/bin/sh\nexit "${FAKE_MINISIGN_STATUS:-0}"\n');
   writeExecutable(
     path.join(bin, "sha256sum"),
-    '#!/bin/sh\nprintf \'%s  %s\\n\' "$FAKE_ACTUAL_SHA256" "$1"\n',
+    '#!/bin/sh\nif [ "$1" = "-c" ]; then cat >/dev/null; fi\nprintf \'%s  %s\\n\' "$FAKE_ACTUAL_SHA256" "$1"\n',
   );
   writeExecutable(
     path.join(bin, "uname"),
@@ -218,6 +218,19 @@ describe("CLI installers", { timeout: 15_000 }, () => {
         "--connect-timeout 15 --speed-limit 1024 --speed-time 60 --retry 3 --retry-max-time 900",
       );
     }
+  });
+
+  it("the_fake_checksum_tool_reads_the_list_piped_to_it", () => {
+    // Bug: the fake left its input unread, so the minisign installer's checksum pipeline ended
+    // with exit 141 whenever the fake finished before the list was written.
+    const fixture = createInstallerFixture();
+    const result = spawnSync(
+      "bash",
+      ["-c", "set -o pipefail; head -c 1048576 /dev/zero | sha256sum -c - >/dev/null"],
+      { encoding: "utf8", env: fixture.environment({}) },
+    );
+
+    expect(result.status, result.stderr).toBe(0);
   });
 
   it.each([
